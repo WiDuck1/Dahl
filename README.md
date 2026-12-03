@@ -1,8 +1,17 @@
+<p align="center">
+  <a href="https://widuck1.github.io/Dahl/">
+    <img src="assets/dahl-banner-daylight-centered.svg" alt="The Dahl programming language, with an illustrated Norwegian fjord" width="482">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://widuck1.github.io/Dahl/">Website</a> ·
+  <a href="dahl-language-spec-0.21.md">Dahl 0.21 language specification</a>
+</p>
+
 # Dahl compiler
 
 Dahl is a statically typed language for game loops and simulations. The Windows x64 compiler emits LLVM IR directly. The program runtime and startup are written in Dahl. The compiler and generated executables link without the C runtime (CRT), and the build and verification scripts run without Python.
-
-[Dahl 0.21 language specification](dahl-language-spec-0.21.md)
 
 ## Build programs
 
