@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.11 language book. Learn the syntax, ownership, effects, arrays, concurrency, packages, and native toolchain.">
+  <meta name="description" content="The Dahl 0.21 language book. Learn the syntax, ownership, effects, arrays, concurrency, packages, and native toolchain.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.11</title>
+  <title>The Dahl book — Documentation for draft 0.21</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -23,7 +23,7 @@
   <main class="shell">
     <header class="doc-masthead">
       <div>
-        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.11 draft</a>
+        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.21 draft</a>
         <h1>The Dahl book</h1>
         <p>A guide to writing Dahl and understanding how its native compiler checks and builds your code.</p>
       </div>
@@ -63,19 +63,19 @@
       <article id="book-content" class="doc-article" tabindex="-1">
         <section class="doc-section" id="getting-started">
           <h2><a href="#getting-started">Getting started</a></h2>
-          <p><a href="../index.html#install">Install the Windows x64 toolchain</a>, then save this program as <code>hello.dahl</code> in the extracted <code>dahl</code> directory. The explicit <code>main</code> signature identifies the entry point, and its result becomes the process exit code.</p>
-          <div class="code-block"><div class="code-header"><span>hello.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="hello" data-executable>def main() returns i32:
-    print("Hello, Dahl!")
-    return 0</code></pre></div>
+          <p><a href="../index.html#install">Install the Windows x64 toolchain</a>, then save this program as <code>hello.dahl</code> in the extracted <code>dahl</code> directory. The executable starts in <code>main</code>, and its result becomes the process exit status.</p>
+          <div class="code-block"><div class="code-header"><span>hello.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="hello" data-executable>def main():
+    print("Hello, Dahl!")</code></pre></div>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahlc-native.exe build hello.dahl -o hello.exe
 .\hello.exe</code></pre></div>
-          <p>The executable prints <code>Hello, Dahl!</code>. The compiler infers <code>io</code> and <code>blocking</code> from the call to <code>print</code>.</p>
+          <p>The executable prints <code>Hello, Dahl!</code> and exits with status <code>0</code>, which you can read in PowerShell with <code>$LASTEXITCODE</code>. The compiler infers <code>io</code> and <code>blocking</code> from the call to <code>print</code>.</p>
+          <p>The entry point takes no parameters and returns <code>i32</code>. You can write <code>returns i32</code> explicitly. Reaching the end runs normal cleanup and returns <code>0</code>. Use <code>return 0</code> or <code>return 1</code> to return a status early. A bare <code>return</code> requires a <code>unit</code> result.</p>
         </section>
 
         <section class="doc-section" id="syntax">
           <h2><a href="#syntax">Syntax and control flow</a></h2>
           <p>Dahl source is UTF-8 with a <code>.dahl</code> extension. Use spaces for indentation. A block header ends in a colon, and <code>--</code> starts a line comment. A line break inside parentheses, brackets, or braces is whitespace.</p>
-          <p>A <code>local</code> binding is immutable unless declared <code>local mutable</code>. Use <code>if</code>, <code>elseif</code>, and <code>else</code> for branches. A <code>while</code> loop requires a Boolean condition and supports <code>break</code> and <code>continue</code>. Draft 0.11 uses <code>while</code> for counted loops and named records for composite return values. It has no <code>for</code> syntax or tuple type.</p>
+          <p>A <code>local</code> binding is immutable unless declared <code>local mutable</code>. Use <code>if</code>, <code>elseif</code>, and <code>else</code> for branches. A <code>while</code> loop requires a Boolean condition and supports <code>break</code> and <code>continue</code>. Draft 0.21 uses <code>while</code> for counted loops and named records for composite return values. It has no <code>for</code> syntax or tuple type.</p>
           <div class="code-block"><div class="code-header"><span>control.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="control">pure def countDown(start: u32) returns u32:
     local mutable left = start
     while left &gt; 0:
@@ -97,7 +97,7 @@
             </tbody></table>
           </div>
           <h3 id="inference"><a href="#inference">Inference and arithmetic</a></h3>
-          <p>Parameter and result types can be omitted when the body determines them. An unconstrained integer literal defaults to <code>i32</code>, and a decimal defaults to <code>f64</code>. Use suffixes such as <code>10u32</code> or <code>0.5f32</code> to fix a literal’s type. A recursive group whose signatures cannot be resolved needs annotations.</p>
+          <p>Parameter and result types can be omitted when the body determines them. Outside the executable entry point, a function returning a value must return one on every path that exits normally. An unconstrained integer literal defaults to <code>i32</code>, and a decimal defaults to <code>f64</code>. Use suffixes such as <code>10u32</code> or <code>0.5f32</code> to fix a literal’s type. A recursive group whose signatures cannot be resolved needs annotations.</p>
           <p>Ordinary integer arithmetic traps on overflow or division by zero. Use <code>wrappingAdd</code>, <code>wrappingSub</code>, or <code>wrappingMul</code> when wraparound is intentional. Indexing also checks bounds.</p>
           <h3 id="variants"><a href="#variants">Records, variants, and generics</a></h3>
           <p>Record constructors name every field. A <code>match</code> on an enum covers every case or has an <code>else</code> arm. Generic functions specialize for the types used at their call sites. A constraint such as <code>T: copy</code> restricts the allowable types.</p>
@@ -247,14 +247,14 @@ math = { path = "../gameMath" }</code></pre></div>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahlc-native.exe build bootstrap\examples\kernels.dahl --emit llvm -o kernels.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler can rebuild the Dahl front end, runtime, and startup. The bootstrap uses the existing compiler as a seed and checks that successive generations emit identical IR. The benchmark report records code generation comparisons against C, C++, and Rust for five kernels.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/3085f83/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3085f83/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3085f83/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/636f135236737f304e9d282ec142997c9d72b93b/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/636f135236737f304e9d282ec142997c9d72b93b/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/636f135236737f304e9d282ec142997c9d72b93b/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.11.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/3085f83/dahl-language-spec-0.11.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.21.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/636f135236737f304e9d282ec142997c9d72b93b/dahl-language-spec-0.21.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>

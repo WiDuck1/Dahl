@@ -29,7 +29,7 @@
   <main id="main">
     <section class="shell hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <a class="release-link" href="docs/index.html#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.11 draft <span aria-hidden="true">↗</span></a>
+        <a class="release-link" href="docs/index.html#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.21 draft <span aria-hidden="true">↗</span></a>
         <h1 id="hero-title">A language for games and simulations.</h1>
         <p>Dahl compiles to native code through LLVM. Ownership and effects make it clear when a game loop can mutate data, allocate, or wait.</p>
         <div class="actions">
@@ -103,7 +103,7 @@ $env:DAHL_LD = 'C:\msys64\ucrt64\bin\gcc.exe'
 New-Item -ItemType Directory -Force build | Out-Null
 .\bin\dahlc-native.exe build examples\hello.dahl -o build\hello.exe
 .\build\hello.exe</code></pre></div>
-            <p>The example prints <code>Health: 70</code>. To inspect LLVM IR without the external tools, try <a href="docs/index.html#command-line">the emit commands</a>.</p>
+            <p>The example prints <code>Health: 70</code> and exits with status <code>0</code> when <code>main</code> reaches the end of its body. To inspect LLVM IR without the external tools, try <a href="docs/index.html#command-line">the emit commands</a>.</p>
           </li>
         </ol>
       </div>
