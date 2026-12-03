@@ -1,0 +1,45 @@
+def fillScratch(storage: ref mutable arena, index: usize) returns u32 uses scratch, mutation:
+    with storage as frame:
+        match frame.tryFilled(4, 7u32):
+            case result.ok(items):
+                match frame.tryFilled(usizeMax(), 0u32):
+                    case result.ok(unexpected):
+                        return 0
+                    case result.err(error):
+                        items[index] = items[index] + 5
+                        return items[index]
+            case result.err(error):
+                return 0
+
+pure def usizeMax() returns usize:
+    return 18446744073709551615usize
+
+def add(values: mutableSlice<u32>) uses mutation:
+    if values.len() != 0:
+        values[0] = values[0] + 1
+
+def split(buffer: ref mutable array<u32>) uses mutation:
+    with buffer.splitAt(1) as left, right:
+        add(move left)
+        add(move right)
+    with buffer.splitAt(0) as left, right:
+        add(move left)
+        add(move right)
+
+def main() returns i32:
+    match arena.tryNew(heap, 16):
+        case result.ok(value):
+            local mutable storage = move value
+            if fillScratch(borrow mutable storage, 0) != 12 or fillScratch(borrow mutable storage, 3) != 12:
+                return 1
+        case result.err(error):
+            return 2
+    match array.tryFilled(heap, 3, 0u32):
+        case result.ok(value):
+            local mutable buffer = move value
+            split(borrow mutable buffer)
+            if buffer[0] != 2 or buffer[1] != 1 or buffer[2] != 0:
+                return 3
+        case result.err(error):
+            return 4
+    return 0

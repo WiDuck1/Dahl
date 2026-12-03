@@ -1,0 +1,49 @@
+record stats:
+    completed: u32
+
+def count(shared: ref mutex<stats>) uses sync, mutation:
+    with lock shared as value:
+        value.completed = value.completed + 1
+
+def writeFirst(data: mutableSlice<u32>, value: u32) uses mutation:
+    if data.len() > 0:
+        data[0] = value
+
+def takeOwned(data: array<u32>) returns array<u32>:
+    return move data
+
+def makeBatch(workers: ref mutable pool, data: ref mutable array<u32>, split: usize) uses threads, mutation:
+    with data.splitAt(split) as left, right:
+        with workers.jobs(2) as group:
+            group.start(writeFirst, move left, 10u32)
+            group.start(writeFirst, move right, 20u32)
+
+def countAsync() returns u32 uses threads, sync, heap, mutation:
+    local shared = mutex.new(heap, stats { completed = 0 })
+    local access = borrow shared
+    with threads as group:
+        local first = group.start(count, access)
+        local second = group.start(count, access)
+        group.join(move first)
+    with lock access as value:
+        return value.completed
+
+def main() returns i32:
+    if countAsync() != 2:
+        return 1
+    match array.tryFilled(heap, 3, 7u32):
+        case result.ok(values):
+            local mutable data = move values
+            local mutable poolValue = pool.new(heap, 2, 2, 64)
+            makeBatch(borrow mutable poolValue, borrow mutable data, 1)
+            makeBatch(borrow mutable poolValue, borrow mutable data, 0)
+            if data[0] != 20 or data[1] != 20 or data[2] != 7:
+                return 2
+            with threads as group:
+                local job = group.start(takeOwned, move data)
+                local output = group.join(move job)
+                if output[2] != 7:
+                    return 3
+        case result.err(error):
+            return 4
+    return 0

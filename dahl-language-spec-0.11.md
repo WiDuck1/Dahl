@@ -1,0 +1,548 @@
+# Dahl Language Specification
+
+**Draft specification 0.11**
+
+## 1. Purpose and scope
+
+Dahl is a statically typed language for native games and simulations. It combines pure functions with explicit ownership and memory allocation. An update can consume an owned array, change its elements in place, and return the same buffer to the caller.
+
+The source uses indentation to group code. A colon opens a block, and returning to the previous indentation level closes it. This function declares its parameter and result types. The compiler infers that its effect set is empty.
+
+```text
+def healthAfterHit(health: u32, damage: u32) returns u32:
+    if damage >= health:
+        return 0
+    return health - damage
+```
+
+The initial target is a native desktop game loop. This draft covers local packages, scoped threads and worker pools, mutexes, and cooperative async tasks. A public package registry, compile-time metaprogramming, and a concrete foreign-function interface are future design topics.
+
+## 2. Source syntax and evaluation
+
+- Source files use UTF-8 and the extension `.dahl`. Identifiers match `[A-Za-z_][A-Za-z0-9_]*` and are case sensitive. `--` starts a line comment outside double-quoted text literals. A newline separates statements. Inside parentheses, brackets, or braces, newlines are whitespace and continuation lines can be aligned for readability. Blank lines and lines containing only a comment leave the current block unchanged.
+- Keywords are lowercase, such as `def`, `with`, and `await`. Built-in names and example identifiers use lower camel case, such as `array`, `tryFilled`, `mutableSlice`, and `healthAfterHit`. For multiword names, the first word starts with a lowercase letter and each later word starts with a capital. User-defined identifiers follow the identifier rules above.
+- A block header ends with `:`. The next line with code must be indented further than the header. Sibling lines in a block start at the same indentation level, and top-level declarations start at the left margin. Dedenting must return to an existing enclosing level, and the compiler closes any open blocks at the end of the file. Indent with spaces. The examples use four spaces per level. An unexpected indent, an unmatched dedent, or a tab in indentation is a compile error. Use `pass` for a statement block that intentionally does nothing.
+- `local name = value` introduces an immutable binding. `local mutable name = value` lets you assign to it or its value fields. An optional type annotation follows the name, as in `local speed: f32 = 4.0`. Every binding starts with a value.
+- In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` or falling through the function body is allowed only when the result type is `unit`. An expression of type `unit` can be a statement on its own.
+- `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
+- `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
+- Values and call arguments are evaluated eagerly, left to right. `and` and `or` short-circuit and take boolean operands. In descending precedence, expressions bind by postfix calls, fields and indexing, then unary operators such as `not`, unary `-`, `move`, `borrow`, and `await`, then `*` and `/`, then `+` and `-`, then comparisons and equality, then `and`, then `or`. Arithmetic operators at the same precedence associate left to right. Assignment is a statement.
+
+## 3. Packages, libraries, and modules
+
+A **package** is a project with a name, a version, and one or more targets. A **library** is a package's reusable target. An **executable** is a target with a `main` function. A **module** is a named group of source declarations within a target. One package may contain one library and any number of named executables. Each executable links the libraries it uses into a native program using the compiler's target toolchain.
+
+### Manifest and dependencies
+
+Each package has a `package.toml` file. Here is one for a game that uses a sibling `gameMath` library:
+
+```toml
+[package]
+name = "cavern"
+version = "0.1.0"
+
+[executables]
+cavern = "src/main.dahl"
+
+[dependencies]
+math = { path = "../gameMath" }
+```
+
+`[package]` requires a source identifier for `name` and a three-part `major.minor.patch` version. An optional `[library]` section gives the path to the library's root file. `[executables]` maps executable names to root files. Target paths are relative to the manifest directory and must point to `.dahl` files within the package. At least one target is required. An executable can access its own package's library using the package name. For example, an executable in `cavern` can write `import cavern.someExport` when that library exists.
+
+A dependency key such as `math` is the name used in source. Its `path` points to a package directory relative to the importing manifest. That package must have a library target. Only a package's direct dependencies are available by alias in its source. The build resolves each dependency path to a canonical manifest path and rejects dependency cycles before compiling targets. Dependency aliases, executable names, and package names use the identifier rules in §2. The names `root`, `self`, and `parent` are reserved for module paths, and a dependency alias may not shadow the package's own name. Version fields identify packages in this draft. Dependency resolution uses local paths.
+
+### Module files and imports
+
+A root file is itself a module. A declaration such as `module vector` loads `vector.dahl` from that module's directory. A root module's directory is the directory containing its root file. A child module named `vector` uses the subdirectory `vector/` to find its own children. For example, `module units` declared in `src/vector.dahl` loads `src/vector/units.dahl`. The compiler reports a missing module file at its declaration. Files enter compilation through a target root or a module declaration.
+
+A module may contain modules, imports, named functions, records, enums, and constants. Names can refer to declarations elsewhere in the same module regardless of source order. Constants have the form `constant name: valueType = value`. Their initializers are literals or record or enum constructions composed of literals, so module loading has no runtime initialization order.
+
+| Syntax | Meaning |
+|---|---|
+| `import math.vec2` | Bring the dependency's exported `vec2` into this module. |
+| `import math.vec2 as vector` | Bring the same declaration into scope with a local name. |
+| `import root.combat.applyDamage` | Start the path at the current library or executable root. |
+| `import parent.types.direction` | Start the path at the enclosing module. `self` starts at the current module. |
+| `export import root.vector.vec2` | Make an existing exported declaration available through this module's public interface. |
+
+Paths use dots for qualification. The first name of an import path must be `root`, `self`, `parent`, a direct dependency alias, or the package's own library alias from an executable. Later components select declarations. `parent` is available only in child modules. Imports introduce names in the declaring module. Duplicate names in that module are errors, including collisions with visible root aliases. Each import must resolve to a declaration. A cycle of aliases or re-exports is a static error. Local bindings may shadow module names inside a function.
+
+### Visibility and a two-package example
+
+Declarations are private by default and accessible within the declaring module and its descendants. `internal` allows access from all modules in the same library or executable target. `export` permits access through a public path, including from another package. Each component of a path must be accessible from the use site. An exported declaration inside a private module can be re-exported by a module that can access it. An export cannot widen the visibility of a private or internal declaration. When an exported signature mentions a named type, that type must be reachable through a public path.
+
+Record fields follow the same visibility rules. Construction from another module requires access to all fields. An exported record can keep its fields private and offer an exported constructor or accessor. Enum variants are visible wherever the enum is visible.
+
+The `gameMath` library uses this manifest and source layout:
+
+```toml
+# gameMath/package.toml
+[package]
+name = "gameMath"
+version = "0.1.0"
+
+[library]
+root = "src/lib.dahl"
+```
+
+```text
+-- gameMath/src/lib.dahl
+module vector
+export import root.vector.vec2
+export import root.vector.horizontal
+
+-- gameMath/src/vector.dahl
+export record vec2:
+    export x: f32
+    export y: f32
+
+export def horizontal(speed: f32) returns vec2:
+    return vec2 { x = speed, y = 0.0 }
+```
+
+The game's manifest assigns the alias `math` to that library. Its entry point can use the exports without knowing which file defines them:
+
+```text
+-- cavern/src/main.dahl
+import math.vec2
+import math.horizontal
+
+def main() returns i32:
+    local wind: vec2 = horizontal(12.0)
+    if wind.x > 0.0:
+        return 0
+    return 1
+```
+
+Every executable root explicitly declares a synchronous `def main() returns i32:`. It can infer or specify effects like any other function. Its return value is passed to the host as the exit status. Libraries expose resolved function types and effective effect sets through their exported interface. The build resolves inferred types and effects within the library before checking its callers.
+
+## 4. Types and values
+
+| Form | Meaning |
+|---|---|
+| `bool`, `unit`, `i32`, `u8`, `u32`, `usize`, `f32`, `f64` | Booleans, the unit type, and fixed-width numbers. `usize` is an unsigned integer with the target's pointer width. |
+| `record vec2:` | A named record with indented field declarations. Construct a value with `vec2 { x = 0.0, y = 1.0 }`, providing each field exactly once. Field initializers run in the order written. |
+| `enum hitResult:` | A tagged union with indented variant declarations such as `case alive(health: u32)` or `case dead`. Form a value with `hitResult.alive(5)` or `hitResult.dead`. |
+| `array<itemType>` | An owner of a contiguous buffer of elements. Its length is fixed at creation. |
+| `ref itemType`, `ref mutable itemType` | A shared read-only reference or an exclusive mutable reference. |
+| `slice<itemType>`, `mutableSlice<itemType>` | Shared and exclusive views of a contiguous sequence with a runtime length. |
+| `text`, `string` | An immutable UTF-8 view and a move-only owner of UTF-8 data, respectively. |
+| `option<itemType>`, `result<itemType, errorType>` | Built-in tagged unions with `option.some(itemType)` and `option.none`, or `result.ok(itemType)` and `result.err(errorType)`. |
+| `def(itemType) returns outputType uses io` | A callable type. Calling it may perform any stated effect. |
+| `mutex<itemType>` | A move-only owner of data accessed through a lock. |
+| `pool` | A move-only owner of persistent native worker threads and preallocated job storage. |
+
+Thread and task handles have compiler-inferred types. A handle is tied to the group that created it and can be used once to collect its result.
+
+Generic parameters follow the declared name in angle brackets. `def identity<itemType>(value: itemType) returns itemType:` introduces a type parameter. A constraint such as `itemType: copy` requires an implicitly copyable type. A call infers type arguments from its arguments and expected result type when those determine a unique answer. For example, `local mask: array<u8> = ...` gives the element type explicitly. Generic operations must be valid under the declared constraints.
+
+### Type inference
+
+The compiler resolves all types before execution. A parameter, result, or local binding may have an explicit type. Annotations are requirements. For example, a `u32` annotation can determine the type of an unsuffixed literal, and an expression already typed as `i32` must match its context or produce a type error. Annotations can be mixed with inferred types in the same function. Inference leaves no runtime type checks, conversions, or dispatch of its own.
+
+Inference gathers requirements from the function's own body. An initializer or assignment connects a local binding to the value it holds. An annotated return type constrains the expressions returned. A call to a function with resolved types constrains the arguments and result. Record constructors, enum variants, and other operations with known input types provide the same kind of information. A condition in `if` or `while` requires `bool`. Numeric arithmetic and ordered comparisons require matching numeric operand types. Arithmetic results use the operand type, and comparisons return `bool`. A field access alone does not identify which record type the receiver has.
+
+For an omitted result type, all value-returning statements must agree on one type. A reachable bare `return` or a path that can fall through the body requires `unit`. A function with no value-returning statements defaults to `unit` when its result is omitted. A function that can return a non-unit value must return a value on every path that exits normally.
+
+The compiler resolves explicit annotations and constraints together before applying numeric defaults. The same rules apply to parameters, return values, locals, and literals:
+
+1. A numeric suffix, such as `0u32` or `1.0f32`, fixes the literal's type. An unsuffixed integer literal can use an integral or floating-point type supplied by context. An unsuffixed decimal literal requires a floating-point type.
+2. If values must share a numeric type and none has a fixed type yet, the compiler defaults that group to `f64` if it contains an unsuffixed decimal literal, or to `i32` otherwise. The rule also applies to a literal on its own. A literal must fit the selected type under the numeric rules. A large literal does not select a wider integer type by itself.
+3. If a type is still ambiguous or if the requirements conflict, compilation fails. An untyped parameter used only as `return value`, for instance, needs an annotation. A non-generic function gets one fixed signature. A generic function may infer omitted types using its declared type parameters. To add a type parameter, declare it explicitly. The compiler may infer its type argument at each call as described above.
+
+Signatures are inferred independently of how callers use the function. A caller may supply type information to a generic instantiation, but it cannot change an inferred signature. The compiler resolves dependencies between function signatures before checking their callers. A fully annotated signature is available immediately. If omitted types create a cycle between signatures, including a function that depends on its own signature, the compiler requires enough complete signatures to break the cycle.
+
+The fully inferred variant of `healthAfterHit` resolves to two `i32` parameters and an `i32` result. The arithmetic and ordered comparison link the parameter types, and there is no explicit numeric type in the body.
+
+```text
+def healthAfterHit(health, damage):
+    if damage >= health:
+        return 0
+    return health - damage
+```
+
+Writing just `health: u32` in the header also works. The same constraints then make `damage` and the result `u32`. The example in §1 explicitly writes all three types.
+
+### Text and strings
+
+Double-quoted literals such as `"Hello"` and `"Hei, Kongsberg ☃"` have type `text`. The compiler stores their UTF-8 bytes in read-only memory for the lifetime of the program. Creating or copying a view of a literal requires no heap allocation. A literal must end on the same source line. It can include Unicode characters directly or use these escapes:
+
+| Escape | Value |
+|---|---|
+| `\"`, `\\` | A double quote or a backslash. |
+| `\n`, `\r`, `\t`, `\0` | Line feed, carriage return, tab, or the zero byte. |
+| `\u{1F3AE}` | The Unicode scalar with the indicated hexadecimal value. Use one to six hexadecimal digits. Surrogates and values above U+10FFFF are errors. |
+
+Unknown escapes and unescaped control characters in U+0000–U+001F are compile errors. Text is length-delimited and can contain embedded zero bytes. Equality with `==` and inequality with `!=` compare the exact UTF-8 bytes of two `text` or `string` values, including mixed pairs. Comparing an owned string borrows it for the operation. Comparisons are case-sensitive and preserve distinctions between different Unicode encodings of the same visible text.
+
+A `string` owns immutable UTF-8 bytes. You can replace it in a mutable binding or move it to another owner. A `text` view can point at a literal or borrow an owned string. A view does not copy the bytes or extend their lifetime. The compiler rejects moving, replacing, or destroying the owner while a view of it is live. §5 defines how text views and their derived byte slices may be returned.
+
+| Operation | Result and effects |
+|---|---|
+| `message.asText()` | Borrows a `string` as `text` without copying. The view is tied to the owner. |
+| `view.byteLen()` | Returns the number of UTF-8 bytes as `usize` in constant time. |
+| `view.scalarLen()` | Counts Unicode scalars as `usize` by scanning the bytes. A visible character can consist of more than one scalar. |
+| `view.bytes()` | Returns a read-only `slice<u8>` over the same bytes with the same storage lifetime. |
+| `view.sliceBytes(start, stop)` | Returns `option<text>` for the half-open range `[start, stop)`. Both offsets are `usize`. Returns `option.none` if the range is out of bounds, reversed, or cuts through a UTF-8 sequence. The returned view keeps the same storage lifetime. |
+| `string.tryCopy(heap, source)` | Copies a `text` view into an owned string. Returns `result<string, allocError>` and requires `heap`. |
+| `string.tryConcat(heap, left, right)` | Joins two `text` views into an owned string. Returns `result<string, allocError>` and requires `heap`. |
+| `string.tryFromUtf8(heap, bytes)` | Validates a `slice<u8>` and copies valid UTF-8 into an owned string. Returns `result<string, textError>` and requires `heap`. |
+
+The view operations may also be called on a `string`. The receiver is borrowed as if through `asText()`. These operations and text comparisons are effect-free. Argument and receiver evaluation and cleanup follow the normal effect rules. The string constructors report allocation failure and size overflow as errors. `textError.invalidUtf8` reports malformed bytes and `textError.allocation(allocError)` carries an allocation error. Invalid UTF-8 is rejected before the constructor attempts a heap allocation. Dropping an owned string requires `heap`.
+
+### Numeric behavior
+
+Ordinary integer operators trap on overflow in every build mode. Integer division by zero and ordinary out-of-bounds indexing also trap. Arrays and slices are zero-indexed. Floating-point operations use IEEE 754 binary32 or binary64 with round-to-nearest, ties-to-even. The compiler preserves operation order and cannot implicitly fuse floating-point operations. NaN payload representation is unspecified.
+
+### Explicit wrapping arithmetic
+
+`wrappingAdd(a, b)`, `wrappingSub(a, b)`, and `wrappingMul(a, b)` accept two operands of the same integer type and return that type. They retain the low bits of the mathematical result, interpreted as two's complement for signed types. They never trap on overflow and require no effects. For example, `wrappingAdd(255u8, 1)` returns `0u8`, and `wrappingAdd(2147483647i32, 1)` returns `-2147483648i32` in every build mode.
+
+The compiler can remove an ordinary overflow check when it proves the result fits. It can likewise remove or combine ordinary bounds checks where doing so preserves the program's behavior, including when it traps and which effects happen before it traps.
+
+## 5. Ownership and borrowing
+
+A `copy` value can be copied implicitly. Scalars, shared references, shared slices, and `text` views are `copy`. A record or enum is `copy` when all its fields or variant payloads are `copy`. Arrays, arenas, owned strings, exclusive references, and mutable slices are move-only. Arrays own their elements. Moving an array or owned string transfers its cleanup obligation and preserves the buffer address.
+
+1. **Transfer ownership with `move`.** A named move-only value used by value must be written `move value`. The caller loses access to the source binding until it is assigned a replacement. Temporaries from calls and constructors transfer directly. The language supports moves from whole bindings and consuming matches for extracting variant payloads.
+2. **Read with `borrow`.** Use `borrow value` to create a shared reference. The owner and other shared references may read the same place. While a shared borrow is active, the compiler rejects writes, moves, drops, and exclusive borrows of that place.
+3. **Write with `borrow mutable`.** Use `borrow mutable value` to create an exclusive reference to a writable place. The reference grants access to the underlying value. While it is active, the original name and competing references cannot access that place. The checker conservatively treats fields and indexes from the same root as overlapping. Field and index access through a reference uses the same syntax as access through an owner. An exclusive reference or mutable slice allows writes to its referent even when the binding holding it is immutable.
+4. **Track how long references remain valid.** Named borrows last through the block where they are introduced. A temporary borrow used as a call argument ends after the call unless the result carries a derived reference, slice, or `text` view. A function with a borrowed result may have at most one borrowed input, with a `text` parameter counting as a borrowed input. With one borrowed input, the result must derive from that input or from program-lifetime storage, and callers tie the result to the input's lifetime. With no borrowed inputs, a borrowed result must derive from program-lifetime storage, such as a text literal. The same rules apply to borrowed values inside fields or variants. Returning a reference or view into owned local data or frame storage is a static error.
+5. **Check every path.** A binding is usable at a branch join or loop back edge only if it is initialized on all paths reaching that point. The compiler tracks conditionally live owners and destroys each live value exactly once.
+
+Normal exits, including early returns and loop exits, destroy remaining owned locals in reverse declaration order. Reassignment evaluates the new value first, destroys any previous live value, then stores the replacement. Array destruction drops elements in reverse index order before releasing its storage. A trap on any thread terminates the program. Cleanup during a trap is unspecified. §8 defines how scopes wait for concurrent work before borrowed storage can be reclaimed.
+
+## 6. Effects
+
+A function's **effective effect set** determines what a caller must account for. A function with an empty set is pure. It may change its own locals and consume and update an owned buffer. The caller cannot observe the old contents through another reference.
+
+| Declaration | Effective effect set |
+|---|---|
+| `def greet():` | The compiler infers the effects of the body, including its calls and cleanup. |
+| `def greet() uses io, blocking:` | The listed effects form an explicit upper bound. The compiler rejects any effect outside that list. Callers account for the entire list even if the body uses only some of it. |
+| `pure def greet():` | The compiler requires an empty set and rejects any operation with effects. |
+
+`pure` is a declaration modifier and cannot be combined with `uses`. Visibility comes first when present, as in `export pure def`. When combining purity with `async`, write `pure async def`. The purity requirement applies to the body, while starting or awaiting the function still carries the operation's own effects (§8). A callable **type**, such as `def(itemType) returns itemType`, has no body to infer from. Its effect set is empty when it omits `uses`.
+
+| Effect | Operations it permits |
+|---|---|
+| `heap` | Allocate or free heap storage. This includes compiler-inserted cleanup of a value that owns heap storage. |
+| `scratch` | Reserve memory in a preallocated arena and reset an arena frame. |
+| `mutation` | Write through an exclusive reference or mutable slice. Assignment to the function's own local by its original name is effect-free. |
+| `io` | Interact with the host, including input, console output, clocks, drawing, and audio. |
+| `threads` | Start or wait for native threads, or submit and wait for worker-pool jobs. |
+| `sync` | Create a mutex or acquire and release its lock. |
+| `schedule` | Start, drive, or await cooperative tasks. |
+| `blocking` | Run an event loop to completion with `run`, or perform synchronous host I/O that may block the calling thread. |
+
+### Infer and check effects
+
+After resolving types, the compiler collects effects from operations, calls, and implicit cleanup on possible control-flow paths. A call contributes the callee's effective set. A call through a callable value contributes the set in its type. Cleanup contributes the effects of destroying the values that may still be live. Reading through a shared borrow is effect-free. An `io` operation also has `heap` if it may allocate or free heap storage, or if its allocation behavior is unknown.
+
+For an unannotated effect set, the compiler takes the union of those requirements. For recursive calls, it starts unannotated sets empty and propagates effects until no set grows. Explicit `uses` lists and `pure` bounds stay fixed. The compiler checks that a restricted function's body stays within its bound. Inference does not require effect annotations on recursive functions. The separate rules for inferring recursive function types still apply (§4).
+
+When passing a callable to an operation expecting a callable type, its effective effects must fit within the expected set. The restrictions on async bodies, pool workers, and lock blocks apply to inferred effects as well as explicit ones. The compiler reports where a forbidden effect originates or enters through a call. Effect inference finishes at compile time and adds no runtime tracking or dispatch.
+
+An inline `lambda parameter: expression` passed to an array operation takes its parameter and result types from the expected callable type. It returns the value of the expression and can capture `copy` values by value, using inline or stack storage. In this draft a lambda is an immediate argument to an array operation, and its body ends at the next comma or closing delimiter in the enclosing argument list. A function without effects may still trap or fail to terminate.
+
+### Print to standard output
+
+`print(values...)` accepts zero or more arguments of type `text`, `string`, `bool`, or any built-in numeric type. It borrows owned string arguments for the call. An argument still needs a resolved type if its use in `print` alone leaves it ambiguous. Arguments are evaluated once, from left to right, before any output from the call.
+
+The function writes the UTF-8 bytes for each argument to standard output, with one ASCII space between arguments and a line feed at the end. `print()` writes a single line feed. Text is written verbatim, booleans are written as `true` or `false`, and integers are written in base ten. Finite nonzero floating-point values use a shortest decimal representation that round-trips to the same value and type. It may use an exponent. The zero and non-finite spellings are `0`, `-0`, `inf`, `-inf`, and `nan`. Numeric formatting does not depend on the system locale.
+
+`print` returns `unit` and has the effects `io` and `blocking`. The primitive itself allocates and frees no heap memory. Actions taken while evaluating or cleaning up arguments follow the normal effect rules. Writes from separate threads may interleave. A failure to complete the write traps, and any bytes already written can remain visible.
+
+```text
+def showHealth(health: u32, damage: u32):
+    local remaining = healthAfterHit(health, damage)
+    print("Health:", remaining)
+```
+
+The compiler infers `io` and `blocking` for `showHealth` and propagates both to its callers. Using the `healthAfterHit` definition in §1, `showHealth(100, 30)` writes `Health: 70` followed by a line feed.
+
+```text
+def showArea(areaName: text) uses heap, io, blocking:
+    local label = string.tryConcat(heap, "Entering ", areaName)
+    match move label:
+        case result.ok(message):
+            print(message)
+        case result.err(error):
+            print("Could not build the area label")
+```
+
+The allocation and later cleanup in `showArea` come from its owned string. `print(message)` borrows that string for output.
+
+## 7. Arrays and frame memory
+
+### Owned arrays
+
+The compiler provides these core operations. The `heap` argument selects the built-in process allocator. A zero-length buffer uses no backing storage. Allocation failure and capacity overflow return `result.err(allocError)`.
+
+| Operation | Contract |
+|---|---|
+| `array.tryFilled(heap, length, value)` | Creates an `array<itemType>` for `itemType: copy`, filling the buffer with `value`. Requests at most one backing allocation. Returns `result<array<itemType>, allocError>` and contributes `heap`. |
+| `items.len()` | Returns the array length as `usize`. Takes a temporary shared borrow. |
+| `items[index]` | Reads a `copy` element or provides a place to borrow. Writing requires a writable place and includes any cleanup of the old element. Moving an element out by index is outside this draft. |
+| `items.asSlice()` or `items.asMutableSlice()` | Returns a shared or exclusive view and ties it to a borrow of the array. The mutable form requires a writable receiver. Writes through the view contribute `mutation`. |
+| `array.mapInPlace(move items, transform)` | Consumes an `array<itemType>` for `itemType: copy`. Calls an effect-free `def(itemType) returns itemType` on each element in increasing index order and writes the result to that same index. Returns the same buffer with the same length and address. Performs zero heap allocations or deallocations. |
+
+### Validate an index once
+
+`with tiles.indexed() as grid:` opens an indexed view from a writable `array<itemType>` owner or an exclusive reference to one. The view holds an exclusive borrow until the block exits. It uses the array's existing storage at its fixed length. The original access path is unavailable during the block, and the view itself cannot escape or be passed to another function. An open view counts as an active reference for the async suspension rules in §8.
+
+`grid.validate(rawIndex)` takes a `usize`. It checks the index against the view's length and returns `option.some(index)` if it is in range, or `option.none` otherwise. The returned index is a `copy` value whose type is inferred and tied to that particular view. It cannot be fabricated from an integer, used to index another view even if the lengths match, or moved into storage that outlives its view. These restrictions apply through enclosing records, enums, and arrays. In this draft, validated indices can be stored locally and used by compiler-provided operations in the function that opened the view. They cannot cross a user-defined function call or a thread boundary.
+
+`grid[index]` with a validated index from `grid` accesses the element with no additional bounds or identity check. At runtime the validated index can be represented by its original `usize` alone. Raw `usize` indexing on a view still follows the ordinary checked rules. Either form has the same element access and cleanup rules as array indexing. As with a mutable slice, writing through the view contributes `mutation`.
+
+```text
+def creditDestination(tiles: ref mutable array<u32>, destination: usize, ticks: usize) uses mutation:
+    with tiles.indexed() as grid:
+        match grid.validate(destination):
+            case option.some(target):
+                local mutable remaining = ticks
+                while remaining > 0:
+                    grid[target] = grid[target] + 1
+                    remaining = remaining - 1
+            case option.none:
+                return
+```
+
+The example checks the destination once, then uses it on each tick. The addition to the tile is still checked for overflow. An engine can keep its indexed view open across many ticks and retain validated destinations inside that scope. When the grid is replaced, the engine opens a new view and validates the destinations against it.
+
+### Frame storage
+
+`arena.tryNew(heap, capacityBytes)` acquires a fixed-capacity buffer, contributes `heap`, and returns `result<arena, allocError>`. The original arena binding must be mutable to open a frame. The name introduced by `as` is the frame's allocator, and the arena's original name is unavailable until the frame ends.
+
+```text
+with frameArena as temporary:
+    local reservation = temporary.tryFilled(256, 0u32)
+    -- A successful result contains a mutable slice valid in this block.
+```
+
+`with frameArena as temporary:` and its allocation operation contribute `scratch`. `temporary.tryFilled(length, value)` reserves and fills an aligned slice of `copy` elements. It returns `result<mutableSlice<itemType>, allocError>`. Successful reservations in a frame are disjoint. A failed reservation leaves the cursor unchanged. The compiler rejects references that escape the frame, including references stored inside another value. On normal exit, including early return, the frame releases its live slices and resets the cursor to its entry value. The backing buffer stays the same size throughout the frame.
+
+A function whose effective set excludes `heap` cannot allocate or free heap memory, including through its callees or at scope exit. The compiler must preserve that guarantee through code generation. A heap-free function can use its call stack, preallocated buffers, and frame storage when its effects allow them.
+
+## 8. Threads, synchronization, and async tasks
+
+Use threads for work that needs CPU time in parallel. Use async tasks for work that can suspend while waiting, such as a timer. Starting a task does not create a thread.
+
+### Start and join a thread
+
+`with threads as workers:` opens a thread group. `workers.start(functionName, arguments...)` evaluates the arguments on the calling thread and starts the named synchronous function on a new native thread. It returns a handle to that run. `workers.join(move handle)` waits for the thread and returns its result. Only the creating group can join the handle. The compiler rejects a second join and any attempt to return a handle, store it in an aggregate, or pass it to an ordinary function.
+
+```text
+def moveParticles(positions: array<f32>, distance: f32) returns array<f32>:
+    return array.mapInPlace(move positions, lambda x: x + distance)
+
+def updateOnWorker(positions: array<f32>, distance: f32) returns array<f32> uses threads, heap:
+    with threads as workers:
+        local job = workers.start(moveParticles, move positions, distance)
+        return workers.join(move job)
+```
+
+The same particle allocation comes back from the worker. Native thread management may allocate and joins may block, so the group and its operations contribute `threads` and `heap`. A `start` also contributes the worker function's effective set. The compiler checks the effects of dropping an unused result in the same way it checks cleanup of a local value of that type.
+
+On every normal exit from a thread group, including early return, `break`, and `continue`, the group waits for all children that have yet to be joined and drops their unused results. Leaving a handle's local scope gives up access to its result. Its group still waits for the child. Return expressions are evaluated before this cleanup, while the group's borrows are still active. The group and its children have no detached mode. Failure to create a thread or allocate its runtime state traps in this draft.
+
+### Share data safely
+
+A thread can receive owned values the compiler can verify are safe to transfer. Scalars, `unit`, and owned strings qualify, as do records, enums, arrays, and mutexes whose contained types qualify. References, slices, `text` views, validated indices, and worker pools do not qualify as transferable owned data, including when stored inside other values. A thread's result must be transferable.
+
+A scoped worker may also receive a named reference, slice, or `text` view as a top-level argument. The referent's type must be transferable, and its storage and the borrow must outlive the thread or job group. The compiler keeps that borrow active in the parent until the group exits, even after an explicit join. Shared borrows can be passed to multiple workers. An exclusive borrow or mutable slice is moved to one worker. The original data remains unavailable for competing writes or reads according to the rules in §5. References in frame storage can be passed under these rules if their frame encloses the group.
+
+`with positions.splitAt(index) as left, right:` gives out two exclusive mutable slices from a writable array owner or an exclusive reference to an array. The index has type `usize`. The compiler checks `index <= positions.len()` once before entering the block and traps if it fails. The left slice covers indices before `index`, and the right slice covers the rest. Either can be empty. The slices cannot escape the block, and the original access path is unavailable until the block exits. This construct is an exception to §5's conservative overlap rule because the two ranges are disjoint by construction.
+
+```text
+def addDistance(positions: mutableSlice<f32>, dx: f32) uses mutation:
+    local mutable index: usize = 0
+    while index < positions.len():
+        positions[index] = positions[index] + dx
+        index = index + 1
+
+def updateTwoChunks(input: array<f32>, midpoint: usize, dx: f32) returns array<f32> uses threads, heap, mutation:
+    local mutable positions = move input
+    with positions.splitAt(midpoint) as left, right:
+        with threads as workers:
+            local first = workers.start(addDistance, move left, dx)
+            local second = workers.start(addDistance, move right, dx)
+    -- Both workers have finished. Return the original buffer.
+    return move positions
+```
+
+A slice's `len()` is an effect-free read. The same array can be read and rendered after the split scope closes. The workers perform no heap work on its elements, while thread creation and group management may allocate.
+
+Starting a thread publishes the caller's preceding writes to that worker. Joining a thread, explicitly or at group exit, makes its writes visible to the joining thread. The order in which sibling workers run is unspecified.
+
+### Reuse worker threads each frame
+
+`pool.new(heap, workerCount, jobCapacity, jobBytes)` starts persistent native workers and preallocates queue, completion, and argument storage. All three size arguments are `usize` and must be positive. `jobCapacity` is the maximum number of submissions in one group, and `jobBytes` is the maximum size of a job's argument payload using the target's argument storage layout. Creation contributes `threads` and `heap`. Invalid sizes, allocation failure, or failure to create a worker trap. A pool stays on the thread that created it. Destroying it waits for its workers to shut down and releases its storage, also contributing `threads` and `heap`.
+
+`with workerPool.jobs(limit) as jobs:` opens one group on a writable pool owner or an exclusive reference to a pool. The group exclusively borrows the pool. `limit` is a `usize` and may be zero. Opening a group with a limit above `jobCapacity` traps. `jobs.start(worker, arguments...)` submits a named synchronous function returning `unit`. It evaluates the arguments on the submitting thread and transfers them into an existing slot. The ownership and lifetime rules for scoped workers apply to every argument. A group accepts at most `limit` total submissions, even if some jobs have already finished. Exceeding that count or the configured argument size traps before the job is published. The group name cannot escape its block.
+
+Submitting a job contributes the worker function's effective set to the caller. The effective set of a pooled worker cannot contain `threads`, `schedule`, or `blocking`. This keeps workers from waiting on nested work, driving an event loop, or doing blocking host I/O on a pool thread. A group has one completion point. On every normal exit, it waits for all submitted work and releases its slots for reuse after the jobs' arguments and local values have been cleaned up. Submission and group exit publish writes with the same ordering guarantees as thread start and join. Sibling jobs can execute in any order.
+
+Opening a job group, submitting work, and waiting at exit contribute `threads`. These operations themselves allocate and free no heap memory and create no native threads. Worker code can still require `heap` for its own work or cleanup. When the workers and caller have no such requirement, the complete per-frame batch can run without heap allocations or deallocations.
+
+```text
+-- Create the pool once with pool.new(heap, 4, 8, 128).
+-- This function reuses it on each tick and calls addDistance from above.
+def updateWithPool(workerPool: ref mutable pool, positions: ref mutable array<f32>, midpoint: usize, dx: f32) uses threads, mutation:
+    with positions.splitAt(midpoint) as left, right:
+        with workerPool.jobs(2) as jobs:
+            jobs.start(addDistance, move left, dx)
+            jobs.start(addDistance, move right, dx)
+    -- Both chunks have finished and positions is ready to render.
+```
+
+### Protect shared mutable data with a mutex
+
+`mutex.new(heap, value)` takes ownership of `value` and returns a move-only `mutex<itemType>`. It contributes `heap` and `sync`, and a failure to allocate or initialize its state traps. Destruction of the mutex releases its storage and drops its payload, checking the applicable cleanup effects.
+
+`with lock sharedStats as value:` accepts a mutex owner or a shared reference to one and contributes `sync`. It waits for the lock, gives the block exclusive access to the protected value, and releases the lock on every normal exit. The reference to the protected value cannot escape the block. Writing through it contributes `mutation`. Safe code can access the payload only through this construct. A shared reference to the mutex permits lock operations while the mutex enforces exclusive access to its payload.
+
+```text
+record stats:
+    completed: u32
+
+def recordCompletion(sharedStats: ref mutex<stats>) uses sync, mutation:
+    with lock sharedStats as state:
+        state.completed = state.completed + 1
+```
+
+Two workers may call `recordCompletion` with shared borrows of the same mutex. Releasing the lock makes previous writes visible to the next holder. Lock acquisition is blocking and its order is unspecified. Operations inside a lock body cannot contribute `threads`, `schedule`, `sync`, or `blocking`, including through calls, intrinsics, or implicit cleanup. The outer construct contributes `sync` for acquiring and releasing the lock.
+
+### Run and await async tasks
+
+`async def` declares a function that can suspend and later resume on the same thread. Its parameters and result must be transferable. This draft permits calls to named async functions in three contexts:
+
+| Form | Behavior |
+|---|---|
+| `run(loadLevel(id))` | A synchronous caller starts an event loop on its own thread and drives the async function to completion. `run` returns its result and blocks the caller until then. |
+| `await loadLevel(id)` | An async caller begins the operation and suspends as needed until it has the result. |
+| `group.start(loadLevel(id))` | Inside `with tasks as group:`, schedules the operation and returns a handle. `await move handle` waits cooperatively and returns its result. |
+
+```text
+async def delayedValue(value: i32, delay: u32) returns i32 uses schedule, heap, io:
+    await sleepMs(delay)
+    return value
+
+async def combinedValue() returns i32 uses schedule, heap, io:
+    with tasks as group:
+        local first = group.start(delayedValue(10, 20))
+        local second = group.start(delayedValue(20, 10))
+        local a = await move first
+        local b = await move second
+        return a + b
+
+def main() returns i32 uses schedule, heap, io, blocking:
+    local combined = run(combinedValue())
+    if combined == 30:
+        return 0
+    return 1
+```
+
+`sleepMs` is a built-in async timer with parameter `u32`, result `unit`, and effect `io`. It suspends until the deadline on a monotonic clock. The two timers in the example can wait concurrently on one thread. The scheduler runs at most one task at a time per event loop. A ready task can make progress when the running task completes or suspends. A long CPU-bound loop with no suspension occupies the thread until it finishes; native threads are available for that work.
+
+The compiler checks that `run` appears in synchronous code and that `await` and task groups appear in async code. Calling an async function directly outside the three contexts is a static error. An async function's effective set cannot contain `threads`, `sync`, or `blocking`, including effects inherited from callees. This also prevents a synchronous helper from starting a nested event loop on the async caller's thread. The compiler rejects any ordinary reference, slice, `text` view of owned data, or open arena frame that is active across a possible suspension, including implicit waits at task group exit.
+
+Running, scheduling, or awaiting an async call contributes `schedule` and `heap` plus the async function's effective set. `run` also contributes `blocking`. The task group and `await move handle` contribute `schedule` and `heap`. A task handle follows the same group, single-use, and escape rules as a thread handle. On any normal exit, the group waits cooperatively for all children and drops their unused results. Task storage may allocate or be released as tasks start and finish. Failure to allocate required task state traps. Cancellation, detached tasks, and event-based I/O beyond the timer are future design topics.
+
+## 9. Gameplay examples
+
+### Update particles without allocating
+
+```text
+record vec2:
+    x: f32
+    y: f32
+
+pure def advance(positions: array<vec2>, wind: vec2, dt: f32) returns array<vec2>:
+    local dx = wind.x * dt
+    local dy = wind.y * dt
+
+    return array.mapInPlace(
+        move positions,
+        lambda position: vec2 { x = position.x + dx, y = position.y + dy }
+    )
+```
+
+The caller can pass the returned owner into the next tick. When the simulation needs both states, as for interpolation or conveyor updates based on the start of a tick, it can allocate two buffers at startup. A step reads one through a shared slice and writes the other through a mutable slice. After the borrows end, the caller exchanges the owners without copying the elements.
+
+### Use variants for game rules
+
+```text
+enum hitResult:
+    case alive(health: u32)
+    case dead
+
+def applyDamage(health: u32, damage: u32) returns hitResult:
+    if damage >= health:
+        return hitResult.dead
+    return hitResult.alive(health - damage)
+
+def healthRemaining(hit: hitResult) returns u32:
+    match hit:
+        case hitResult.alive(health):
+            return health
+        case hitResult.dead:
+            return 0
+```
+
+A test can call `applyDamage` directly. A separate function can match on the result and play a sound. Its inferred or explicit set includes `io` and any other effects the audio operation requires.
+
+## 10. Compiler contract and conformance
+
+An implementation may generate machine code directly or use a native backend such as LLVM. The frontend resolves packages, modules, and names, checks types, ownership, and effects, and establishes cleanup on each normal exit. Debug and optimized builds preserve the same language behavior, including traps, evaluation order, and allocation guarantees. Diagnostics identify the offending operation and relevant declaration, borrow, move, or cleanup where applicable.
+
+| Case | Required outcome |
+|---|---|
+| Build `cavern` against the `gameMath` example | Its public imports resolve, and `main` returns `0`. |
+| Import `math.vector.vec2` directly from `cavern` | Static error because `vector` is private. `math.vec2` resolves through the re-export. |
+| Give two library packages path dependencies on each other | The build reports the cycle before compilation. |
+| Dedent a statement to an indentation level that has no enclosing block | Static error at the incorrectly indented line. |
+| Compile the unannotated `healthAfterHit` in §4 | Both parameter types and the result type are `i32`. |
+| Compile the same example with just `health: u32` annotated | Both parameter types and the result type are `u32`. The literal `0` is `u32`. |
+| Compile a function with `return 0.5` and an omitted result type | The result type is `f64`. With `returns f32`, the literal and the result are `f32`. |
+| Return an `i32` variable from a function declared `returns u32` | Static type error. |
+| Leave a parameter untyped and use it only in `return value` | Static error requesting an annotation. |
+| Infer two function signatures that depend on each other recursively | Static error requesting a complete signature to break the cycle. |
+| Read an array after passing `move array` | Static error at the read. |
+| Take `borrow mutable array` while a shared borrow of it is active | Static error at the competing borrow. |
+| Return a slice reserved inside a `with frameArena as temporary:` block | Static error because a frame reference would escape. |
+| Call a function with `uses io` from a `pure def` | Static error for the forbidden `io` effect. |
+| Call `print("Hello!")` inside an ordinary `def` with no `uses` clause | The function and its unannotated callers infer `io` and `blocking`. |
+| Call `print` from a function restricted to `uses io` | Static error for `blocking`, which is outside the explicit bound. |
+| Check a recursive group with fully annotated types but inferred effects, where one member can print | `io` and `blocking` propagate around the call cycle. |
+| Read a `text` view after its owned string has left scope | Static error for the escaping borrow. |
+| Return a text literal from a function with no borrowed inputs | The returned view points to program-lifetime storage and performs no heap allocation. |
+| Evaluate `"å".byteLen()`, `"å".scalarLen()`, and `"å".sliceBytes(0, 1)` | The results are `2`, `1`, and `option.none`, respectively. |
+| Copy malformed bytes with `string.tryFromUtf8` | Returns `result.err(textError.invalidUtf8)` without allocating. |
+| Run `showHealth(100, 30)` with standard output captured and heap activity instrumented | Writes exactly `Health: 70\n` and performs no heap allocation or deallocation. |
+| Call `print` directly or indirectly from an `async def` with inferred effects | Static error because `blocking` is forbidden in async functions. |
+| Let an owned array be dropped at normal exit | An unannotated function infers `heap`. A `pure def` or an explicit `uses` bound excluding `heap` rejects the implicit deallocation. |
+| Run `advance` on a nonempty buffer with instrumented allocations | Correct positions, identical address and length, and zero allocations or deallocations during the call. |
+| Return from inside a frame after reserving memory | The cursor resets to its entry value. A later frame can reuse that space. |
+| Index outside the buffer | Both debug and optimized builds trap. |
+| Validate an out-of-range destination | Returns `option.none` without accessing an element or trapping. |
+| Reuse a validated index in an indexed view on each tick | Correct element is accessed without repeating the bounds check. The compiler rejects the index on a different view or after the original view closes. |
+| Run `wrappingAdd(255u8, 1)` and ordinary `255u8 + 1` | Wrapping addition returns `0u8`. Ordinary addition traps when evaluated. Both behaviors hold in debug and optimized builds. |
+| Join a worker that updates an owned particle buffer | The returned buffer keeps its original address, with the worker's writes visible to the caller. |
+| Start two workers on the disjoint slices of `splitAt` | Both can update their own range, and every update is visible after the groups close. |
+| Move the same mutable slice to two workers or pass a borrow whose lifetime ends inside the worker group | Static error at the second move or the short-lived borrow. |
+| Increment one mutex-protected counter from two workers, then leave the group | The counter contains both increments. |
+| Await inside a lock block or with a live arena frame | Static error at the suspension or the conflicting block. |
+| Call a synchronous helper that uses `run` from an async function | Static error for the `blocking` effect. |
+| Start a thread or async task from a function with an explicit `uses` bound excluding `heap` | Static error for the missing effect. |
+| Run two successive `updateWithPool` batches with allocation and native thread creation instrumented | Both batches update their slices, reusing the original threads and job slots. Each batch performs zero heap allocations or deallocations. |
+| Submit beyond a pool group's job limit, or submit a payload larger than its slots | Traps before publishing the excess or oversized job. |
+| Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
+| Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
+
+## Design references
+
+- [The Rust Book on modules and privacy](https://doc.rust-lang.org/book/ch07-02-defining-modules-to-control-scope-and-privacy.html)
+- [Futhark in-place updates](https://futhark-lang.org/examples/inplace.html)
+- [Koka and Perceus](https://www.microsoft.com/en-us/research/project/koka/)

@@ -1,0 +1,21 @@
+rustc 1.89.0 (29483883e 2025-08-04)
+binary: rustc
+commit-hash: 29483883eed69d5fb4db01964cdf2af4d86e9cb2
+commit-date: 2025-08-04
+host: x86_64-pc-windows-gnu
+release: 1.89.0
+LLVM version: 20.1.7
+integerMix has Dahl 3, C 3, C++ 3, Rust 3 instructions. Same as Dahl C, C++, Rust.
+healthAfterHit has Dahl 4, C 4, C++ 4, Rust 4 instructions. Same as Dahl C, C++, Rust.
+readCell has Dahl 5, C 5, C++ 5, Rust 6 instructions. Same as Dahl C, C++.
+sumWrap has Dahl 33, C 33, C++ 33, Rust 33 instructions. Same as Dahl C, C++.
+translate has Dahl 29, C 29, C++ 29, Rust 29 instructions. Same as Dahl C, C++, Rust.
+-O0 All four implementations matched on boundary lengths and deterministic input data.
+Verified bounds, integer overflow, and signed division traps at -O0
+-O2 All four implementations matched on boundary lengths and deterministic input data.
+Verified bounds, integer overflow, and signed division traps at -O2
+Median nanoseconds per call over nine rounds
+Dahl sum 139.842 translation 153.925
+C sum 138.875 translation 162.5
+C++ sum 137.808 translation 161.658
+Rust sum 140.25 translation 162.508

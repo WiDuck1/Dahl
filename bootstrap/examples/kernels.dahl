@@ -1,0 +1,24 @@
+export pure def integerMix(value: u32, salt: u32) returns u32:
+    return wrappingAdd(wrappingMul(value, 1664525), salt)
+
+export pure def healthAfterHit(health: u32, damage: u32) returns u32:
+    if damage >= health:
+        return 0
+    return health - damage
+
+export pure def readCell(values: slice<u32>, index: usize) returns u32:
+    return values[index]
+
+export pure def sumWrap(values: slice<u32>) returns u32:
+    local mutable total: u32 = 0
+    local mutable index: usize = 0
+    while index < values.len():
+        total = wrappingAdd(total, values[index])
+        index = wrappingAdd(index, 1)
+    return total
+
+export def translate(values: mutableSlice<f32>, delta: f32) uses mutation:
+    local mutable index: usize = 0
+    while index < values.len():
+        values[index] = values[index] + delta
+        index = wrappingAdd(index, 1)

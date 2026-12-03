@@ -1,0 +1,8 @@
+import math.vec2
+import math.horizontal
+
+def main() returns i32:
+    local wind: vec2 = horizontal(12.0)
+    if wind.x > 0.0:
+        return 0
+    return 1

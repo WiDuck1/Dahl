@@ -1,0 +1,6 @@
+[package]
+name = "gameMath"
+version = "0.1.0"
+
+[library]
+root = "src/lib.dahl"

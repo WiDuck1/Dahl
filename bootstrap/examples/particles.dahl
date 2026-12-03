@@ -1,0 +1,44 @@
+record vec2:
+    x: f32
+    y: f32
+
+export pure def advance(positions: array<vec2>, wind: vec2, dt: f32) returns array<vec2>:
+    local dx = wind.x * dt
+    local dy = wind.y * dt
+    return array.mapInPlace(move positions, lambda position: vec2 { x = position.x + dx, y = position.y + dy })
+
+def balance(choice: bool, data: array<u32>) uses heap:
+    local mutable owner = move data
+    if choice:
+        forget(move owner)
+    match array.tryFilled(heap, 1, 0u32):
+        case result.ok(replacement):
+            owner = move replacement
+        case result.err(error):
+            return
+
+def forget(data: array<u32>) uses heap:
+    pass
+
+def testParticles() returns i32 uses heap:
+    match array.tryFilled(heap, 17, vec2 { x = 2.0f32, y = 3.0f32 }):
+        case result.ok(buffer):
+            local next = advance(move buffer, vec2 { x = 6.0f32, y = -2.0f32 }, 0.5f32)
+            if next.len() == 17 and next[16].x == 5.0f32 and next[0].y == 2.0f32:
+                return 0
+            return 2
+        case result.err(error):
+            return 1
+
+def main() returns i32:
+    match array.tryFilled(heap, 2, 0u32):
+        case result.ok(data):
+            balance(true, move data)
+        case result.err(error):
+            return 3
+    match array.tryFilled(heap, 2, 0u32):
+        case result.ok(data):
+            balance(false, move data)
+        case result.err(error):
+            return 4
+    return testParticles()

@@ -1,0 +1,222 @@
+[
+  {
+    "name": "dedent",
+    "source": "def test():\n    if true:\n        pass\n  pass\n",
+    "diagnostic": "dedent does not match an enclosing block"
+  },
+  {
+    "name": "moved_owner",
+    "source": "def take(input: array<u32>) returns array<u32>:\n    return move input\ndef test(input: array<u32>) returns array<u32>:\n    local output = take(move input)\n    if input.len() > 0:\n        pass\n    return move output\n",
+    "diagnostic": "owner may be uninitialized after a move"
+  },
+  {
+    "name": "branch_move",
+    "source": "def consume(input: array<u32>) uses heap:\n    pass\ndef test(input: array<u32>, choice: bool) uses heap:\n    if choice:\n        consume(move input)\n    if input.len() > 0:\n        pass\n",
+    "diagnostic": "owner may be uninitialized after a move"
+  },
+  {
+    "name": "loop_move",
+    "source": "def consume(input: array<u32>) uses heap:\n    pass\ndef test(input: array<u32>, choice: bool) uses heap:\n    while choice:\n        consume(move input)\n",
+    "diagnostic": "loop paths must preserve ownership of outer bindings"
+  },
+  {
+    "name": "competing_borrow",
+    "source": "def test(input: array<u32>) uses heap:\n    local mutable arrayValue = move input\n    local shared = borrow arrayValue\n    local exclusive = borrow mutable arrayValue\n",
+    "diagnostic": "place is unavailable during a live borrow"
+  },
+  {
+    "name": "frame_escape",
+    "source": "def test(storage: ref mutable arena) returns mutableSlice<u32> uses scratch:\n    with storage as frame:\n        match frame.tryFilled(4, 0u32):\n            case result.ok(sliceValue):\n                return move sliceValue\n            case result.err(error):\n                while true:\n                    pass\n",
+    "diagnostic": "borrowed result would escape the lifetime of a local owner"
+  },
+  {
+    "name": "local_ref_escape",
+    "source": "def test(input: ref u32) returns ref u32:\n    local value = 2u32\n    return borrow value\n",
+    "diagnostic": "borrowed result would escape the lifetime of a local owner"
+  },
+  {
+    "name": "missing_io",
+    "source": "def ioCall() uses io:\n    pass\npure def test():\n    ioCall()\n",
+    "diagnostic": "body requires effects outside its declared bound"
+  },
+  {
+    "name": "missing_drop",
+    "source": "pure def cleanup(input: array<u32>):\n    pass\n",
+    "diagnostic": "body requires effects outside its declared bound"
+  },
+  {
+    "name": "wrong_view",
+    "source": "def test(first: ref mutable array<u32>, second: ref mutable array<u32>) uses mutation:\n    with first.indexed() as grid:\n        with second.indexed() as other:\n            match grid.validate(0):\n                case option.some(index):\n                    other[index] = 1\n                case option.none:\n                    return\n",
+    "diagnostic": "validated index belongs to a different indexed view"
+  },
+  {
+    "name": "index_function_escape",
+    "source": "def ignore<t: copy>(value: t):\n    pass\ndef test(first: ref mutable array<u32>):\n    with first.indexed() as grid:\n        match grid.validate(0):\n            case option.some(index):\n                ignore(index)\n            case option.none:\n                return\n",
+    "diagnostic": "compiler-scoped values cannot cross a user-defined call"
+  },
+  {
+    "name": "borrowed_index_escape",
+    "source": "def ignore<t>(value: ref t):\n    pass\ndef test(first: ref mutable array<u32>):\n    with first.indexed() as grid:\n        match grid.validate(0):\n            case option.some(index):\n                ignore(borrow index)\n            case option.none:\n                return\n",
+    "diagnostic": "a compiler-scoped value cannot be borrowed"
+  },
+  {
+    "name": "twice_moved",
+    "source": "def worker(sliceValue: mutableSlice<u32>):\n    pass\ndef test(values: ref mutable array<u32>) uses threads, heap:\n    with values.splitAt(5) as left, right:\n        with threads as group:\n            local first = group.start(worker, move left)\n            local second = group.start(worker, move left)\n",
+    "diagnostic": "owner may be uninitialized after a move"
+  },
+  {
+    "name": "short_borrow",
+    "source": "def worker(input: ref u32):\n    pass\ndef test() uses threads, heap:\n    local value = 3u32\n    with threads as group:\n        local reference = borrow value\n        local job = group.start(worker, reference)\n",
+    "diagnostic": "worker requires a named borrow whose scope encloses the group"
+  },
+  {
+    "name": "lock_await",
+    "source": "def test(value: ref mutex<u32>) uses sync, heap, schedule, io:\n    with lock value as state:\n        await sleepMs(1)\n",
+    "diagnostic": "await is only allowed in an async function"
+  },
+  {
+    "name": "frame_await",
+    "source": "async def test() uses heap, scratch, schedule, io:\n    match arena.tryNew(heap, 64):\n        case result.ok(storage):\n            local mutable memory = move storage\n            with memory as temporary:\n                await sleepMs(1)\n        case result.err(error):\n            return\n",
+    "diagnostic": "cannot suspend with an active borrow, indexed view, or arena frame"
+  },
+  {
+    "name": "blocking_indirectly",
+    "source": "def helper() uses schedule, heap, blocking, io:\n    run(sleepMs(1))\nasync def test() uses schedule, heap, io:\n    helper()\n",
+    "diagnostic": "body requires effects outside its declared bound"
+  },
+  {
+    "name": "thread_heap",
+    "source": "def test() uses threads:\n    with threads as workers:\n        pass\n",
+    "diagnostic": "body requires effects outside its declared bound"
+  },
+  {
+    "name": "task_heap",
+    "source": "async def test() uses schedule:\n    with tasks as group:\n        pass\n",
+    "diagnostic": "body requires effects outside its declared bound"
+  },
+  {
+    "name": "generic_constraint",
+    "source": "def invalid<t>(value: t) returns t:\n    return value\n",
+    "diagnostic": "an owned binding must be transferred explicitly with move"
+  },
+  {
+    "name": "type_ambiguous",
+    "source": "def identity(value):\n    return value\n",
+    "diagnostic": "cannot infer parameter type; add a type annotation"
+  },
+  {
+    "name": "field_type_ambiguous",
+    "source": "record recordType:\n    x: u32\ndef value(input) returns u32:\n    return input.x\n",
+    "diagnostic": "expected a record field or slice len()"
+  },
+  {
+    "name": "signature_cycle",
+    "source": "def first(value: i32):\n    return second(value)\ndef second(value: i32):\n    return first(value)\n",
+    "diagnostic": "type inference cycle; provide a complete function signature"
+  },
+  {
+    "name": "fixed_inferred_signature",
+    "source": "def calculate(left, right):\n    return left - right\ndef test() returns u32:\n    return calculate(4, 2)\n",
+    "diagnostic": "type mismatch"
+  },
+  {
+    "name": "conflicting_annotation",
+    "source": "def test(value: i32) returns u32:\n    return value\n",
+    "diagnostic": "type mismatch"
+  },
+  {
+    "name": "decimal_in_integer_context",
+    "source": "def test() returns i32:\n    return 0.5\n",
+    "diagnostic": "numeric type requirements do not match"
+  },
+  {
+    "name": "floating_literal_overflow",
+    "source": "def test() returns f32:\n    return 1e999\n",
+    "diagnostic": "invalid or out-of-range floating literal"
+  },
+  {
+    "name": "mixed_return_types",
+    "source": "def test():\n    return true\n    return 55\n",
+    "diagnostic": "numeric type requirements do not match"
+  },
+  {
+    "name": "print_ambiguous",
+    "source": "def test(value):\n    print(value)\n",
+    "diagnostic": "cannot infer parameter type; add a type annotation"
+  },
+  {
+    "name": "print_explicit_bound",
+    "source": "def test() uses io:\n    print(\"Hello!\")\n",
+    "diagnostic": "body requires effects outside its declared bound"
+  },
+  {
+    "name": "inferred_recursion_effect",
+    "source": "def first(value: i32) returns unit:\n    if value < 0:\n        print(\"Done\")\n        return\n    second(value - 1)\ndef second(value: i32) returns unit:\n    first(value)\npure def test():\n    second(1)\n",
+    "diagnostic": "body requires effects outside its declared bound"
+  },
+  {
+    "name": "inferred_async_print_effect",
+    "source": "def helper():\n    print(\"Hello\")\nasync def test():\n    helper()\n",
+    "diagnostic": "async functions cannot use threads, sync, or blocking effects"
+  },
+  {
+    "name": "inferred_pool_print_effect",
+    "source": "def worker():\n    print(\"Hello\")\ndef test(poolValue: ref mutable pool):\n    with poolValue.jobs(1) as jobs:\n        jobs.start(worker)\n",
+    "diagnostic": "function effects exceed the callable bound"
+  },
+  {
+    "name": "inferred_lock_print_effect",
+    "source": "def worker():\n    print(\"Hello\")\ndef test(value: ref mutex<u32>):\n    with lock value as state:\n        worker()\n",
+    "diagnostic": "function effects exceed the callable bound"
+  },
+  {
+    "name": "inferred_callback_effect",
+    "source": "def transform(value: u32) returns u32:\n    print(value)\n    return value\ndef test(values: array<u32>) returns array<u32>:\n    return array.mapInPlace(move values, transform)\n",
+    "diagnostic": "function effects exceed the callable bound"
+  },
+  {
+    "name": "pure_bound_conflict",
+    "source": "pure def test() uses io:\n    pass\n",
+    "diagnostic": "pure cannot be combined with uses"
+  },
+  {
+    "name": "text_escape",
+    "source": "def test() returns text:\n    match string.tryCopy(heap, \"temporary\"):\n        case result.ok(message):\n            return message.asText()\n        case result.err(error):\n            return \"fallback\"\n",
+    "diagnostic": "borrowed result would escape the lifetime of a local owner"
+  },
+  {
+    "name": "text_owner_live",
+    "source": "def test(input: string) returns string:\n    local view = input.asText()\n    return move input\n",
+    "diagnostic": "place is unavailable during a live borrow"
+  },
+  {
+    "name": "text_view_outlives_owner",
+    "source": "def test():\n    local mutable label = \"fallback\"\n    match string.tryCopy(heap, \"temporary\"):\n        case result.ok(message):\n            label = message.asText()\n        case result.err(error):\n            pass\n    print(label)\n",
+    "diagnostic": "borrowed assignment would escape the lifetime of its origin"
+  },
+  {
+    "name": "text_across_await",
+    "source": "async def test(input: string) returns usize:\n    local view = input.asText()\n    await sleepMs(1)\n    return view.byteLen()\n",
+    "diagnostic": "cannot suspend with an active borrow, indexed view, or arena frame"
+  },
+  {
+    "name": "two_borrowed_text_inputs",
+    "source": "def test(a: text, b: text) returns text:\n    return a\n",
+    "diagnostic": "a borrowed return permits at most one borrowed parameter"
+  },
+  {
+    "name": "text_bad_escape",
+    "source": "def test() returns text:\n    return \"\\a\"\n",
+    "diagnostic": "unknown text escape"
+  },
+  {
+    "name": "text_surrogate",
+    "source": "def test() returns text:\n    return \"\\u{d800}\"\n",
+    "diagnostic": "Unicode escape is not a Unicode scalar"
+  },
+  {
+    "name": "text_unterminated",
+    "source": "def test() returns text:\n    return \"open\n",
+    "diagnostic": "unterminated text literal or control character"
+  }
+]

@@ -1,0 +1,28 @@
+async def delayed(value: i32, delay: u32) returns i32 uses schedule, heap, io:
+    await sleepMs(delay)
+    return value
+
+async def makeOwned() returns array<u8> uses schedule, heap, io:
+    await sleepMs(1)
+    match array.tryFilled(heap, 1, 23u8):
+        case result.ok(data):
+            return move data
+        case result.err(error):
+            return await makeOwned()
+
+async def sum() returns i32 uses schedule, heap, io:
+    local staticView = "ready"
+    with tasks as group:
+        local first = group.start(delayed(10, 20))
+        local second = group.start(delayed(20, 10))
+        local unused = group.start(makeOwned())
+        local a = await move first
+        local b = await move second
+        if staticView.byteLen() == 5:
+            return a + b
+    return 0
+
+def main() returns i32 uses schedule, heap, io, blocking:
+    if run(sum()) == 30:
+        return 0
+    return 1

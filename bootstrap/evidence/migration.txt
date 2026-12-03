@@ -1,0 +1,94 @@
+Compiler PE imports KERNEL32.DLL, SHELL32.DLL
+Ran hello at -O0 with PE imports KERNEL32.DLL
+Ran gameplay at -O0 with PE imports KERNEL32.DLL
+Ran aggregates at -O0 with PE imports KERNEL32.DLL
+Ran particles at -O0 with PE imports KERNEL32.DLL
+Ran indexed at -O0 with PE imports KERNEL32.DLL
+Ran strings at -O0 with PE imports KERNEL32.DLL
+Ran references at -O0 with PE imports KERNEL32.DLL
+Ran arena at -O0 with PE imports KERNEL32.DLL
+Ran workers at -O0 with PE imports KERNEL32.DLL
+Ran tasks at -O0 with PE imports KERNEL32.DLL
+Ran cavern at -O0 with PE imports KERNEL32.DLL
+Ran hello at -O2 with PE imports KERNEL32.DLL
+Ran gameplay at -O2 with PE imports KERNEL32.DLL
+Ran aggregates at -O2 with PE imports KERNEL32.DLL
+Ran particles at -O2 with PE imports KERNEL32.DLL
+Ran indexed at -O2 with PE imports KERNEL32.DLL
+Ran strings at -O2 with PE imports KERNEL32.DLL
+Ran references at -O2 with PE imports KERNEL32.DLL
+Ran arena at -O2 with PE imports KERNEL32.DLL
+Ran workers at -O2 with PE imports KERNEL32.DLL
+Ran tasks at -O2 with PE imports KERNEL32.DLL
+Ran cavern at -O2 with PE imports KERNEL32.DLL
+Built and listed gameMath.a
+Ran the original simulation and draft10 APIs together at -O0
+Ran the original simulation and draft10 APIs together at -O2
+Rejected spec-dedent
+Rejected spec-moved_owner
+Rejected spec-branch_move
+Rejected spec-loop_move
+Rejected spec-competing_borrow
+Rejected spec-frame_escape
+Rejected spec-local_ref_escape
+Rejected spec-missing_io
+Rejected spec-missing_drop
+Rejected spec-wrong_view
+Rejected spec-index_function_escape
+Rejected spec-borrowed_index_escape
+Rejected spec-twice_moved
+Rejected spec-short_borrow
+Rejected spec-lock_await
+Rejected spec-frame_await
+Rejected spec-blocking_indirectly
+Rejected spec-thread_heap
+Rejected spec-task_heap
+Rejected spec-generic_constraint
+Rejected spec-type_ambiguous
+Rejected spec-field_type_ambiguous
+Rejected spec-signature_cycle
+Rejected spec-fixed_inferred_signature
+Rejected spec-conflicting_annotation
+Rejected spec-decimal_in_integer_context
+Rejected spec-floating_literal_overflow
+Rejected spec-mixed_return_types
+Rejected spec-print_ambiguous
+Rejected spec-print_explicit_bound
+Rejected spec-inferred_recursion_effect
+Rejected spec-inferred_async_print_effect
+Rejected spec-inferred_pool_print_effect
+Rejected spec-inferred_lock_print_effect
+Rejected spec-inferred_callback_effect
+Rejected spec-pure_bound_conflict
+Rejected spec-text_escape
+Rejected spec-text_owner_live
+Rejected spec-text_view_outlives_owner
+Rejected spec-text_across_await
+Rejected spec-two_borrowed_text_inputs
+Rejected spec-text_bad_escape
+Rejected spec-text_surrogate
+Rejected spec-text_unterminated
+Rejected all 44 historical invalid Dahl source fixtures
+Rejected private package access
+Rejected the package dependency cycle
+Passed Dahl allocation and concurrency audit for strings at -O0
+Passed Dahl allocation and concurrency audit for strings at -O2
+Passed Dahl allocation and concurrency audit for references at -O0
+Passed Dahl allocation and concurrency audit for references at -O2
+Passed Dahl allocation and concurrency audit for arena at -O0
+Passed Dahl allocation and concurrency audit for arena at -O2
+Passed Dahl allocation and concurrency audit for workers at -O0
+Passed Dahl allocation and concurrency audit for workers at -O2
+Passed Dahl allocation and concurrency audit for tasks at -O0
+Passed Dahl allocation and concurrency audit for tasks at -O2
+Rejected used-after-move
+Rejected implicit-heap-cleanup
+Rejected effectful-transform
+Rejected other-indexed-view
+Rejected locked-owner
+Rejected escaping-validated-index
+Rejected unmatched-enum
+Verified advance has no allocation or free calls at -O2
+Verified advance returns its input pointer and length at -O2
+Verified creditDestination has no allocation or free calls at -O2
+Verified creditDestination compares its destination against the array length once at -O2

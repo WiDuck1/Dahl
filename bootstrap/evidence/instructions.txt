@@ -1,0 +1,342 @@
+## integerMix
+### Dahl
+imul eax,ecx,0x19660d
+add eax,edx
+ret
+
+### C
+imul eax,ecx,0x19660d
+add eax,edx
+ret
+
+### C++
+imul eax,ecx,0x19660d
+add eax,edx
+ret
+
+### Rust
+imul eax,ecx,0x19660d
+add eax,edx
+ret
+
+## healthAfterHit
+### Dahl
+xor eax,eax
+sub ecx,edx
+cmovae eax,ecx
+ret
+
+### C
+xor eax,eax
+sub ecx,edx
+cmovae eax,ecx
+ret
+
+### C++
+xor eax,eax
+sub ecx,edx
+cmovae eax,ecx
+ret
+
+### Rust
+xor eax,eax
+sub ecx,edx
+cmovae eax,ecx
+ret
+
+## readCell
+### Dahl
+cmp r8,rdx
+jae #4
+mov eax,DWORD PTR [rcx+r8*4]
+ret
+ud2
+
+### C
+cmp r8,rdx
+jae #4
+mov eax,DWORD PTR [rcx+r8*4]
+ret
+ud2
+
+### C++
+cmp r8,rdx
+jae #4
+mov eax,DWORD PTR [rcx+r8*4]
+ret
+ud2
+
+### Rust
+cmp r8,rdx
+jae #4
+mov eax,DWORD PTR [rcx+r8*4]
+ret
+ud2
+ud2
+
+## sumWrap
+### Dahl
+test rdx,rdx
+je #7
+cmp rdx,0x8
+jae #9
+xor r8d,r8d
+xor eax,eax
+jmp #28
+xor eax,eax
+ret
+mov r8,rdx
+and r8,0xfffffffffffffff8
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r8,rax
+jne #14
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+jmp #30
+add eax,DWORD PTR [rcx+r8*4]
+inc r8
+cmp rdx,r8
+jne #28
+ret
+
+### C
+test rdx,rdx
+je #7
+cmp rdx,0x8
+jae #9
+xor r8d,r8d
+xor eax,eax
+jmp #28
+xor eax,eax
+ret
+mov r8,rdx
+and r8,0xfffffffffffffff8
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r8,rax
+jne #14
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+jmp #30
+add eax,DWORD PTR [rcx+r8*4]
+inc r8
+cmp rdx,r8
+jne #28
+ret
+
+### C++
+test rdx,rdx
+je #7
+cmp rdx,0x8
+jae #9
+xor r8d,r8d
+xor eax,eax
+jmp #28
+xor eax,eax
+ret
+mov r8,rdx
+and r8,0xfffffffffffffff8
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r8,rax
+jne #14
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+jmp #30
+add eax,DWORD PTR [rcx+r8*4]
+inc r8
+cmp rdx,r8
+jne #28
+ret
+
+### Rust
+test rdx,rdx
+je #7
+cmp rdx,0x8
+jae #9
+xor eax,eax
+xor r8d,r8d
+jmp #28
+xor eax,eax
+ret
+mov r8,rdx
+and r8,0xfffffffffffffff8
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r8,rax
+jne #14
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+jmp #30
+add eax,DWORD PTR [rcx+r8*4]
+inc r8
+cmp rdx,r8
+jne #28
+ret
+
+## translate
+### Dahl
+test rdx,rdx
+je #27
+cmp rdx,0x8
+jae #6
+xor eax,eax
+jmp #21
+mov rax,rdx
+and rax,0xfffffffffffffff8
+movaps xmm0,xmm2
+shufps xmm0,xmm2,0x0
+xor r8d,r8d
+movups xmm1,XMMWORD PTR [rcx+r8*4]
+movups xmm3,XMMWORD PTR [rcx+r8*4+0x10]
+addps xmm1,xmm0
+addps xmm3,xmm0
+movups XMMWORD PTR [rcx+r8*4],xmm1
+movups XMMWORD PTR [rcx+r8*4+0x10],xmm3
+add r8,0x8
+cmp rax,r8
+jne #11
+jmp #25
+movss xmm0,DWORD PTR [rcx+rax*4]
+addss xmm0,xmm2
+movss DWORD PTR [rcx+rax*4],xmm0
+inc rax
+cmp rdx,rax
+jne #21
+xor eax,eax
+ret
+
+### C
+test rdx,rdx
+je #27
+cmp rdx,0x8
+jae #6
+xor eax,eax
+jmp #21
+mov rax,rdx
+and rax,0xfffffffffffffff8
+movaps xmm0,xmm2
+shufps xmm0,xmm2,0x0
+xor r8d,r8d
+movups xmm1,XMMWORD PTR [rcx+r8*4]
+movups xmm3,XMMWORD PTR [rcx+r8*4+0x10]
+addps xmm1,xmm0
+addps xmm3,xmm0
+movups XMMWORD PTR [rcx+r8*4],xmm1
+movups XMMWORD PTR [rcx+r8*4+0x10],xmm3
+add r8,0x8
+cmp rax,r8
+jne #11
+jmp #25
+movss xmm0,DWORD PTR [rcx+rax*4]
+addss xmm0,xmm2
+movss DWORD PTR [rcx+rax*4],xmm0
+inc rax
+cmp rdx,rax
+jne #21
+xor eax,eax
+ret
+
+### C++
+test rdx,rdx
+je #27
+cmp rdx,0x8
+jae #6
+xor eax,eax
+jmp #21
+mov rax,rdx
+and rax,0xfffffffffffffff8
+movaps xmm0,xmm2
+shufps xmm0,xmm2,0x0
+xor r8d,r8d
+movups xmm1,XMMWORD PTR [rcx+r8*4]
+movups xmm3,XMMWORD PTR [rcx+r8*4+0x10]
+addps xmm1,xmm0
+addps xmm3,xmm0
+movups XMMWORD PTR [rcx+r8*4],xmm1
+movups XMMWORD PTR [rcx+r8*4+0x10],xmm3
+add r8,0x8
+cmp rax,r8
+jne #11
+jmp #25
+movss xmm0,DWORD PTR [rcx+rax*4]
+addss xmm0,xmm2
+movss DWORD PTR [rcx+rax*4],xmm0
+inc rax
+cmp rdx,rax
+jne #21
+xor eax,eax
+ret
+
+### Rust
+test rdx,rdx
+je #27
+cmp rdx,0x8
+jae #6
+xor eax,eax
+jmp #21
+mov rax,rdx
+and rax,0xfffffffffffffff8
+movaps xmm0,xmm2
+shufps xmm0,xmm2,0x0
+xor r8d,r8d
+movups xmm1,XMMWORD PTR [rcx+r8*4]
+movups xmm3,XMMWORD PTR [rcx+r8*4+0x10]
+addps xmm1,xmm0
+addps xmm3,xmm0
+movups XMMWORD PTR [rcx+r8*4],xmm1
+movups XMMWORD PTR [rcx+r8*4+0x10],xmm3
+add r8,0x8
+cmp rax,r8
+jne #11
+jmp #25
+movss xmm0,DWORD PTR [rcx+rax*4]
+addss xmm0,xmm2
+movss DWORD PTR [rcx+rax*4],xmm0
+inc rax
+cmp rdx,rax
+jne #21
+xor eax,eax
+ret
+

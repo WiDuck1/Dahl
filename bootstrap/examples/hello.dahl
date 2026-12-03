@@ -1,0 +1,9 @@
+def healthAfterHit(health: u32, damage: u32) returns u32:
+    if damage >= health:
+        return 0
+    return health - damage
+
+def main() returns i32:
+    if healthAfterHit(100, 30) == 70:
+        return 0
+    return 1

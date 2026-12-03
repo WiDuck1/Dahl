@@ -1,0 +1,51 @@
+enum hitResult:
+    case alive(health: u32)
+    case dead
+
+record reward<itemType: copy>:
+    amount: itemType
+
+enum outcome<itemType: copy>:
+    case awarded(value: reward<itemType>)
+    case none
+
+constant initial: reward<i32> = reward { amount = 7 }
+
+def plusOne(value: i32) returns i32:
+    return value + 1
+
+def apply(action: def(i32) returns i32, value: i32) returns i32:
+    return action(value)
+
+def readReward() returns i32:
+    local message = outcome.awarded(initial)
+    match message:
+        case outcome.awarded(rewardValue):
+            return apply(root.plusOne, rewardValue.amount)
+        case outcome.none:
+            return 0
+
+def applyDamage(health: u32, damage: u32) returns hitResult:
+    if damage >= health:
+        return hitResult.dead
+    return hitResult.alive(health - damage)
+
+def healthRemaining(hit: hitResult) returns u32:
+    match hit:
+        case hitResult.alive(health):
+            return health
+        case hitResult.dead:
+            return 0
+
+def main() returns i32:
+    if healthRemaining(applyDamage(10, 3)) != 7:
+        return 1
+    if healthRemaining(applyDamage(3, 4)) != 0:
+        return 2
+    if wrappingAdd(255u8, 1) != 0:
+        return 3
+    if wrappingAdd(2147483647i32, 1) != -2147483648i32:
+        return 4
+    if readReward() != 8:
+        return 5
+    return 0

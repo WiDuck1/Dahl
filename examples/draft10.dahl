@@ -1,0 +1,143 @@
+export def defaultHealth(health, damage):
+    if damage >= health:
+        return 0
+    return health - damage
+
+export def healthAfterHit(health: u32, damage):
+    if damage >= health:
+        return 0
+    return health - damage
+
+export def defaultFraction():
+    return 0.5
+
+export pure def singleFraction() returns f32:
+    return 0.5
+
+export def numericGroup():
+    local mutable value = 0
+    value = 0.5
+    return value + 1
+
+export def showHealth(health: u32, damage: u32):
+    local remaining = healthAfterHit(health, damage)
+    print("Health:", remaining)
+
+export def printHealth(health: u32, damage: u32):
+    showHealth(health, damage)
+
+def recursiveFirst(remaining: u32) returns unit:
+    if remaining == 0:
+        print("Done")
+        return
+    recursiveSecond(remaining - 1)
+
+def recursiveSecond(remaining: u32) returns unit:
+    recursiveFirst(remaining)
+
+export def recursiveOutput():
+    recursiveSecond(2)
+
+pure def printerFactory():
+    return recursiveOutput
+
+export def indirectOutput():
+    local action = printerFactory()
+    action()
+
+export pure def staticGreeting() returns text:
+    return "Hei, Kongsberg ☃ -- \u{1F3AE}"
+
+export pure def greetingBytes() returns slice<u8>:
+    return "a\0b".bytes()
+
+export pure def literalByteLength() returns usize:
+    return "å".byteLen()
+
+export pure def literalScalarLength() returns usize:
+    return "å".scalarLen()
+
+export pure def viewWindow(value: text, start, stop):
+    return value.sliceBytes(start, stop)
+
+export pure def literalNotNormalized() returns bool:
+    return "å" != "a\u{30a}"
+
+export pure def byteAt(value: slice<u8>, offset):
+    return value[offset]
+
+export def concat(first: text, second: text):
+    return string.tryConcat(heap, first, second)
+
+export pure def transferString(message: string) returns string:
+    return move message
+
+export def testString(value: slice<u8>):
+    match string.tryFromUtf8(heap, value):
+        case result.ok(message):
+            local view = message.asText()
+            if view == message and message == "å\0":
+                return 7
+            return 4
+        case result.err(error):
+            match error:
+                case textError.invalidUtf8:
+                    return 2
+                case textError.allocation(detail):
+                    return 3
+
+async def staticViewAcrossAwait():
+    local greeting = staticGreeting()
+    await sleepMs(1)
+    return greeting.byteLen()
+
+export def runStaticView():
+    return run(staticViewAcrossAwait())
+
+def textWorker(value: text) returns usize:
+    return value.byteLen()
+
+export def scopedText():
+    local greeting = staticGreeting()
+    with threads as workers:
+        local job = workers.start(textWorker, greeting)
+        return workers.join(move job)
+
+export def showOwned(value: text):
+    match string.tryCopy(heap, value):
+        case result.ok(message):
+            print(message)
+        case result.err(error):
+            print("Could not copy")
+
+def argument(value: text) returns text:
+    print("argument", value)
+    return value
+
+export def argumentOrder():
+    print(argument("left"), argument("right"))
+
+def makeGreeting() returns string:
+    match string.tryCopy(heap, "å\0"):
+        case result.ok(message):
+            return move message
+        case result.err(error):
+            while true:
+                pass
+
+export def showTemporaryView():
+    print(makeGreeting().asText())
+
+export def testTemporaryMatch():
+    match makeGreeting().sliceBytes(0, 2):
+        case option.some(view):
+            if view == "å":
+                return view.scalarLen()
+            return 0
+        case option.none:
+            return 0
+
+export def formats():
+    print()
+    print("a\0b", true, false, -2147483648i32, 4294967295u32, 18446744073709551615usize, 255u8)
+    print(0.0f64, -0.0f32, 1.0f64 / 0.0, -1.0f32 / 0.0, 0.0f64 / 0.0, 0.1f32, 0.1f64)

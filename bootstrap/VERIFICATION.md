@@ -1,0 +1,65 @@
+# Native Dahl compiler verification
+
+## Windows runtime and executable dependencies
+
+`runtime.dahl` supplies memory operations, allocation, UTF-8 processing, numeric formatting and parsing, arena reservations, threading, locking, worker queues, and cooperative task scheduling. `startup.dahl` provides the Windows executable entry point. The build links with `-nostdlib` and selects the PE entry point explicitly. The compiler's command-line and file driver remains freestanding C. [Runtime source](runtime.dahl) · [Startup source](startup.dahl) · [Compiler driver](host.c)
+
+GNU `objdump` showed only `KERNEL32.dll` and `SHELL32.dll` in the compiler's PE import table. The 22 standalone example builds, the two builds of the stock API harness, and the audited executables imported only `KERNEL32.dll`. No build in that set imported a CRT DLL or an `api-ms-win-crt-*` contract. [PE import checks](evidence/migration.txt)
+
+## Self-hosting
+
+With Python absent from `PATH`, three compiler generations emitted 1,326,039 identical bytes of LLVM IR for `compiler.dahl`. The SHA-256 was `83575d14872c7eaef33184a68e0e23d74116044b086843a0d9895be355265f4e`. Successive compilers also emitted identical runtime IR with SHA-256 `a3d9ef63417f7e83abb14f6233394c0d309968561a6a786e49f175d18b734427`. The shipped executable uses the stage 2 compiler object. [Bootstrap log](evidence/bootstrap.txt)
+
+```powershell
+.\bootstrap\rebuild.ps1 -WorkDir build\native-bootstrap
+```
+
+## Language features migrated to Dahl
+
+With Python absent from `PATH`, the native compiler built and ran 11 standalone examples at `-O0` and `-O2`. A Dahl harness imported the original `simulation.dahl` and `draft10.dahl` sources and exercised their APIs at both optimization levels. The suite also built and listed the `gameMath` archive. The compiler rejected all 44 historical invalid sources and both invalid packages, which test private access and a dependency cycle. [Migration log](evidence/migration.txt)
+
+The instrumented Dahl runtime counted matched allocations and frees in the string, reference, arena, worker, and task tests. UTF-8 validation of malformed input made no allocation. The arena case used only the two backing allocations in the fixture and exercised cursor restoration after an early return. The allocation and thread counts stayed at the expected totals through two pooled batches. The async test observed overlapping timers, zero native threads, and cleanup of the uncollected result. These checks passed at both optimization levels. [Audit startup](tests/audit-startup.dahl)
+
+At each optimization level, 297 IEEE binary32 and binary64 inputs round-tripped through Dahl's decimal parser and formatter. The suite checked exact halfway rounding, subnormal values, signed zero, and the spelling of infinities and NaN. [Float test results](evidence/float.txt)
+
+The optimized LLVM for `advance` writes updated positions into the input buffer, returns the original pointer and length, and has no calls to allocate or free memory. The optimized LLVM for `creditDestination` compares the destination to the array length once before the loop. An invalid destination leaves the buffer unchanged. Checked addition still traps on overflow. [Particle IR](evidence/particles-O2.ll) · [Indexed-view IR](evidence/indexed-O2.ll)
+
+```powershell
+.\bootstrap\tests\migration.ps1 -WorkDir build\migration-verification
+.\bootstrap\tests\float.ps1 -WorkDir build\float-verification
+```
+
+## Machine code compared with C, C++, and Rust
+
+The test uses Windows x64, default x86-64 features, and `-O2`. Dahl and the Clang C and C++ baselines use LLVM 20.1.2. Rust 1.89.0 uses LLVM 20.1.7. The disassembly comparison strips alignment NOPs and normalizes branch addresses.
+
+| Kernel | Dahl instructions | C | C++ | Rust |
+| --- | ---: | --- | --- | --- |
+| Wrapping integer mix | 3 | Identical | Identical | Identical |
+| Saturating damage calculation | 4 | Identical | Identical | Identical |
+| Checked slice read | 5 | Identical | Identical | 6 instructions, including a second `ud2` in the trap block |
+| Wrapping integer sum | 33 | Identical | Identical | 33 instructions in a different sequence |
+| In-place float translation | 29 | Identical | Identical | Identical |
+
+The probes matched outputs across all four implementations for 16 slice lengths, including empty slices and vector tails, and for over 500 scalar input pairs. Dahl preserved bounds, overflow, and signed-division traps at `-O0` and `-O2`. LLVM vectorized both loops. [Disassembly](evidence/instructions.txt) · [Direct LLVM IR](evidence/kernels-direct.ll) · [Optimized LLVM IR](evidence/kernels-O2.ll)
+
+The timing probe used 4,096 elements per call and 12,000 calls per sample. It rotated compiler order and took medians over nine measured rounds after warm-up. Timing varied on the host even when the normalized instructions matched. The instruction comparisons establish code generation parity for these kernels.
+
+| Compiler | Wrapping sum, ns per call | Float translation, ns per call |
+| --- | ---: | ---: |
+| Dahl | 139.842 | 153.925 |
+| C | 138.875 | 162.500 |
+| C++ | 137.808 | 161.658 |
+| Rust | 140.250 | 162.508 |
+
+[Performance log](evidence/performance.txt) · [Raw timing samples](evidence/timings.txt)
+
+The comparison harness uses PowerShell, Rust for `x86_64-pc-windows-gnu`, GNU `objdump`, and the same LLVM and linker tools.
+
+```powershell
+.\bootstrap\tests\performance.ps1 -WorkDir build\performance
+```
+
+## Scope of the migration
+
+The native implementation runs the migrated language features without a Python fallback. The tests establish compatibility for the shipped examples and the recorded rejection cases. Conservative lifetime analysis, concrete worker entry points, and limited nested writes and recursive owned destructors still restrict some draft 0.11 programs. The executable and runtime target Windows x64.

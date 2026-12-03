@@ -1,0 +1,39 @@
+record label:
+    data: option<string>
+
+pure def window(value: text, start, stop):
+    return value.sliceBytes(start, stop)
+
+def greeting() returns string uses heap:
+    match string.tryConcat(heap, "\u{e5}", "\0z"):
+        case result.ok(name):
+            return move name
+        case result.err(error):
+            return greeting()
+
+def main() returns i32:
+    match greeting().sliceBytes(0, 2):
+        case option.some(view):
+            if view.byteLen() != 2 or view.scalarLen() != 1 or view != "\u{e5}":
+                return 1
+        case option.none:
+            return 2
+    match window("\u{e5}\0z", 1, 2):
+        case option.some(view):
+            return 3
+        case option.none:
+            pass
+    match string.tryFromUtf8(heap, "a\0b".bytes()):
+        case result.ok(data):
+            local value = label { data = option.some(move data) }
+            local another = greeting()
+            local view = another.asText()
+            if view != another or another.bytes()[3] != 122u8:
+                return 4
+        case result.err(error):
+            match error:
+                case textError.invalidUtf8:
+                    return 5
+                case textError.allocation(detail):
+                    return 6
+    return 0

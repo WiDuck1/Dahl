@@ -1,0 +1,9 @@
+[package]
+name = "cavern"
+version = "0.1.0"
+
+[executables]
+cavern = "src/main.dahl"
+
+[dependencies]
+math = { path = "../gameMath" }

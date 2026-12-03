@@ -1,0 +1,54 @@
+module simulation
+module textCases
+
+def simulationChecks() returns i32:
+    if simulation.genericValue(213u32) != 213 or simulation.breakFromMatch() != 3:
+        return 1
+    if simulation.allocationLength(18446744073709551615usize) != 0:
+        return 2
+    if simulation.runTasks() != 30 or simulation.countCompletions() != 2:
+        return 3
+    simulation.abandonWorkerResult()
+    simulation.runAbandonedTask()
+    match arena.tryNew(heap, 64):
+        case result.ok(value):
+            local mutable storage = move value
+            if simulation.firstAllocation(borrow mutable storage) != 12 or simulation.firstAllocation(borrow mutable storage) != 12:
+                return 4
+        case result.err(error):
+            return 5
+    match array.tryFilled(heap, 5, 0.0f32):
+        case result.ok(value):
+            local first = simulation.updateOnWorker(move value, 1.0f32)
+            local mutable positions = simulation.updateTwoChunks(move first, 2, 3.0f32)
+            local mutable workers = pool.new(heap, 2, 2, 64)
+            simulation.updateWithPool(borrow mutable workers, borrow mutable positions, 5, 1.0f32)
+            simulation.updateWithPool(borrow mutable workers, borrow mutable positions, 0, 1.0f32)
+            if positions[0] != 6.0f32 or positions[4] != 6.0f32:
+                return 6
+        case result.err(error):
+            return 7
+    return 0
+
+def textChecks() returns i32:
+    local textValue = textCases.staticGreeting()
+    if textCases.runStaticView() != textValue.byteLen() or textCases.scopedText() != textValue.byteLen():
+        return 8
+    if textCases.testTemporaryMatch() != 1 or textCases.defaultHealth(90, 30) != 60:
+        return 9
+    if textCases.testString("\u{e5}\0".bytes()) != 7 or textCases.byteAt(textCases.greetingBytes(), 2) != 98u8:
+        return 10
+    match textCases.viewWindow("\u{e5}\0", 0, 2):
+        case option.some(view):
+            if view != "\u{e5}":
+                return 11
+        case option.none:
+            return 12
+    textCases.indirectOutput()
+    return 0
+
+def main() returns i32:
+    local result = simulationChecks()
+    if result != 0:
+        return result
+    return textChecks()

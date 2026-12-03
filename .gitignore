@@ -1,0 +1,8 @@
+/build/
+/work/
+*.o
+*.exe
+*.a
+*.zip
+!/bin/dahlc-native.exe
+!/bin/dahl-runtime.a

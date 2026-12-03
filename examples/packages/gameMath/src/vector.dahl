@@ -1,0 +1,6 @@
+export record vec2:
+    export x: f32
+    export y: f32
+
+export def horizontal(speed: f32) returns vec2:
+    return vec2 { x = speed, y = 0.0 }

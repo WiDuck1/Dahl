@@ -1,0 +1,6 @@
+external def ExitProcess(status: u32)
+external def dahl_program_main() returns i32
+external def dahl_runtime_check(status: i32) returns i32
+
+export def dahl_program_start():
+    ExitProcess(rawU32(dahl_runtime_check(dahl_program_main())))
