@@ -1787,6 +1787,8 @@ def header() returns unit:
         result = readType()
     elseif external:
         result = tyUnit
+    elseif isEntry(fn):
+        result = tyI32
     else:
         result = variable()
     put(fn, fnResultLane, result)
@@ -6013,9 +6015,9 @@ def planFunction(fn: i32) returns unit:
             fail("a borrowed return permits at most one borrowed parameter")
     storeParams(fn)
     body()
-    if state(closedKey) == 0 and state(returnTypeKey) != tyUnit:
-        fail("a non-unit function can fall through")
     if state(closedKey) == 0:
+        if state(returnTypeKey) != tyUnit and not isEntry(fn):
+            fail("a non-unit function can fall through")
         cleanupLocals(0)
     put(fn, fnActualLane, state(effectKey))
     local count = state(slotsKey)
@@ -6060,7 +6062,7 @@ def inferBody(fn: i32) returns unit:
     entrySetup(fn)
     storeParams(fn)
     body()
-    if state(closedKey) == 0:
+    if state(closedKey) == 0 and not isEntry(fn):
         unify(cell(fn, fnResultLane), tyUnit)
     local mutable i = first
     while i < state(variablesKey):
@@ -6175,7 +6177,9 @@ def emitFunction(fn: i32) returns unit:
     body()
     if state(closedKey) == 0:
         cleanupLocals(0)
-        if returnsVoid(fn):
+        if isEntry(fn):
+            write("  ret i32 0\n")
+        elseif returnsVoid(fn):
             write("  ret void\n")
         else:
             write("  ret i8 0\n")

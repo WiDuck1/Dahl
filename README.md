@@ -2,7 +2,7 @@
 
 Dahl is a statically typed language for game loops and simulations. The Windows x64 compiler emits LLVM IR directly. The program runtime and startup are written in Dahl. The compiler and generated executables link without the C runtime (CRT), and the build and verification scripts run without Python.
 
-[Dahl 0.11 language specification](dahl-language-spec-0.11.md)
+[Dahl 0.21 language specification](dahl-language-spec-0.21.md)
 
 ## Build programs
 
@@ -18,6 +18,8 @@ New-Item -ItemType Directory -Force build
 .\bin\dahlc-native.exe build examples\simulation.dahl --library -o build\simulation.a
 .\bin\dahlc-native.exe build bootstrap\examples\kernels.dahl --emit optimized-llvm -o build\kernels.ll
 ```
+
+`main` returns exit status `0` when it reaches the end of its body. Use an explicit return such as `return 1` to exit with a different status.
 
 `--emit llvm` writes direct IR and requires no external toolchain. `--emit optimized-llvm`, `--emit object`, and `--emit asm` invoke LLVM. `--opt 0` keeps optimizations off and `--opt 2` is the default. Both preserve required traps.
 

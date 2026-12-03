@@ -21,6 +21,16 @@ Ran arena at -O2 with PE imports KERNEL32.DLL
 Ran workers at -O2 with PE imports KERNEL32.DLL
 Ran tasks at -O2 with PE imports KERNEL32.DLL
 Ran cavern at -O2 with PE imports KERNEL32.DLL
+Verified explicit-zero at -O0 exits with 0
+Verified explicit-zero at -O2 exits with 0
+Verified explicit-one at -O0 exits with 1
+Verified explicit-one at -O2 exits with 1
+Verified conditional-fallthrough at -O0 exits with 0
+Verified conditional-fallthrough at -O2 exits with 0
+Verified conditional-return at -O0 exits with 1
+Verified conditional-return at -O2 exits with 1
+Rejected ordinary-function-fallthrough
+Rejected bare-entry-return
 Built and listed gameMath.a
 Ran the original simulation and draft10 APIs together at -O0
 Ran the original simulation and draft10 APIs together at -O2

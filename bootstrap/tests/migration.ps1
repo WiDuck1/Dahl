@@ -66,6 +66,36 @@ foreach ($optimization in 0, 2) {
     }
 }
 
+$entryCases = [ordered]@{
+    'explicit-zero' = @{ Source = "def main():`n    return 0"; Status = 0 }
+    'explicit-one' = @{ Source = "def main() returns i32:`n    return 1"; Status = 1 }
+    'conditional-fallthrough' = @{ Source = "def main() returns i32:`n    local status = 0`n    if status != 0:`n        return 1"; Status = 0 }
+    'conditional-return' = @{ Source = "def main():`n    local status = 1`n    if status != 0:`n        return 1"; Status = 1 }
+}
+foreach ($name in $entryCases.Keys) {
+    $case = $entryCases[$name]
+    $source = Join-Path $build "$name.dahl"
+    Set-Content -LiteralPath $source -Value $case.Source -Encoding ascii
+    foreach ($optimization in 0, 2) {
+        $path = Join-Path $build "$name-O$optimization.exe"
+        $null = Invoke-Checked $compilerPath @('build', $source, '--opt', $optimization, '-o', $path)
+        $process = Start-Process -FilePath $path -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode -ne $case.Status) {
+            throw "$name at -O$optimization exited with $($process.ExitCode), expected $($case.Status)"
+        }
+        Write-Output "Verified $name at -O$optimization exits with $($case.Status)"
+    }
+}
+Reject 'ordinary-function-fallthrough' @'
+def helper() returns i32:
+    pass
+'@ 'type mismatch'
+
+Reject 'bare-entry-return' @'
+def main():
+    return
+'@ 'type mismatch'
+
 $archive = Join-Path $build 'gameMath.a'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root 'examples/packages/gameMath'), '--library', '-o', $archive)
 $members = @(Invoke-Checked $archiver @('t', $archive))

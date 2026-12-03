@@ -7,6 +7,5 @@ def showHealth(health, damage):
     local remaining = healthAfterHit(health, damage)
     print("Health:", remaining)
 
-def main() returns i32:
+def main():
     showHealth(100, 30)
-    return 0

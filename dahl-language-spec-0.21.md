@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.11**
+**Draft specification 0.21**
 
 ## 1. Purpose and scope
 
@@ -23,7 +23,7 @@ The initial target is a native desktop game loop. This draft covers local packag
 - Keywords are lowercase, such as `def`, `with`, and `await`. Built-in names and example identifiers use lower camel case, such as `array`, `tryFilled`, `mutableSlice`, and `healthAfterHit`. For multiword names, the first word starts with a lowercase letter and each later word starts with a capital. User-defined identifiers follow the identifier rules above.
 - A block header ends with `:`. The next line with code must be indented further than the header. Sibling lines in a block start at the same indentation level, and top-level declarations start at the left margin. Dedenting must return to an existing enclosing level, and the compiler closes any open blocks at the end of the file. Indent with spaces. The examples use four spaces per level. An unexpected indent, an unmatched dedent, or a tab in indentation is a compile error. Use `pass` for a statement block that intentionally does nothing.
 - `local name = value` introduces an immutable binding. `local mutable name = value` lets you assign to it or its value fields. An optional type annotation follows the name, as in `local speed: f32 = 4.0`. Every binding starts with a value.
-- In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` or falling through the function body is allowed only when the result type is `unit`. An expression of type `unit` can be a statement on its own.
+- In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` requires a `unit` result. Falling through the function body is allowed for `unit` functions and the executable entry point (§3). An expression of type `unit` can be a statement on its own.
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
 - `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
 - Values and call arguments are evaluated eagerly, left to right. `and` and `or` short-circuit and take boolean operands. In descending precedence, expressions bind by postfix calls, fields and indexing, then unary operators such as `not`, unary `-`, `move`, `borrow`, and `await`, then `*` and `/`, then `+` and `-`, then comparisons and equality, then `and`, then `or`. Arithmetic operators at the same precedence associate left to right. Assignment is a statement.
@@ -108,14 +108,15 @@ The game's manifest assigns the alias `math` to that library. Its entry point ca
 import math.vec2
 import math.horizontal
 
-def main() returns i32:
+def main():
     local wind: vec2 = horizontal(12.0)
-    if wind.x > 0.0:
-        return 0
-    return 1
+    if wind.x <= 0.0:
+        return 1
 ```
 
-Every executable root explicitly declares a synchronous `def main() returns i32:`. It can infer or specify effects like any other function. Its return value is passed to the host as the exit status. Libraries expose resolved function types and effective effect sets through their exported interface. The build resolves inferred types and effects within the library before checking its callers.
+Every executable root declares a synchronous, non-generic `main` with no parameters. The result type is `i32` whether the function spells it out with `returns i32` or omits the annotation. The return value becomes the process exit status. Reaching the end of the body performs normal cleanup and implicitly returns `0`. Explicit returns such as `return 0` and `return 1` exit immediately after normal cleanup. A bare `return` is a type error in the entry point. The function can infer or specify effects like any other function.
+
+Libraries expose resolved function types and effective effect sets through their exported interface. The build resolves inferred types and effects within the library before checking its callers.
 
 ## 4. Types and values
 
@@ -143,7 +144,7 @@ The compiler resolves all types before execution. A parameter, result, or local 
 
 Inference gathers requirements from the function's own body. An initializer or assignment connects a local binding to the value it holds. An annotated return type constrains the expressions returned. A call to a function with resolved types constrains the arguments and result. Record constructors, enum variants, and other operations with known input types provide the same kind of information. A condition in `if` or `while` requires `bool`. Numeric arithmetic and ordered comparisons require matching numeric operand types. Arithmetic results use the operand type, and comparisons return `bool`. A field access alone does not identify which record type the receiver has.
 
-For an omitted result type, all value-returning statements must agree on one type. A reachable bare `return` or a path that can fall through the body requires `unit`. A function with no value-returning statements defaults to `unit` when its result is omitted. A function that can return a non-unit value must return a value on every path that exits normally.
+The executable entry point has the fixed result type and fallthrough rule in §3. For other functions with an omitted result type, all value-returning statements must agree on one type. A reachable bare `return` or a path that can fall through the body requires `unit`. A function with no value-returning statements defaults to `unit` when its result is omitted. A function with a non-unit result must return a value on every path that exits normally.
 
 The compiler resolves explicit annotations and constraints together before applying numeric defaults. The same rules apply to parameters, return values, locals, and literals:
 
@@ -500,6 +501,9 @@ An implementation may generate machine code directly or use a native backend suc
 | Case | Required outcome |
 |---|---|
 | Build `cavern` against the `gameMath` example | Its public imports resolve, and `main` returns `0`. |
+| Let executable `main` reach the end of its body with or without an explicit `returns i32` | Normal cleanup runs, and the process exits with status `0`. |
+| Execute `return 0` or `return 1` in `main` | The process exits with the specified status after normal cleanup. |
+| Use a bare `return` in `main` or let an ordinary non-unit function fall through | Static type error. |
 | Import `math.vector.vec2` directly from `cavern` | Static error because `vector` is private. `math.vec2` resolves through the re-export. |
 | Give two library packages path dependencies on each other | The build reports the cycle before compilation. |
 | Dedent a statement to an indentation level that has no enclosing block | Static error at the incorrectly indented line. |
