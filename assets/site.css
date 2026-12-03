@@ -124,6 +124,7 @@ code { font-family: var(--mono); font-size: .91em; }
 .doc-index a[aria-current="location"] { font-weight: 700; }
 .doc-search { margin-bottom: 12px; }
 .doc-search input { width: 100%; min-height: 40px; border: 1px solid #cbd8cd; border-radius: 10px; background: var(--paper); color: var(--ink); padding: 6px 10px; font-size: .88rem; }
+.doc-search input:focus { outline: none; border-color: #727a77; }
 .search-results { display: grid; gap: 2px; max-height: 255px; overflow-y: auto; margin: 7px 0 0; padding: 4px; list-style: none; background: var(--paper); border-radius: 10px; border: 1px solid var(--line); }
 .search-results .empty { padding: 6px 8px; color: var(--muted); font-size: .84rem; }
 .doc-article { min-width: 0; max-width: 790px; }
