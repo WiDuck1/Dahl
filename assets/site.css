@@ -25,9 +25,10 @@ button[hidden], [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid #28775d; outline-offset: 4px; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { line-height: 1.07; }
-h1, h2 { letter-spacing: -.069em; font-weight: 760; }
+h1, h2 { letter-spacing: -.015em; font-weight: 760; }
 h2 { font-size: clamp(2.4rem, 5vw, 4.65rem); }
-h3 { letter-spacing: -.042em; font-weight: 720; }
+h3 { font-weight: 720; }
+:is(strong, th, .site-nav a, .github-link, .release-link, .button, .text-link, .doc-index a[aria-current="location"], .doc-sidebar summary) { letter-spacing: .01em; }
 p { color: var(--muted); }
 code { font-family: var(--mono); font-size: .91em; }
 :not(pre) > code { padding: .1em .27em; background: rgba(61, 118, 90, .095); border-radius: 5px; }
@@ -38,12 +39,12 @@ code { font-family: var(--mono); font-size: .91em; }
 
 .site-header { position: sticky; top: 0; z-index: 5; background: rgba(248, 249, 245, .94); border-bottom: 1px solid var(--line); backdrop-filter: blur(14px); }
 .header-inner { min-height: 70px; display: flex; align-items: center; gap: clamp(19px, 3vw, 40px); }
-.brand { display: inline-flex; align-items: center; gap: 9px; flex: 0 0 auto; text-decoration: none; color: var(--ink); font-size: 1.36rem; letter-spacing: -.075em; font-weight: 780; }
+.brand { display: inline-flex; align-items: center; gap: 9px; flex: 0 0 auto; text-decoration: none; color: var(--ink); font-size: 1.36rem; letter-spacing: -.01em; font-weight: 780; }
 .brand img { width: 32px; height: 32px; border-radius: 8px; }
 .site-nav { margin-left: auto; display: flex; align-items: center; gap: clamp(15px, 3vw, 33px); }
-.site-nav a, .github-link, .site-footer nav a { text-decoration: none; font-size: .9rem; font-weight: 625; }
+.site-nav a, .github-link { text-decoration: none; font-size: .9rem; font-weight: 625; }
 .site-nav a { color: var(--muted); }
-.site-nav a:hover, .site-nav a[aria-current="page"], .site-footer nav a:hover { color: var(--accent); text-decoration: underline; }
+.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--accent); text-decoration: underline; }
 .github-link { display: inline-flex; align-items: center; gap: .42em; min-height: 36px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px; }
 .github-link:hover { background: var(--active); }
 
@@ -52,7 +53,7 @@ code { font-family: var(--mono); font-size: .91em; }
 .release-link { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; border: 1px solid #dce6d9; background: #edf3e9; padding: 5px 12px; text-decoration: none; font-size: .79rem; line-height: 1.5; font-weight: 680; }
 .release-link:hover { background: #e1eee2; }
 .release-dot { width: 7px; height: 7px; background: #40876a; border-radius: 50%; }
-.hero h1 { margin-top: 21px; font-size: clamp(3.55rem, 6.4vw, 6rem); line-height: .98; letter-spacing: -.084em; text-wrap: balance; }
+.hero h1 { margin-top: 21px; font-size: clamp(3.55rem, 5.8vw, 5.375rem); line-height: .98; text-wrap: balance; }
 .hero p { max-width: 31rem; margin-top: 24px; font-size: clamp(1.03rem, 1.8vw, 1.19rem); line-height: 1.58; }
 .hero-art { margin: 0; border-radius: 32px; overflow: hidden; background: #c3e4ec; box-shadow: 0 30px 50px -46px #154838ba; }
 .hero-art img { width: 100%; aspect-ratio: 1; object-fit: cover; }
@@ -109,11 +110,6 @@ code { font-family: var(--mono); font-size: .91em; }
 .book-promo > img { width: 100%; background: #f4f8f6; border: 1px solid var(--line); border-radius: var(--radius); }
 .book-promo h2 { font-size: clamp(2.5rem, 5vw, 4.3rem); }
 .book-promo p { max-width: 30rem; margin-block: 13px 19px; font-size: 1.08rem; }
-.site-footer { border-top: 1px solid var(--line); }
-.footer-inner { min-height: 88px; display: flex; align-items: center; flex-wrap: wrap; gap: 15px 21px; padding-block: 17px; }
-.footer-version { color: var(--muted); font-size: .83rem; }
-.site-footer nav { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 22px; margin-left: auto; }
-.site-footer nav a { color: var(--muted); }
 
 .doc-masthead { display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 32%, 375px); align-items: center; gap: 28px; padding-block: clamp(47px, 6vw, 82px) 34px; border-bottom: 1px solid var(--line); }
 .doc-masthead h1 { margin-top: 13px; font-size: clamp(3.45rem, 7.5vw, 6.4rem); line-height: .99; }
@@ -159,7 +155,7 @@ code { font-family: var(--mono); font-size: .91em; }
 
 @media (max-width: 900px) {
   .hero { gap: 26px; }
-  .hero h1 { font-size: clamp(3.2rem, 7.25vw, 5.2rem); }
+  .hero h1 { font-size: clamp(2.75rem, 6.5vw, 5.2rem); }
   .feature { min-height: 225px; }
   .example-panel { gap: 23px; }
   .install-inner { grid-template-columns: .76fr 1.24fr; gap: 26px; }
@@ -186,8 +182,8 @@ code { font-family: var(--mono); font-size: .91em; }
   .install-steps li::before { width: 24px; height: 24px; left: 14px; top: 19px; }
   .book-promo { gap: 22px; }
   .book-promo > img { max-width: min(100%, 480px); }
-  .site-footer nav { margin-left: 0; width: 100%; }
   .doc-masthead { grid-template-columns: 1fr; padding-top: 42px; gap: 17px; }
+  .doc-masthead h1 { font-size: clamp(2.55rem, 13vw, 3.45rem); }
   .doc-masthead img { display: none; }
   .doc-layout { padding-top: 18px; gap: 26px; }
   .doc-sidebar { position: static; max-height: none; padding: 10px 14px; border: 1px solid var(--line); border-radius: 13px; background: #f2f5ee; }
