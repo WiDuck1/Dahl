@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">
-    <img src="assets/dahl-banner-daylight-transparent.svg" alt="The Dahl programming language, with an illustrated Norwegian fjord" width="482">
+    <img src="assets/dahl-banner-daylight-centered-title-case.svg" alt="The Dahl programming language, with an illustrated Norwegian fjord" width="482">
   </a>
 </p>
 
