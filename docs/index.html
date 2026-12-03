@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The Dahl 0.11 language book. Learn the syntax, ownership, effects, arrays, concurrency, packages, and native toolchain.">
+  <meta name="theme-color" content="#f8f9f5">
+  <title>The Dahl book — Documentation for draft 0.11</title>
+  <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script defer src="../assets/site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#book-content">Skip to the book</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="../index.html" aria-label="Dahl home"><img src="../assets/dahl-avatar-daylight.png" alt="" width="32" height="32"><span>Dahl</span></a>
+      <nav class="site-nav" aria-label="Main"><a href="../index.html#install">Install</a><a href="index.html" aria-current="page">Documentation</a></nav>
+      <a class="github-link" href="https://github.com/WiDuck1/Dahl">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <header class="doc-masthead">
+      <div>
+        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.11 draft</a>
+        <h1>The Dahl book</h1>
+        <p>A guide to writing Dahl and understanding how its native compiler checks and builds your code.</p>
+      </div>
+      <img src="../assets/dahl-banner-daylight.svg" alt="Dahl language wordmark and a Norwegian fjord" width="482" height="240">
+    </header>
+
+    <div class="doc-layout">
+      <aside class="doc-sidebar">
+        <details open id="chapter-menu">
+          <summary>Chapters and search</summary>
+          <div class="doc-nav-content">
+            <div class="doc-search" hidden>
+              <label class="sr-only" for="doc-query">Search the Dahl book</label>
+              <input id="doc-query" type="search" placeholder="Search the book" autocomplete="off" aria-controls="doc-results">
+              <ul class="search-results" id="doc-results" hidden></ul>
+              <p class="sr-only" id="search-status" role="status"></p>
+            </div>
+            <nav aria-label="Book chapters">
+              <ul class="doc-index">
+                <li><a href="#getting-started" aria-current="location">Getting started</a></li>
+                <li><a href="#syntax">Syntax and control flow</a></li>
+                <li><a href="#types">Types and values</a></li>
+                <li><a href="#text">Text and strings</a></li>
+                <li><a href="#ownership">Ownership and borrowing</a></li>
+                <li><a href="#effects">Effects</a></li>
+                <li><a href="#memory">Arrays and frame storage</a></li>
+                <li><a href="#concurrency">Threads, pools, and tasks</a></li>
+                <li><a href="#packages">Packages and modules</a></li>
+                <li><a href="#compiler">Native compiler</a></li>
+                <li><a href="#implementation">Implementation status</a></li>
+              </ul>
+            </nav>
+          </div>
+        </details>
+      </aside>
+
+      <article id="book-content" class="doc-article" tabindex="-1">
+        <section class="doc-section" id="getting-started">
+          <h2><a href="#getting-started">Getting started</a></h2>
+          <p><a href="../index.html#install">Install the Windows x64 toolchain</a>, then save this program as <code>hello.dahl</code> in the extracted <code>dahl</code> directory. The explicit <code>main</code> signature identifies the entry point, and its result becomes the process exit code.</p>
+          <div class="code-block"><div class="code-header"><span>hello.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="hello" data-executable>def main() returns i32:
+    print("Hello, Dahl!")
+    return 0</code></pre></div>
+          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahlc-native.exe build hello.dahl -o hello.exe
+.\hello.exe</code></pre></div>
+          <p>The executable prints <code>Hello, Dahl!</code>. The compiler infers <code>io</code> and <code>blocking</code> from the call to <code>print</code>.</p>
+        </section>
+
+        <section class="doc-section" id="syntax">
+          <h2><a href="#syntax">Syntax and control flow</a></h2>
+          <p>Dahl source is UTF-8 with a <code>.dahl</code> extension. Use spaces for indentation. A block header ends in a colon, and <code>--</code> starts a line comment. A line break inside parentheses, brackets, or braces is whitespace.</p>
+          <p>A <code>local</code> binding is immutable unless declared <code>local mutable</code>. Use <code>if</code>, <code>elseif</code>, and <code>else</code> for branches. A <code>while</code> loop requires a Boolean condition and supports <code>break</code> and <code>continue</code>. Draft 0.11 uses <code>while</code> for counted loops and named records for composite return values. It has no <code>for</code> syntax or tuple type.</p>
+          <div class="code-block"><div class="code-header"><span>control.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="control">pure def countDown(start: u32) returns u32:
+    local mutable left = start
+    while left &gt; 0:
+        left = left - 1
+    return left</code></pre></div>
+          <p>Arguments and record fields evaluate from left to right. <code>and</code> and <code>or</code> short-circuit. <code>scope:</code> introduces a nested lifetime, and <code>pass</code> fills an intentionally empty block.</p>
+        </section>
+
+        <section class="doc-section" id="types">
+          <h2><a href="#types">Types and values</a></h2>
+          <div class="table-wrap">
+            <table><thead><tr><th scope="col">Type</th><th scope="col">Use</th></tr></thead><tbody>
+              <tr><td><code>bool</code>, <code>unit</code></td><td>Conditions and functions without a result value.</td></tr>
+              <tr><td><code>i32</code>, <code>u8</code>, <code>u32</code>, <code>usize</code></td><td>Fixed-width integers and an unsigned index type with the target’s pointer width.</td></tr>
+              <tr><td><code>f32</code>, <code>f64</code></td><td>IEEE 754 single-precision and double-precision numbers.</td></tr>
+              <tr><td><code>record</code>, <code>enum</code></td><td>Named fields and tagged alternatives with optional payloads.</td></tr>
+              <tr><td><code>option&lt;T&gt;</code>, <code>result&lt;T, E&gt;</code></td><td><code>some</code> or <code>none</code>, and <code>ok</code> or <code>err</code>.</td></tr>
+              <tr><td><code>def(T) returns U</code></td><td>Callable values. A <code>uses</code> clause on the type specifies its allowable effects.</td></tr>
+            </tbody></table>
+          </div>
+          <h3 id="inference"><a href="#inference">Inference and arithmetic</a></h3>
+          <p>Parameter and result types can be omitted when the body determines them. An unconstrained integer literal defaults to <code>i32</code>, and a decimal defaults to <code>f64</code>. Use suffixes such as <code>10u32</code> or <code>0.5f32</code> to fix a literal’s type. A recursive group whose signatures cannot be resolved needs annotations.</p>
+          <p>Ordinary integer arithmetic traps on overflow or division by zero. Use <code>wrappingAdd</code>, <code>wrappingSub</code>, or <code>wrappingMul</code> when wraparound is intentional. Indexing also checks bounds.</p>
+          <h3 id="variants"><a href="#variants">Records, variants, and generics</a></h3>
+          <p>Record constructors name every field. A <code>match</code> on an enum covers every case or has an <code>else</code> arm. Generic functions specialize for the types used at their call sites. A constraint such as <code>T: copy</code> restricts the allowable types.</p>
+          <div class="code-block"><div class="code-header"><span>combat.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="variants">record vec2:
+    x: f32
+    y: f32
+
+enum hitResult:
+    case alive(health: u32)
+    case dead
+
+pure def identity&lt;T: copy&gt;(value: T) returns T:
+    return value
+
+pure def remaining(resultValue: hitResult) returns u32:
+    match resultValue:
+        case hitResult.alive(health):
+            return identity(health)
+        case hitResult.dead:
+            return 0</code></pre></div>
+        </section>
+
+        <section class="doc-section" id="text">
+          <h2><a href="#text">Text and strings</a></h2>
+          <p>A <code>text</code> value is an immutable UTF-8 view. A <code>string</code> owns UTF-8 storage and moves by ownership. Text literals have program lifetime, and <code>message.asText()</code> borrows an owned string. Equality compares the exact bytes.</p>
+          <ul>
+            <li><code>byteLen()</code> counts UTF-8 bytes. <code>scalarLen()</code> scans Unicode scalar values.</li>
+            <li><code>bytes()</code> returns a shared <code>slice&lt;u8&gt;</code>. <code>sliceBytes(start, stop)</code> returns an <code>option&lt;text&gt;</code> and rejects offsets inside a UTF-8 sequence or outside the view.</li>
+            <li><code>string.tryCopy(heap, source)</code>, <code>string.tryConcat(heap, left, right)</code>, and <code>string.tryFromUtf8(heap, bytes)</code> allocate owned strings and report failure through <code>result</code>. UTF-8 validation precedes the allocation.</li>
+          </ul>
+          <h3 id="printing"><a href="#printing">Printing</a></h3>
+          <p><code>print</code> writes text, strings, Booleans, and numbers separated by ASCII spaces and followed by a line feed. It uses <code>io</code> and <code>blocking</code>. The print primitive performs no heap allocation or free.</p>
+        </section>
+
+        <section class="doc-section" id="ownership">
+          <h2><a href="#ownership">Ownership and borrowing</a></h2>
+          <p>Scalars and shared views are copyable. Arrays, strings, arenas, and exclusive views move. Passing a named owner by value requires <code>move</code>, which makes the source unavailable until it is reinitialized. Cleanup runs on normal block exits in reverse declaration order, including on early returns.</p>
+          <p><code>borrow value</code> permits shared reads. <code>borrow mutable value</code> gives exclusive access to a writable place. Views must stay within the lifetime of the data they reference. A function returning borrowed data can have at most one borrowed input, and its result must come from that input or from program-lifetime storage.</p>
+          <div class="code-block"><div class="code-header"><span>buffers.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="ownership">def clearFirst(items: ref mutable array&lt;u32&gt;) uses mutation:
+    if items.len() &gt; 0:
+        items[0] = 0
+
+pure def keepBuffer(items: array&lt;u32&gt;) returns array&lt;u32&gt;:
+    return move items</code></pre></div>
+          <p>A caller with a writable <code>items</code> binding can run <code>clearFirst(borrow mutable items)</code>. The temporary borrow ends with the call. <code>keepBuffer</code> transfers the existing owner to its caller.</p>
+        </section>
+
+        <section class="doc-section" id="effects">
+          <h2><a href="#effects">Effects</a></h2>
+          <p>The compiler infers a function’s effects from its operations, calls, and cleanup. <code>uses</code> sets an upper bound and callers account for the entire declared set. <code>pure def</code> requires an empty set. Changing a function’s own locals or transforming an owned buffer can be pure.</p>
+          <div class="table-wrap">
+            <table><thead><tr><th scope="col">Effect</th><th scope="col">What it covers</th></tr></thead><tbody>
+              <tr><td><code>heap</code></td><td>Heap allocation and deallocation, including implicit cleanup.</td></tr>
+              <tr><td><code>scratch</code></td><td>Reserving and resetting preallocated arena memory.</td></tr>
+              <tr><td><code>mutation</code></td><td>Writing through an exclusive reference or mutable slice.</td></tr>
+              <tr><td><code>io</code></td><td>Host interaction such as output and timers.</td></tr>
+              <tr><td><code>threads</code></td><td>Starting or waiting for threads and submitting or waiting for pooled jobs.</td></tr>
+              <tr><td><code>sync</code></td><td>Creating a mutex or acquiring and releasing a lock.</td></tr>
+              <tr><td><code>schedule</code></td><td>Starting, driving, or awaiting cooperative tasks.</td></tr>
+              <tr><td><code>blocking</code></td><td>Blocking I/O or driving a task to completion with <code>run</code>.</td></tr>
+            </tbody></table>
+          </div>
+          <div class="doc-note"><p>Effect checks run at compile time. A pure function can still trap or run forever.</p></div>
+        </section>
+
+        <section class="doc-section" id="memory">
+          <h2><a href="#memory">Arrays and frame storage</a></h2>
+          <p><code>array.tryFilled(heap, length, initial)</code> allocates and initializes a fixed-length buffer of copyable elements. A successful allocation returns <code>result.ok(array)</code>. Allocation failure or capacity overflow returns <code>result.err(allocError)</code>. An empty array needs no backing allocation.</p>
+          <h3 id="in-place"><a href="#in-place">In-place updates</a></h3>
+          <p><code>mapInPlace</code> consumes the owner, applies a pure transform, and returns the original address and length. A <code>lambda</code> can capture copyable values. The operation itself performs no allocation or free.</p>
+          <div class="code-block"><div class="code-header"><span>particles.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="particles">pure def advance(positions: array&lt;f32&gt;, velocity: f32, dt: f32) returns array&lt;f32&gt;:
+    local dx = velocity * dt
+    return array.mapInPlace(move positions, lambda position: position + dx)</code></pre></div>
+          <h3 id="indexed"><a href="#indexed">Validated indexing</a></h3>
+          <p><code>with tiles.indexed() as grid</code> opens an exclusive view. <code>grid.validate(destination)</code> checks an index against that view once. Each later use of the validated index with the same view needs no further bounds check. An index from another view is a static error.</p>
+          <div class="code-block"><div class="code-header"><span>tiles.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="indexed">def addCredits(tiles: ref mutable array&lt;u32&gt;, destination: usize, ticks: usize) uses mutation:
+    with tiles.indexed() as grid:
+        match grid.validate(destination):
+            case option.some(index):
+                local mutable remaining = ticks
+                while remaining &gt; 0:
+                    grid[index] = grid[index] + 1
+                    remaining = remaining - 1
+            case option.none:
+                return</code></pre></div>
+          <h3 id="arenas"><a href="#arenas">Arena frames</a></h3>
+          <p><code>arena.tryNew(heap, capacityBytes)</code> obtains a backing buffer. <code>with storage as temporary</code> opens a scratch frame on a writable arena. <code>temporary.tryFilled(length, value)</code> reserves a mutable slice with the frame’s lifetime. Exiting the frame restores its cursor, and a failed reservation leaves the cursor unchanged.</p>
+        </section>
+
+        <section class="doc-section" id="concurrency">
+          <h2><a href="#concurrency">Threads, pools, and tasks</a></h2>
+          <h3 id="threads"><a href="#threads">Scoped threads</a></h3>
+          <p><code>with threads as workers</code> opens a thread group. <code>workers.start(worker, arguments...)</code> starts a named synchronous function. <code>workers.join(move handle)</code> retrieves the result once. Leaving the group waits for the other workers and cleans up unused results. Borrowed arguments must outlive the group, and transferable owners can move to a worker.</p>
+          <div class="code-block"><div class="code-header"><span>threads.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="threads">pure def step(value: u32) returns u32:
+    return value + 1
+
+def onWorker(value: u32) returns u32 uses threads, heap:
+    with threads as workers:
+        local job = workers.start(step, value)
+        return workers.join(move job)</code></pre></div>
+          <h3 id="worker-pools"><a href="#worker-pools">Worker pools and locks</a></h3>
+          <p><code>pool.new(heap, workerCount, jobCapacity, jobBytes)</code> starts workers and allocates argument storage up front. Open a batch with <code>with workerPool.jobs(limit) as jobs</code>. A pooled worker returns <code>unit</code> and excludes <code>threads</code>, <code>schedule</code>, and <code>blocking</code>. A job batch can reuse those preallocated slots across frames. Use <code>splitAt</code> to hand disjoint mutable slices of an array to separate workers.</p>
+          <p><code>mutex.new(heap, value)</code> creates a protected owner. <code>with lock shared as value</code> grants exclusive access in the block. Calls inside the block cannot introduce <code>threads</code>, <code>schedule</code>, <code>sync</code>, or <code>blocking</code>.</p>
+          <h3 id="async"><a href="#async">Cooperative tasks</a></h3>
+          <p>Use <code>async def</code> for functions that can suspend. A synchronous caller drives one with <code>run</code>. Inside an async function, <code>await</code> suspends as needed and <code>with tasks as group</code> scopes concurrent tasks. <code>sleepMs</code> suspends on a timer. The current runtime uses Windows fibers on the calling thread.</p>
+          <div class="code-block"><div class="code-header"><span>timers.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="timers">async def delayed(value: i32, milliseconds: u32) returns i32 uses schedule, heap, io:
+    await sleepMs(milliseconds)
+    return value
+
+def waitForValue() returns i32 uses schedule, heap, io, blocking:
+    return run(delayed(42, 20))</code></pre></div>
+          <p>Async functions cannot perform thread operations, synchronization, or blocking calls. References, mutable or shared slices, views of owned text, and arena frames cannot stay live across a suspension.</p>
+        </section>
+
+        <section class="doc-section" id="packages">
+          <h2><a href="#packages">Packages and modules</a></h2>
+          <p><code>package.toml</code> names a package and its version, executable or library targets, and local dependencies. Modules declare child files with <code>module</code>, bring in names with <code>import</code>, and expose public declarations with <code>export</code>. Declarations are private by default. <code>internal</code> makes them available within the target.</p>
+          <div class="code-block"><div class="code-header"><span>cavern/package.toml</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>[package]
+name = "cavern"
+version = "0.1.0"
+
+[executables]
+cavern = "src/main.dahl"
+
+[dependencies]
+math = { path = "../gameMath" }</code></pre></div>
+          <p>The manifest above lets <code>src/main.dahl</code> use imports such as <code>import math.vec2</code>. The included <code>cavern</code> example builds against the adjacent <code>gameMath</code> package.</p>
+          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>New-Item -ItemType Directory -Force build | Out-Null
+.\bin\dahlc-native.exe build examples\packages\cavern --target cavern -o build\cavern.exe
+.\bin\dahlc-native.exe build examples\packages\gameMath --library -o build\gameMath.a</code></pre></div>
+        </section>
+
+        <section class="doc-section" id="compiler">
+          <h2><a href="#compiler">Native compiler</a></h2>
+          <p>The Dahl front end parses source, resolves types and effects, and checks ownership. It emits LLVM IR directly. LLVM lowers that IR to machine code, and the linker produces an executable. The current program runtime and Windows startup are written in Dahl. A freestanding C driver handles compiler command-line arguments, files, and external tools.</p>
+          <h3 id="command-line"><a href="#command-line">Command-line output modes</a></h3>
+          <div class="table-wrap">
+            <table><thead><tr><th scope="col">Flag</th><th scope="col">Output</th></tr></thead><tbody>
+              <tr><td><code>--emit llvm</code></td><td>Direct text IR. This mode needs no separate LLVM executable or linker.</td></tr>
+              <tr><td><code>--emit optimized-llvm</code></td><td>LLVM IR after running the external optimizer.</td></tr>
+              <tr><td><code>--emit object</code></td><td>Machine-code object file for the configured target.</td></tr>
+              <tr><td><code>--emit asm</code></td><td>Text assembly.</td></tr>
+              <tr><td><code>--emit native</code></td><td>The default, a linked executable or a selected library archive.</td></tr>
+            </tbody></table>
+          </div>
+          <p>Choose <code>--opt 0</code> to keep optimizations off. The default <code>--opt 2</code> preserves required traps. Create the output directory before passing a path to <code>-o</code>.</p>
+          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahlc-native.exe build bootstrap\examples\kernels.dahl --emit llvm -o kernels.ll</code></pre></div>
+          <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
+          <p>The shipped compiler can rebuild the Dahl front end, runtime, and startup. The bootstrap uses the existing compiler as a seed and checks that successive generations emit identical IR. The benchmark report records code generation comparisons against C, C++, and Rust for five kernels.</p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/3085f83/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3085f83/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3085f83/bootstrap/runtime.dahl">Runtime source</a></p>
+        </section>
+
+        <section class="doc-section" id="implementation">
+          <h2><a href="#implementation">Implementation status</a></h2>
+          <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
+          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.11.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/3085f83/dahl-language-spec-0.11.md">Read the full specification <span aria-hidden="true">↗</span></a>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="../index.html" aria-label="Dahl home"><img src="../assets/dahl-avatar-daylight.png" alt="" width="32" height="32"><span>Dahl</span></a>
+      <span class="footer-version">Draft 0.11</span>
+      <nav aria-label="Footer"><a href="../index.html#install">Install</a><a href="https://github.com/WiDuck1/Dahl/blob/3085f83/dahl-language-spec-0.11.md">Specification</a><a href="https://github.com/WiDuck1/Dahl">GitHub</a></nav>
+    </div>
+  </footer>
+  <p class="sr-only" id="copy-status" role="status"></p>
+</body>
+</html>

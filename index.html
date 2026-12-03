@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Dahl is a statically typed, native programming language for games and simulations. Download the Windows compiler or read the Dahl language book.">
+  <meta name="theme-color" content="#f8f9f5">
+  <title>Dahl — A language for games and simulations</title>
+  <link rel="icon" type="image/png" href="assets/dahl-avatar-daylight.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="index.html" aria-label="Dahl home">
+        <img src="assets/dahl-avatar-daylight.png" alt="" width="32" height="32">
+        <span>Dahl</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="#install">Install</a>
+        <a href="docs/index.html">Documentation</a>
+      </nav>
+      <a class="github-link" href="https://github.com/WiDuck1/Dahl">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="shell hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <a class="release-link" href="docs/index.html#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.11 draft <span aria-hidden="true">↗</span></a>
+        <h1 id="hero-title">A language for games and simulations.</h1>
+        <p>Dahl compiles to native code through LLVM. Ownership and effects make it clear when a game loop can mutate data, allocate, or wait.</p>
+        <div class="actions">
+          <a class="button button-primary" href="#install">Install Dahl <span aria-hidden="true">↓</span></a>
+          <a class="button button-outline" href="docs/index.html">Read the book <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <figure class="hero-art">
+        <img src="assets/dahl-avatar-daylight.png" alt="Illustrated sunlit cliffs rising above a turquoise Norwegian fjord" width="500" height="500" fetchpriority="high">
+      </figure>
+    </section>
+
+    <section class="shell overview" aria-labelledby="overview-title">
+      <div class="section-head">
+        <h2 id="overview-title">How Dahl works</h2>
+      </div>
+      <div class="feature-grid">
+        <article class="feature feature-native">
+          <h3>Native by design</h3>
+          <p>The compiler emits LLVM IR directly and builds a Windows executable ahead of time. Dahl’s program runtime and startup are written in Dahl.</p>
+          <a class="text-link" href="docs/index.html#compiler">Compiler pipeline <span aria-hidden="true">↗</span></a>
+        </article>
+        <article class="feature feature-ownership">
+          <h3>Ownership and effects</h3>
+          <p>Move a buffer into an update, mutate it in place, and get the same buffer back. Effect checks can keep heap work out of the hot path.</p>
+          <a class="text-link" href="docs/index.html#ownership">Ownership rules <span aria-hidden="true">↗</span></a>
+        </article>
+        <article class="feature feature-workers">
+          <h3>Scoped concurrency</h3>
+          <p>Run independent work on native threads, reuse a worker pool across frames, or await timers with cooperative tasks.</p>
+          <a class="text-link" href="docs/index.html#concurrency">Threads and tasks <span aria-hidden="true">↗</span></a>
+        </article>
+      </div>
+      <div class="example-panel">
+        <div class="example-copy">
+          <h3>A small function in Dahl</h3>
+          <p>Types keep damage calculations unsigned. The guard prevents underflow, and <code>pure</code> asks the compiler to enforce an empty effect set.</p>
+        </div>
+        <div class="code-block">
+          <div class="code-header"><span>combat.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div>
+          <pre><code class="language-dahl" data-verify="combat">pure def healthAfterHit(health: u32, damage: u32) returns u32:
+    if damage &gt;= health:
+        return 0
+    return health - damage</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="shell install-inner">
+        <div class="install-intro">
+          <h2 id="install-title">Install Dahl</h2>
+          <p>The Windows x64 download includes the compiler, runtime archive, source, and examples. Building an executable also requires an LLVM tool and a MinGW-w64 linker driver.</p>
+          <a class="button button-light" href="downloads/dahl-windows-x64.zip" download>Download for Windows x64 <span aria-hidden="true">↓</span></a>
+        </div>
+        <ol class="install-steps">
+          <li>
+            <h3>Extract the download</h3>
+            <p>Open the extracted <code>dahl</code> folder. Keep <code>bin/dahl-runtime.a</code> next to <code>bin/dahlc-native.exe</code>.</p>
+          </li>
+          <li>
+            <h3>Install the build tools</h3>
+            <p>Extract the Windows x64 build of <a href="https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip">Zig 0.15.2</a>. An LLVM-enabled Clang also works. Install <a href="https://www.msys2.org/">MSYS2</a>, then run this in the <strong>MSYS2 UCRT64</strong> terminal.</p>
+            <div class="code-block"><div class="code-header"><span>MSYS2 UCRT64</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>pacman -S --needed mingw-w64-ucrt-x86_64-gcc</code></pre></div>
+          </li>
+          <li>
+            <h3>Build your first program</h3>
+            <p>Open PowerShell in the extracted <code>dahl</code> folder. Adjust the tool paths to match where you installed them, then run these commands.</p>
+            <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>$env:DAHL_CC = 'C:\Tools\zig\zig.exe'
+$env:DAHL_LD = 'C:\msys64\ucrt64\bin\gcc.exe'
+New-Item -ItemType Directory -Force build | Out-Null
+.\bin\dahlc-native.exe build examples\hello.dahl -o build\hello.exe
+.\build\hello.exe</code></pre></div>
+            <p>The example prints <code>Health: 70</code>. To inspect LLVM IR without the external tools, try <a href="docs/index.html#command-line">the emit commands</a>.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="shell book-promo" aria-labelledby="book-title">
+      <img src="assets/dahl-banner-daylight.svg" alt="The Dahl programming language wordmark beside an illustrated Norwegian fjord" width="482" height="240" loading="lazy">
+      <div>
+        <h2 id="book-title">The Dahl book</h2>
+        <p>Start with a program you can run, then work through effects, ownership, arrays, packages, and the native toolchain.</p>
+        <a class="button button-primary" href="docs/index.html">Open documentation <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="index.html" aria-label="Dahl home"><img src="assets/dahl-avatar-daylight.png" alt="" width="32" height="32"><span>Dahl</span></a>
+      <span class="footer-version">Draft 0.11</span>
+      <nav aria-label="Footer"><a href="docs/index.html">Documentation</a><a href="https://github.com/WiDuck1/Dahl/blob/3085f83/dahl-language-spec-0.11.md">Specification</a><a href="https://github.com/WiDuck1/Dahl">GitHub</a></nav>
+    </div>
+  </footer>
+  <p class="sr-only" id="copy-status" role="status"></p>
+</body>
+</html>
