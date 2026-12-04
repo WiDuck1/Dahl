@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.22**
+**Draft specification 0.23**
 
 ## 1. Purpose and scope
 
@@ -19,7 +19,7 @@ The initial target is a native desktop game loop. This draft covers local packag
 
 ## 2. Source syntax and evaluation
 
-- Source files use UTF-8 and the extension `.dahl`. Identifiers match `[A-Za-z_][A-Za-z0-9_]*` and are case sensitive. `--` starts a line comment outside double-quoted text literals. A newline separates statements. Inside parentheses, brackets, or braces, newlines are whitespace and continuation lines can be aligned for readability. Blank lines and lines containing only a comment leave the current block unchanged.
+- Source files use UTF-8 and the extension `.dahl`. Identifiers match `[A-Za-z_][A-Za-z0-9_]*` and are case sensitive. A newline separates statements. Inside parentheses, brackets, or braces, newlines are whitespace and continuation lines can be aligned for readability.
 - Keywords are lowercase, such as `def`, `with`, and `await`. Built-in names and example identifiers use lower camel case, such as `array`, `tryFilled`, `mutableSlice`, and `healthAfterHit`. For multiword names, the first word starts with a lowercase letter and each later word starts with a capital. User-defined identifiers follow the identifier rules above.
 - A block header ends with `:`. The next line with code must be indented further than the header. Sibling lines in a block start at the same indentation level, and top-level declarations start at the left margin. Dedenting must return to an existing enclosing level, and the compiler closes any open blocks at the end of the file. Indent with spaces. The examples use four spaces per level. An unexpected indent, an unmatched dedent, or a tab in indentation is a compile error. Use `pass` for a statement block that intentionally does nothing.
 - `local name = value` introduces an immutable binding. `local mutable name = value` lets you assign to it or its value fields. An optional type annotation follows the name, as in `local speed: f32 = 4.0`. Every binding starts with a value.
@@ -27,6 +27,21 @@ The initial target is a native desktop game loop. This draft covers local packag
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
 - `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
 - Values and call arguments are evaluated eagerly, left to right. `and` and `or` short-circuit and take boolean operands. In descending precedence, expressions bind by postfix calls, fields and indexing, then unary operators such as `not`, unary `-`, `move`, `borrow`, and `await`, then `*` and `/`, then `+` and `-`, then comparisons and equality, then `and`, then `or`. Arithmetic operators at the same precedence associate left to right. Assignment is a statement.
+
+### Comments
+
+A single `#` outside a double-quoted text literal starts a line comment that ends at the newline or end of file. Two consecutive hashes, `##`, start a block comment that ends at the next `##`. A block can span any number of lines and cannot nest. Its contents are ignored, including quotes and single hashes. An unclosed block is a compile error at its opener. Hashes inside a text literal are literal characters.
+
+Comments can appear where whitespace is allowed. Code can resume on the same line after a closing `##`. Newlines inside a block comment follow the same statement and delimiter rules as other newlines. Blank lines and lines containing only comments leave indentation unchanged. On a physical line that contains code, the leading spaces determine its indentation, even when a block comment precedes the first token. The old `--` spelling is parsed as two minus signs.
+
+```dahl
+# Explain the purpose of this function.
+pure def bonus(score: u32) returns u32:
+    ##
+    This comment can span several lines.
+    ##
+    return score + ## fixed bonus ## 5
+```
 
 ### For loops
 
@@ -103,12 +118,12 @@ root = "src/lib.dahl"
 ```
 
 ```text
--- gameMath/src/lib.dahl
+# gameMath/src/lib.dahl
 module vector
 export import root.vector.vec2
 export import root.vector.horizontal
 
--- gameMath/src/vector.dahl
+# gameMath/src/vector.dahl
 export record vec2:
     export x: f32
     export y: f32
@@ -120,7 +135,7 @@ export def horizontal(speed: f32) returns vec2:
 The game's manifest assigns the alias `math` to that library. Its entry point can use the exports without knowing which file defines them:
 
 ```text
--- cavern/src/main.dahl
+# cavern/src/main.dahl
 import math.vec2
 import math.horizontal
 
@@ -355,7 +370,7 @@ The example checks the destination once, then uses it on each tick. The addition
 ```text
 with frameArena as temporary:
     local reservation = temporary.tryFilled(256, 0u32)
-    -- A successful result contains a mutable slice valid in this block.
+    # A successful result contains a mutable slice valid in this block.
 ```
 
 `with frameArena as temporary:` and its allocation operation contribute `scratch`. `temporary.tryFilled(length, value)` reserves and fills an aligned slice of `copy` elements. It returns `result<mutableSlice<itemType>, allocError>`. Successful reservations in a frame are disjoint. A failed reservation leaves the cursor unchanged. The compiler rejects references that escape the frame, including references stored inside another value. On normal exit, including early return, the frame releases its live slices and resets the cursor to its entry value. The backing buffer stays the same size throughout the frame.
@@ -405,7 +420,7 @@ def updateTwoChunks(input: array<f32>, midpoint: usize, dx: f32) returns array<f
         with threads as workers:
             local first = workers.start(addDistance, move left, dx)
             local second = workers.start(addDistance, move right, dx)
-    -- Both workers have finished. Return the original buffer.
+    # Both workers have finished. Return the original buffer.
     return move positions
 ```
 
@@ -424,14 +439,14 @@ Submitting a job contributes the worker function's effective set to the caller. 
 Opening a job group, submitting work, and waiting at exit contribute `threads`. These operations themselves allocate and free no heap memory and create no native threads. Worker code can still require `heap` for its own work or cleanup. When the workers and caller have no such requirement, the complete per-frame batch can run without heap allocations or deallocations.
 
 ```text
--- Create the pool once with pool.new(heap, 4, 8, 128).
--- This function reuses it on each tick and calls addDistance from above.
+# Create the pool once with pool.new(heap, 4, 8, 128).
+# This function reuses it on each tick and calls addDistance from above.
 def updateWithPool(workerPool: ref mutable pool, positions: ref mutable array<f32>, midpoint: usize, dx: f32) uses threads, mutation:
     with positions.splitAt(midpoint) as left, right:
         with workerPool.jobs(2) as jobs:
             jobs.start(addDistance, move left, dx)
             jobs.start(addDistance, move right, dx)
-    -- Both chunks have finished and positions is ready to render.
+    # Both chunks have finished and positions is ready to render.
 ```
 
 ### Protect shared mutable data with a mutex
@@ -547,6 +562,9 @@ An implementation may generate machine code directly or use a native backend suc
 | Use `.2` on a two-element tuple or destructure it into three names | Static error. |
 | Import `math.vector.vec2` directly from `cavern` | Static error because `vector` is private. `math.vec2` resolves through the re-export. |
 | Give two library packages path dependencies on each other | The build reports the cycle before compilation. |
+| Put comment-only lines between an indented header and its first statement | The first code line establishes the indentation. |
+| Put `#` or `##` inside a text literal | The literal contains those characters. |
+| Reach the end of a source file with an open block comment | Compile error at the opening `##`. |
 | Dedent a statement to an indentation level that has no enclosing block | Static error at the incorrectly indented line. |
 | Compile the unannotated `healthAfterHit` in §4 | Both parameter types and the result type are `i32`. |
 | Compile the same example with just `health: u32` annotated | Both parameter types and the result type are `u32`. The literal `0` is `u32`. |

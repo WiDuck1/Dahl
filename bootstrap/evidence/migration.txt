@@ -11,6 +11,7 @@ Ran workers at -O0 with PE imports KERNEL32.DLL
 Ran tasks at -O0 with PE imports KERNEL32.DLL
 Ran cavern at -O0 with PE imports KERNEL32.DLL
 Ran loops-tuples at -O0 with PE imports KERNEL32.DLL
+Ran comments at -O0 with PE imports KERNEL32.DLL
 Ran hello at -O2 with PE imports KERNEL32.DLL
 Ran gameplay at -O2 with PE imports KERNEL32.DLL
 Ran aggregates at -O2 with PE imports KERNEL32.DLL
@@ -23,6 +24,7 @@ Ran workers at -O2 with PE imports KERNEL32.DLL
 Ran tasks at -O2 with PE imports KERNEL32.DLL
 Ran cavern at -O2 with PE imports KERNEL32.DLL
 Ran loops-tuples at -O2 with PE imports KERNEL32.DLL
+Ran comments at -O2 with PE imports KERNEL32.DLL
 Verified explicit-zero at -O0 exits with 0
 Verified explicit-zero at -O2 exits with 0
 Verified explicit-one at -O0 exits with 1
@@ -87,7 +89,10 @@ Rejected spec-for_mutate_borrowed_array
 Rejected spec-tuple_projection
 Rejected spec-tuple_pattern_length
 Rejected spec-tuple_implicit_move
-Rejected all 51 historical invalid Dahl source fixtures
+Rejected spec-unterminated_block_comment
+Rejected spec-legacy_line_comment
+Rejected spec-dedent_after_block_comment
+Rejected all 54 historical invalid Dahl source fixtures
 Rejected private package access
 Rejected the package dependency cycle
 Passed Dahl allocation and concurrency audit for strings at -O0

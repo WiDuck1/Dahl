@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.22.md">Dahl 0.22 language specification</a>
+  <a href="dahl-language-spec-0.23.md">Dahl 0.23 language specification</a>
 </p>
 
 # Dahl compiler
@@ -31,6 +31,8 @@ New-Item -ItemType Directory -Force build
 
 `main` returns exit status `0` when it reaches the end of its body. Use an explicit return such as `return 1` to exit with a different status.
 
+Dahl 0.23 uses `#` for line comments and pairs of `##` for block comments. In older Dahl files, change `--` comments to `#`.
+
 `--emit llvm` writes direct IR and requires no external toolchain. `--emit optimized-llvm`, `--emit object`, and `--emit asm` invoke LLVM. `--opt 0` keeps optimizations off and `--opt 2` is the default. Both preserve required traps.
 
 The Dahl implementation covers local packages and imports, inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for` to iterate over integer ranges, arrays, and slices. It also supports owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
@@ -45,7 +47,7 @@ Run these from the package root with the same tools. Use `gcc-ar` and GNU `objdu
 .\bootstrap\tests\float.ps1 -Compiler build\native-bootstrap\dahlc-native.exe -WorkDir build\float-verification
 ```
 
-Each native compiler generation emits LLVM directly for `bootstrap/compiler.dahl`, `bootstrap/runtime.dahl`, and `bootstrap/startup.dahl`. The rebuild compares IR from successive compiler generations. The runtime calls Win32 directly for output, allocation, threads, locks, timers, and fibers.
+Each native compiler generation emits LLVM directly for `bootstrap/compiler.dahl`, `bootstrap/runtime.dahl`, and `bootstrap/startup.dahl`. The rebuild compares IR from successive compiler generations. The bundled compiler understands the 0.23 comment syntax and serves as the default seed. The runtime calls Win32 directly for output, allocation, threads, locks, timers, and fibers.
 
 The compiler still uses a freestanding C command-line and file driver in `bootstrap/host.c`. That driver has its own Windows entry point and calls Win32 and Dahl directly. The compiler imports `KERNEL32.dll` and `SHELL32.dll`. Tested Dahl programs import `KERNEL32.dll`. The raw operations used by the runtime are available in the internal platform build mode.
 

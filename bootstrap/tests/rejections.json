@@ -253,5 +253,20 @@
     "name": "tuple_implicit_move",
     "source": "def test(pair: (string, u32)):\n    local (name, score) = pair\n",
     "diagnostic": "an owned binding must be transferred explicitly with move"
+  },
+  {
+    "name": "unterminated_block_comment",
+    "source": "def main():\n    ## The opening pair has no matching closing pair.\n",
+    "diagnostic": "unterminated block comment"
+  },
+  {
+    "name": "legacy_line_comment",
+    "source": "-- This line was a comment in draft 0.22.\ndef main():\n    pass\n",
+    "diagnostic": "expected a native function, constant, record, or enum declaration"
+  },
+  {
+    "name": "dedent_after_block_comment",
+    "source": "def main():\n    pass\n  ## Ignored text. ## pass\n",
+    "diagnostic": "dedent does not match an enclosing block"
   }
 ]

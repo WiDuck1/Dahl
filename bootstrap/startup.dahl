@@ -1,4 +1,4 @@
--- The PE entry point is linked only into Dahl programs.
+# The PE entry point is linked only into Dahl programs.
 external def ExitProcess(status: u32)
 external def dahl_program_main() returns i32
 

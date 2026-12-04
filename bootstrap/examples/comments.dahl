@@ -1,0 +1,23 @@
+# A line comment can mention ## without opening a block.
+##
+This entire block is ignored, including "[unmatched delimiters and a single #.
+##
+
+pure def value(enabled: bool) returns i32:
+    if enabled:
+## This comment starts at column zero without closing the surrounding blocks.
+   Its contents do not affect indentation.
+        ## return (## inline block ## 5--2) # Two minus operators
+    return 0
+
+def main():
+    local sample = (
+        value(true) ## Delimiters like ) and ] inside this block are ignored.
+        ##,
+        "quoted # ## -- and \"text\""
+    )
+    local expected = 7 ## This block spans a statement-ending newline.
+    ## if sample.0 != expected:
+        return 1
+    #### if sample.1 != "quoted # ## -- and \"text\"":
+        return 2

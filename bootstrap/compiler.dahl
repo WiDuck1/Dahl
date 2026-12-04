@@ -1,5 +1,7 @@
--- Dahl's native compiler. The platform driver supplies files, bytes, and scratch memory.
--- Tables share rows by using separate lanes. Table rows grow in the host scratch store.
+##
+Dahl's native compiler. The platform driver supplies files, bytes, and scratch memory.
+Tables share rows by using separate lanes. Table rows grow in the host scratch store.
+##
 constant tkIndent: i32 = 256
 constant tkDedent: i32 = 257
 constant tkLine: i32 = 258
@@ -294,10 +296,25 @@ def letter(byte: i32) returns bool:
 def digit(byte: i32) returns bool:
     return byte >= 48 and byte <= 57
 
+def lexIndent(index: i32, indent: i32, depth: i32) returns i32:
+    if indent > cell(depth, indentLane):
+        put(depth + 1, indentLane, indent)
+        token(tkIndent, index, 0)
+        return depth + 1
+    local mutable level = depth
+    while indent < cell(level, indentLane):
+        level = level - 1
+        token(tkDedent, index, 0)
+    if indent != cell(level, indentLane):
+        bootFail(index, "dedent does not match an enclosing block")
+    return level
+
 def lex(startAt: i32) returns unit:
     local mutable index = startAt
     local mutable depth = 0
     local mutable nesting = 0
+    local mutable indent = 0
+    local mutable blockStart = -1
     local mutable lineStart = true
     local mutable hasTokens = false
     put(0, indentLane, 0)
@@ -306,21 +323,9 @@ def lex(startAt: i32) returns unit:
             local begin = index
             while bootByte(index) == 32:
                 index = index + 1
-            if bootByte(index) == 9:
+            if blockStart < 0 and bootByte(index) == 9:
                 bootFail(index, "indentation must use spaces")
-            local first = bootByte(index)
-            if nesting == 0 and first != 10 and first != 13 and first >= 0 and not (first == 45 and bootByte(index + 1) == 45):
-                local indent = index - begin
-                if indent > cell(depth, indentLane):
-                    depth = depth + 1
-                    put(depth, indentLane, indent)
-                    token(tkIndent, index, 0)
-                else:
-                    while indent < cell(depth, indentLane):
-                        depth = depth - 1
-                        token(tkDedent, index, 0)
-                    if indent != cell(depth, indentLane):
-                        bootFail(index, "dedent does not match an enclosing block")
+            indent = index - begin
             lineStart = false
         local byte = bootByte(index)
         if byte == 10:
@@ -329,12 +334,24 @@ def lex(startAt: i32) returns unit:
                 hasTokens = false
             index = index + 1
             lineStart = true
+        elseif blockStart >= 0:
+            if byte == 35 and bootByte(index + 1) == 35:
+                blockStart = -1
+                index = index + 2
+            else:
+                index = index + 1
+        elseif byte == 35:
+            if bootByte(index + 1) == 35:
+                blockStart = index
+                index = index + 2
+            else:
+                while bootByte(index) >= 0 and bootByte(index) != 10:
+                    index = index + 1
         elseif byte == 32 or byte == 9 or byte == 13:
             index = index + 1
-        elseif byte == 45 and bootByte(index + 1) == 45:
-            while bootByte(index) >= 0 and bootByte(index) != 10:
-                index = index + 1
         elseif byte >= 0:
+            if not hasTokens and nesting == 0:
+                depth = lexIndent(index, indent, depth)
             local mutable start = index
             index = index + 1
             local mutable kind = byte
@@ -401,6 +418,8 @@ def lex(startAt: i32) returns unit:
                         bootFail(start, "unexpected closing delimiter")
             token(kind, start, index - start)
             hasTokens = true
+    if blockStart >= 0:
+        bootFail(blockStart, "unterminated block comment")
     if nesting != 0:
         bootFail(index, "unclosed delimiter")
     if hasTokens:
@@ -2591,7 +2610,7 @@ def escape(byte: i32) returns i32:
     return 0
 
 def hexDigit(n: i32) returns unit:
-    -- A scratch byte is printed as one of the LLVM string escape digits.
+    # A scratch byte is printed as one of the LLVM string escape digits.
     if n == 0:
         write("0")
     elseif n == 1:
@@ -3176,7 +3195,7 @@ def dropValue(value: i32) returns unit:
     local slot = allocateSlot(typ)
     saveAt(value, slot)
     local done = fresh()
-    -- A chain tests only the alternatives with owned data.
+    # A chain tests only the alternatives with owned data.
     local mutable variant = 0
     while variant < typeCount(typ):
         local mutable i = payloadCount(typ, variant)
@@ -5811,7 +5830,7 @@ def countedLoop(names: i32, count: i32, first: i32, last: i32, data: i32, item: 
         write("add nsw ")
     else:
         write("add nuw ")
-    -- A step is reached only when index < last, so adding one cannot overflow.
+    # A step is reached only when index < last, so adding one cannot overflow.
     typed(index)
     write(", 1\n")
     branch(head)

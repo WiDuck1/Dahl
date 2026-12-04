@@ -55,6 +55,7 @@ $examples = [ordered]@{
     tasks = 'bootstrap/examples/tasks.dahl'
     cavern = 'examples/packages/cavern'
     'loops-tuples' = 'bootstrap/examples/loops-tuples.dahl'
+    comments = 'bootstrap/examples/comments.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {

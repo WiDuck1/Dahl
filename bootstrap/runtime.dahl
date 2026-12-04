@@ -1,4 +1,4 @@
--- Windows x64 runtime. Platform imports and raw operations are internal to this build.
+# Windows x64 runtime. Platform imports and raw operations are internal to this build.
 external def GetStdHandle(kind: u32) returns pointer
 external def WriteFile(handle: pointer, data: pointer, count: u32, written: pointer, overlap: pointer) returns i32
 external def GetProcessHeap() returns pointer
@@ -175,7 +175,7 @@ record decimal:
     length: i32
     scale: i32
 
--- Represent an exact binary value as a decimal integer and a base-ten exponent.
+# Represent an exact binary value as a decimal integer and a base-ten exponent.
 def dyadic(input: usize, power: i32, output: pointer) returns decimal:
     local base = 1000000000usize
     local limbs = rawStack(360)
@@ -397,7 +397,7 @@ def compareInput(input: decimal, bound: decimal, sticky: bool) returns i32:
         return 1
     return 0
 
--- Search between adjacent IEEE encodings using exact decimal midpoints.
+# Search between adjacent IEEE encodings using exact decimal midpoints.
 def nearestEncoding(input: decimal, sticky: bool, fractionBits: usize, infinity: usize, bias: i32) returns usize:
     local scratch = rawStack(800)
     local leading = rawShiftLeft(1, fractionBits)
@@ -419,7 +419,7 @@ def nearestEncoding(input: decimal, sticky: bool, fractionBits: usize, infinity:
             high = mid
     return low
 
--- LLVM spells a binary32 constant with the exact binary64 encoding of its value.
+# LLVM spells a binary32 constant with the exact binary64 encoding of its value.
 def widenSingle(bits: usize) returns usize:
     if bits == 0:
         return 0
@@ -582,7 +582,7 @@ export def dahl_native_reserve(arena: pointer, length: usize, width: usize, alig
     rawStore(cursorSlot, start + count)
     return rawOffset(rawPointer(arena), start)
 
--- A thread record owns its OS handle and keeps the generated callback payload.
+# A thread record owns its OS handle and keeps the generated callback payload.
 constant threadHandle: usize = 8
 constant threadPayload: usize = 16
 constant threadRun: usize = 24
@@ -637,7 +637,7 @@ export def dahl_native_threads_close(group: pointer):
         dahl_native_free(job)
         job = next
 
--- SRWLOCK and CONDITION_VARIABLE are pointer-sized zero-initialized Win32 objects.
+# SRWLOCK and CONDITION_VARIABLE are pointer-sized zero-initialized Win32 objects.
 export def dahl_native_lock_init(lockValue: pointer):
     rawStore(lockValue, 0usize)
 
@@ -756,7 +756,7 @@ export def dahl_native_jobs_close(group: pointer):
     rawStore(rawOffset(poolValue, poolFinished), 0usize)
     ReleaseSRWLockExclusive(poolValue)
 
--- Each cooperative task has an owning group link and a separate scheduler link.
+# Each cooperative task has an owning group link and a separate scheduler link.
 constant taskSibling: usize = 8
 constant taskWaiting: usize = 16
 constant taskLoop: usize = 24
