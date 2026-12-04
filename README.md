@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.23.md">Dahl 0.23 language specification</a>
+  <a href="dahl-language-spec-0.24.md">Dahl 0.24 language specification</a>
 </p>
 
 # Dahl compiler
@@ -26,12 +26,13 @@ New-Item -ItemType Directory -Force build
 .\bin\dahlc-native.exe build examples\packages\gameMath --library -o build\gameMath.a
 .\bin\dahlc-native.exe build examples\simulation.dahl --library -o build\simulation.a
 .\bin\dahlc-native.exe build bootstrap\examples\loops-tuples.dahl -o build\loops-tuples.exe
+.\bin\dahlc-native.exe build bootstrap\examples\formatted-strings.dahl -o build\formatted-strings.exe
 .\bin\dahlc-native.exe build bootstrap\examples\kernels.dahl --emit optimized-llvm -o build\kernels.ll
 ```
 
 `main` returns exit status `0` when it reaches the end of its body. Use an explicit return such as `return 1` to exit with a different status.
 
-Dahl 0.23 uses `#` for line comments and pairs of `##` for block comments. In older Dahl files, change `--` comments to `#`.
+Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Value: {number:.2f}"` to build a formatted string and `10: u32` to type a numeric literal.
 
 `--emit llvm` writes direct IR and requires no external toolchain. `--emit optimized-llvm`, `--emit object`, and `--emit asm` invoke LLVM. `--opt 0` keeps optimizations off and `--opt 2` is the default. Both preserve required traps.
 

@@ -56,6 +56,7 @@ $examples = [ordered]@{
     cavern = 'examples/packages/cavern'
     'loops-tuples' = 'bootstrap/examples/loops-tuples.dahl'
     comments = 'bootstrap/examples/comments.dahl'
+    'formatted-strings' = 'bootstrap/examples/formatted-strings.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {
@@ -148,7 +149,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii

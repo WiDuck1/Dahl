@@ -130,14 +130,55 @@ export def dahl_native_write(data: pointer, length: usize):
             rawTrap()
         cursor = cursor + written
 
-def writeText(value: text):
-    dahl_native_write(rawTextPointer(value), value.byteLen())
+export def dahl_format_begin(builder: pointer):
+    rawStore(builder, nil())
+    rawStore(rawOffset(builder, 8), 0usize)
+    rawStore(rawOffset(builder, 16), 0usize)
+
+def formatSpace(builder: pointer, additional: usize) returns pointer:
+    local lengthSlot = rawOffset(builder, 8)
+    local capacitySlot = rawOffset(builder, 16)
+    local length = rawSize(lengthSlot)
+    local capacity = rawSize(capacitySlot)
+    local required = length + additional
+    local mutable data = rawPointer(builder)
+    if required > capacity:
+        local mutable next = required
+        if capacity <= largest / 2 and capacity * 2 > next:
+            next = capacity * 2
+        if next < 64:
+            next = 64
+        local replacement = dahl_native_require(next)
+        if length != 0:
+            local copied = memcpy(replacement, data, length)
+        dahl_native_free(data)
+        data = replacement
+        rawStore(builder, data)
+        rawStore(capacitySlot, next)
+    rawStore(lengthSlot, required)
+    return rawOffset(data, length)
+
+export def dahl_format_text(builder: pointer, data: pointer, length: usize):
+    if length != 0:
+        local copied = memcpy(formatSpace(builder, length), data, length)
+
+def outputBytes(sink: pointer, data: pointer, length: usize):
+    if sink == nil():
+        dahl_native_write(data, length)
+    else:
+        dahl_format_text(sink, data, length)
+
+def outputText(sink: pointer, value: text):
+    outputBytes(sink, rawTextPointer(value), value.byteLen())
+
+export def dahl_format_bool(sink: pointer, value: bool):
+    if value:
+        outputText(sink, "true")
+    else:
+        outputText(sink, "false")
 
 export def dahl_native_bool(value: bool):
-    if value:
-        writeText("true")
-    else:
-        writeText("false")
+    dahl_format_bool(nil(), value)
 
 def remainder(value: usize, divisor: usize) returns usize:
     return value - value / divisor * divisor
@@ -158,17 +199,23 @@ def digits(input: usize, output: pointer) returns usize:
         i = i + 1
     return n
 
-export def dahl_native_unsigned(value: usize):
+export def dahl_format_unsigned(sink: pointer, value: usize):
     local output = rawStack(20)
-    dahl_native_write(output, digits(value, output))
+    outputBytes(sink, output, digits(value, output))
 
-export def dahl_native_i32(value: i32):
+export def dahl_native_unsigned(value: usize):
+    dahl_format_unsigned(nil(), value)
+
+export def dahl_format_i32(sink: pointer, value: i32):
     local word = rawU32(value)
     if value < 0:
-        writeText("-")
-        dahl_native_unsigned(rawUsize(wrappingSub(0u32, word)))
+        outputText(sink, "-")
+        dahl_format_unsigned(sink, rawUsize(wrappingSub(0u32, word)))
     else:
-        dahl_native_unsigned(rawUsize(word))
+        dahl_format_unsigned(sink, rawUsize(word))
+
+export def dahl_native_i32(value: i32):
+    dahl_format_i32(nil(), value)
 
 record decimal:
     bytes: pointer
@@ -243,7 +290,7 @@ def roundsTo(value: usize, scale: i32, low: decimal, high: decimal, closed: bool
     local b = compareDecimal(value, scale, high)
     return (a > 0 or (closed and a == 0)) and (b < 0 or (closed and b == 0))
 
-def writeDecimal(input: usize, inputScale: i32):
+def writeDecimal(sink: pointer, input: usize, inputScale: i32):
     local mutable value = input
     local mutable scale = inputScale
     while remainder(value, 10) == 0:
@@ -306,23 +353,101 @@ def writeDecimal(input: usize, inputScale: i32):
                 local copied = memcpy(best, candidate, cursor)
                 bestLength = cursor
         split = split + 1
-    dahl_native_write(best, bestLength)
+    outputBytes(sink, best, bestLength)
 
-def printFloat(bits: usize, fractionBits: usize, exponentBits: usize, bias: i32):
+def roundUp(input: decimal, kept: i32, odd: bool) returns bool:
+    if kept >= input.length:
+        return false
+    local next = rawByte(rawOffset(input.bytes, rawUsize(kept)))
+    if next > 53 or (next == 53 and odd):
+        return true
+    if next == 53:
+        local mutable cursor = kept + 1
+        while cursor < input.length:
+            if rawByte(rawOffset(input.bytes, rawUsize(cursor))) != 48:
+                return true
+            cursor = cursor + 1
+    return false
+
+def roundedFixed(input: decimal, precision: usize) returns decimal:
+    if input.scale >= 0 or precision >= rawUsize(-input.scale):
+        return input
+    local point = input.length + input.scale
+    local kept = point + rawI32(precision)
+    if kept >= 0:
+        local mutable odd = false
+        if kept > 0:
+            odd = rawAnd(rawUsize(rawByte(rawOffset(input.bytes, rawUsize(kept - 1)))), 1) != 0
+        if roundUp(input, kept, odd):
+            local mutable cursor = kept
+            while cursor > 0:
+                cursor = cursor - 1
+                local digit = rawOffset(input.bytes, rawUsize(cursor))
+                local byte = rawByte(digit)
+                if byte != 57:
+                    rawStore(digit, byte + 1)
+                    return decimal { bytes = input.bytes, length = kept, scale = point - kept }
+                rawStore(digit, 48u8)
+            rawStore(input.bytes, 49u8)
+            return decimal { bytes = input.bytes, length = 1, scale = point }
+        if kept > 0:
+            return decimal { bytes = input.bytes, length = kept, scale = point - kept }
+    rawStore(input.bytes, 48u8)
+    return decimal { bytes = input.bytes, length = 1, scale = 0 }
+
+def formatZeros(sink: pointer, count: usize):
+    if count != 0:
+        local cleared = memset(formatSpace(sink, count), 48, count)
+
+def fixedDecimal(sink: pointer, exact: decimal, precision: usize):
+    local input = roundedFixed(exact, precision)
+    local point = input.length + input.scale
+    if point <= 0:
+        outputText(sink, "0")
+    else:
+        local mutable whole = input.length
+        if point < whole:
+            whole = point
+        dahl_format_text(sink, input.bytes, rawUsize(whole))
+        formatZeros(sink, rawUsize(point - whole))
+    if precision == 0:
+        return
+    outputText(sink, ".")
+    local mutable start = point
+    local mutable remaining = precision
+    if point < 0:
+        start = 0
+        local mutable zeros = rawUsize(-point)
+        if zeros > remaining:
+            zeros = remaining
+        formatZeros(sink, zeros)
+        remaining = remaining - zeros
+    if start < input.length:
+        local mutable amount = rawUsize(input.length - start)
+        if amount > remaining:
+            amount = remaining
+        dahl_format_text(sink, rawOffset(input.bytes, rawUsize(start)), amount)
+        remaining = remaining - amount
+    formatZeros(sink, remaining)
+
+def formatFloat(sink: pointer, bits: usize, fractionBits: usize, exponentBits: usize, bias: i32, precision: usize, fixed: bool):
     local leading = rawShiftLeft(1, fractionBits)
     local fraction = rawAnd(bits, leading - 1)
     local exponentMask = rawShiftLeft(1, exponentBits) - 1
     local exponent = rawAnd(rawShiftRight(bits, fractionBits), exponentMask)
     if exponent == exponentMask and fraction != 0:
-        writeText("nan")
+        outputText(sink, "nan")
         return
     if rawShiftRight(bits, fractionBits + exponentBits) != 0:
-        writeText("-")
+        outputText(sink, "-")
     if exponent == exponentMask:
-        writeText("inf")
+        outputText(sink, "inf")
         return
     if exponent == 0 and fraction == 0:
-        writeText("0")
+        outputText(sink, "0")
+        if fixed and precision != 0:
+            outputText(sink, ".")
+            formatZeros(sink, precision)
         return
     local mutable significand = fraction
     local mutable normalExponent = 1
@@ -331,10 +456,13 @@ def printFloat(bits: usize, fractionBits: usize, exponentBits: usize, bias: i32)
         normalExponent = rawI32(exponent)
     local center = significand * 4
     local power = normalExponent - bias - rawI32(fractionBits) - 2
+    local exact = dyadic(center, power, rawStack(800))
+    if fixed:
+        fixedDecimal(sink, exact, precision)
+        return
     local mutable lower = center - 1
     if fraction != 0 or exponent <= 1:
         lower = lower - 1
-    local exact = dyadic(center, power, rawStack(800))
     local low = dyadic(lower, power, rawStack(800))
     local high = dyadic(center + 2, power, rawStack(800))
     local closed = rawAnd(significand, 1) == 0
@@ -342,40 +470,37 @@ def printFloat(bits: usize, fractionBits: usize, exponentBits: usize, bias: i32)
     local mutable limit = 17
     if fractionBits == 23:
         limit = 9
-    local mutable precision = 1
-    while precision <= limit:
+    local mutable places = 1
+    while places <= limit:
         floor = floor * 10
-        if precision <= exact.length:
-            floor = floor + rawUsize(rawByte(rawOffset(exact.bytes, rawUsize(precision - 1))) - 48u8)
-        local scale = exact.length + exact.scale - precision
-        local mutable next = 48u8
-        if precision < exact.length:
-            next = rawByte(rawOffset(exact.bytes, rawUsize(precision)))
-        local mutable up = next > 53 or (next == 53 and rawAnd(floor, 1) != 0)
-        if next == 53 and not up:
-            local mutable i = precision + 1
-            while i < exact.length and not up:
-                up = rawByte(rawOffset(exact.bytes, rawUsize(i))) != 48
-                i = i + 1
+        if places <= exact.length:
+            floor = floor + rawUsize(rawByte(rawOffset(exact.bytes, rawUsize(places - 1))) - 48u8)
+        local scale = exact.length + exact.scale - places
         local mutable nearest = floor
         local mutable other = floor + 1
-        if up:
+        if roundUp(exact, places, rawAnd(floor, 1) != 0):
             nearest = floor + 1
             other = floor
         if roundsTo(nearest, scale, low, high, closed):
-            writeDecimal(nearest, scale)
+            writeDecimal(sink, nearest, scale)
             return
         if roundsTo(other, scale, low, high, closed):
-            writeDecimal(other, scale)
+            writeDecimal(sink, other, scale)
             return
-        precision = precision + 1
+        places = places + 1
     rawTrap()
 
+export def dahl_format_f32(sink: pointer, value: f32, precision: usize, fixed: bool):
+    formatFloat(sink, rawUsize(value), 23, 8, 127, precision, fixed)
+
+export def dahl_format_f64(sink: pointer, value: f64, precision: usize, fixed: bool):
+    formatFloat(sink, rawUsize(value), 52, 11, 1023, precision, fixed)
+
 export def dahl_native_f32(value: f32):
-    printFloat(rawUsize(value), 23, 8, 127)
+    dahl_format_f32(nil(), value, 0, false)
 
 export def dahl_native_f64(value: f64):
-    printFloat(rawUsize(value), 52, 11, 1023)
+    dahl_format_f64(nil(), value, 0, false)
 
 def compareInput(input: decimal, bound: decimal, sticky: bool) returns i32:
     local aPoint = input.scale + input.length

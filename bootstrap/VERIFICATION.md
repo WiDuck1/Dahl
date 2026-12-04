@@ -4,11 +4,11 @@
 
 `runtime.dahl` supplies memory operations, allocation, UTF-8 processing, numeric formatting and parsing, arena reservations, threading, locking, worker queues, and cooperative task scheduling. `startup.dahl` provides the Windows executable entry point. The build links with `-nostdlib` and selects the PE entry point explicitly. The compiler's command-line and file driver remains freestanding C. [Runtime source](runtime.dahl) · [Startup source](startup.dahl) · [Compiler driver](host.c)
 
-GNU `objdump` showed only `KERNEL32.dll` and `SHELL32.dll` in the compiler's PE import table. The 26 example builds, the two builds of the stock API harness, and the audited executables imported only `KERNEL32.dll`. No build in that set imported a CRT DLL or an `api-ms-win-crt-*` contract. [PE import checks](evidence/migration.txt)
+GNU `objdump` showed only `KERNEL32.dll` and `SHELL32.dll` in the compiler's PE import table. The 28 example builds, the two builds of the stock API harness, and the audited executables imported only `KERNEL32.dll`. No build in that set imported a CRT DLL or an `api-ms-win-crt-*` contract. [PE import checks](evidence/migration.txt)
 
 ## Self-hosting
 
-Three compiler generations emitted 1,380,386 identical bytes of LLVM IR for `compiler.dahl`. The SHA-256 was `86183bb96321e98b47bdcb1ed8d7f2241274243a5bfeff909828185196c358a4`. Successive compilers also emitted identical runtime IR with SHA-256 `a3d9ef63417f7e83abb14f6233394c0d309968561a6a786e49f175d18b734427`. The shipped executable uses the stage 2 compiler object. [Bootstrap log](evidence/bootstrap.txt)
+Three compiler generations emitted 1,439,502 identical bytes of LLVM IR for `compiler.dahl`. The SHA-256 was `98c45e1791ba82fd7b063f73f0a0835cd2b4fd590877ad013060ba6b3529c93d`. Successive compilers also emitted identical runtime IR with SHA-256 `6c3eb50f3e492bd91e7b256e3dc16340929d63ae05b44ccabee636d356896c5c`. The shipped executable uses the stage 2 compiler object. [Bootstrap log](evidence/bootstrap.txt)
 
 ```powershell
 .\bootstrap\rebuild.ps1 -WorkDir build\native-bootstrap
@@ -16,7 +16,7 @@ Three compiler generations emitted 1,380,386 identical bytes of LLVM IR for `com
 
 ## Language features migrated to Dahl
 
-With Python absent from `PATH`, the native compiler built and ran 13 examples at `-O0` and `-O2`. A Dahl harness imported the original `simulation.dahl` and `draft10.dahl` sources and exercised their APIs at both optimization levels. The suite also built and listed the `gameMath` archive. The compiler rejected all 54 invalid source fixtures and both invalid packages, which test private access and a dependency cycle. [Migration log](evidence/migration.txt)
+With Python absent from `PATH`, the native compiler built and ran 14 examples at `-O0` and `-O2`. A Dahl harness imported the original `simulation.dahl` and `draft10.dahl` sources and exercised their APIs at both optimization levels. The suite also built and listed the `gameMath` archive. The compiler rejected all 61 invalid source fixtures and both invalid packages, which test private access and a dependency cycle. [Migration log](evidence/migration.txt)
 
 At both optimization levels, the entry-point tests observed status `0` for explicit `return 0` and fallthrough, and status `1` for explicit `return 1`, including inside a branch. The compiler rejected a bare `return` in the entry point and fallthrough in an ordinary function returning `i32`. [Entry-point cases](tests/migration.ps1)
 
@@ -25,6 +25,8 @@ The 0.23 comment example ran at both optimization levels. It covers inline and m
 The instrumented Dahl runtime counted matched allocations and frees in the string, reference, arena, worker, and task tests. UTF-8 validation of malformed input made no allocation. The arena case used only the two backing allocations in the fixture and exercised cursor restoration after an early return. The allocation and thread counts stayed at the expected totals through two pooled batches. The async test observed overlapping timers, zero native threads, and cleanup of the uncollected result. These checks passed at both optimization levels. [Audit startup](tests/audit-startup.dahl)
 
 At each optimization level, 297 IEEE binary32 and binary64 inputs round-tripped through Dahl's decimal parser and formatter. The suite checked exact halfway rounding, subnormal values, signed zero, and the spelling of infinities and NaN. [Float test results](evidence/float.txt)
+
+The 0.24 example exercised replacement field ordering, formatting, nested strings, typed literals in calls and block headers, and signed-byte limits. The allocation audit matched allocations and frees through nested formatting and buffer growth. Fixed-point results matched an independent reference on 320 inputs at both optimization levels. Equivalent suffix and colon literals for `u32`, `i8`, and `f32` emitted byte-identical LLVM IR. [Formatted strings example](examples/formatted-strings.dahl)
 
 The optimized LLVM for `advance` writes updated positions into the input buffer, returns the original pointer and length, and has no calls to allocate or free memory. The optimized LLVM for `creditDestination` compares the destination to the array length once before the loop. An invalid destination leaves the buffer unchanged. Checked addition still traps on overflow. [Particle IR](evidence/particles-O2.ll) · [Indexed-view IR](evidence/indexed-O2.ll)
 
@@ -87,4 +89,4 @@ The aligned timing run rotated the compiler order over nine measured rounds afte
 
 ## Scope of the migration
 
-The native implementation runs the migrated language features without a Python fallback. The tests establish compatibility for the shipped examples and the recorded rejection cases. Conservative lifetime analysis, concrete worker entry points, and limited nested writes and recursive owned destructors still restrict some draft 0.23 programs. The executable and runtime target Windows x64.
+The native implementation runs the migrated language features without a Python fallback. The tests establish compatibility for the shipped examples and the recorded rejection cases. Conservative lifetime analysis, concrete worker entry points, and limited nested writes and recursive owned destructors still restrict some draft 0.24 programs. The executable and runtime target Windows x64.

@@ -268,5 +268,40 @@
     "name": "dedent_after_block_comment",
     "source": "def main():\n    pass\n  ## Ignored text. ## pass\n",
     "diagnostic": "dedent does not match an enclosing block"
+  },
+  {
+    "name": "format_unknown_name",
+    "source": "def main():\n    print(f\"{missing}\")\n",
+    "diagnostic": "unknown value"
+  },
+  {
+    "name": "format_unknown_specifier",
+    "source": "def main():\n    print(f\"{10:u32}\")\n",
+    "diagnostic": "unsupported format; expected .Nf"
+  },
+  {
+    "name": "format_incompatible_type",
+    "source": "def main():\n    print(f\"{\"text\":.2f}\")\n",
+    "diagnostic": "fixed format requires a floating-point value"
+  },
+  {
+    "name": "format_empty_field",
+    "source": "def main():\n    print(f\"{}\")\n",
+    "diagnostic": "expected a formatted string expression"
+  },
+  {
+    "name": "format_single_closing_brace",
+    "source": "def main():\n    print(f\"unmatched }\")\n",
+    "diagnostic": "single closing brace in formatted string"
+  },
+  {
+    "name": "colon_literal_overflow",
+    "source": "def main():\n    local value = 256: u8\n",
+    "diagnostic": "integer literal out of range for u8"
+  },
+  {
+    "name": "signed_byte_literal_overflow",
+    "source": "def main():\n    local value = -129: i8\n",
+    "diagnostic": "integer literal out of range for i8"
   }
 ]

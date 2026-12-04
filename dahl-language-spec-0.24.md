@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.23**
+**Draft specification 0.24**
 
 ## 1. Purpose and scope
 
@@ -153,7 +153,7 @@ Libraries expose resolved function types and effective effect sets through their
 
 | Form | Meaning |
 |---|---|
-| `bool`, `unit`, `i32`, `u8`, `u32`, `usize`, `f32`, `f64` | Booleans, the unit type, and fixed-width numbers. `usize` is an unsigned integer with the target's pointer width. |
+| `bool`, `unit`, `i8`, `i32`, `u8`, `u32`, `usize`, `f32`, `f64` | Booleans, the unit type, and fixed-width numbers. `usize` is an unsigned integer with the target's pointer width. |
 | `record vec2:` | A named record with indented field declarations. Construct a value with `vec2 { x = 0.0, y = 1.0 }`, providing each field exactly once. Field initializers run in the order written. |
 | `(u32, bool)` | A structural tuple type with ordered elements. Construct a value with `(7, true)` in a matching type context. |
 | `enum hitResult:` | A tagged union with indented variant declarations such as `case alive(health: u32)` or `case dead`. Form a value with `hitResult.alive(5)` or `hitResult.dead`. |
@@ -199,7 +199,7 @@ The executable entry point has the fixed result type and fallthrough rule in §3
 
 The compiler resolves explicit annotations and constraints together before applying numeric defaults. The same rules apply to parameters, return values, locals, and literals:
 
-1. A numeric suffix, such as `0u32` or `1.0f32`, fixes the literal's type. An unsuffixed integer literal can use an integral or floating-point type supplied by context. An unsuffixed decimal literal requires a floating-point type.
+1. A numeric suffix or literal annotation, such as `0u32` or `1.0: f32`, fixes the literal's type. An unannotated integer literal can use an integral or floating-point type supplied by context. An unannotated decimal literal requires a floating-point type.
 2. If values must share a numeric type and none has a fixed type yet, the compiler defaults that group to `f64` if it contains an unsuffixed decimal literal, or to `i32` otherwise. The rule also applies to a literal on its own. A literal must fit the selected type under the numeric rules. A large literal does not select a wider integer type by itself.
 3. If a type is still ambiguous or if the requirements conflict, compilation fails. An untyped parameter used only as `return value`, for instance, needs an annotation. A non-generic function gets one fixed signature. A generic function may infer omitted types using its declared type parameters. To add a type parameter, declare it explicitly. The compiler may infer its type argument at each call as described above.
 
@@ -215,6 +215,12 @@ def healthAfterHit(health, damage):
 ```
 
 Writing just `health: u32` in the header also works. The same constraints then make `damage` and the result `u32`. The example in §1 explicitly writes all three types.
+
+### Typed numeric literals
+
+Write a type suffix such as `10u32` or put the type after a colon on the same source line, as in `10: u32` or `10:u32`. Both forms use the same type, range checks, and code generation. The supported numeric types are `i8`, `i32`, `u8`, `u32`, `usize`, `f32`, and `f64`. The sign is checked with the literal in both forms, so `-128: i8` and `-128i8` denote the same value, and `256: u8` is out of range.
+
+The annotation binds to the literal in an expression such as `count + 10: u32` or `first..10: u32`. Existing colon delimiters take precedence when ambiguous. Use parentheses to mark the annotation explicitly. A block header can contain both colons, as in `if count == 10: u32:`. A source formatter that emits the colon spelling uses one space after the colon.
 
 ### Text and strings
 
@@ -242,6 +248,23 @@ A `string` owns immutable UTF-8 bytes. You can replace it in a mutable binding o
 | `string.tryFromUtf8(heap, bytes)` | Validates a `slice<u8>` and copies valid UTF-8 into an owned string. Returns `result<string, textError>` and requires `heap`. |
 
 The view operations may also be called on a `string`. The receiver is borrowed as if through `asText()`. These operations and text comparisons are effect-free. Argument and receiver evaluation and cleanup follow the normal effect rules. The string constructors report allocation failure and size overflow as errors. `textError.invalidUtf8` reports malformed bytes and `textError.allocation(allocError)` carries an allocation error. Invalid UTF-8 is rejected before the constructor attempts a heap allocation. Dropping an owned string requires `heap`.
+
+### Formatted strings
+
+An `f"..."` literal produces an owned `string`. It can be bound, returned, or passed to `print` like another owned string. Each `{expression}` is evaluated once, from left to right. The resulting text, string, Boolean, or number uses the same representation as one argument to `print`, with no spaces or line break added. Use `{{` and `}}` for literal braces in formatted strings. Braces in an ordinary text literal are literal characters.
+
+`{expression:.Nf}` formats a floating-point value to `N` decimal places. `N` is a nonnegative decimal integer that fits in `usize`. Rounding uses the exact binary value and rounds ties to even. Trailing zeros fill the requested precision. `.0f` omits the decimal point and fractional digits. Nonfinite values retain the spellings `inf`, `-inf`, and `nan`.
+
+At the outermost level of a field, a colon introduces the format. A numeric annotation inside parentheses, including a call's argument list, remains part of the expression. Malformed fields, unknown names, unsupported formats, and incompatible types are static errors. A formatted string stays on one source line. Its literal segments accept the same escapes as ordinary text. Construction has the `heap` effect, and allocation failure or output size overflow traps. Fields contribute their own effects.
+
+```dahl
+def showValue():
+    local number = 3.14159: f64
+    local message = f"Value: {number:.2f}"
+    print(message)
+    print(f"{{{(3.14159: f64):.2f}}}")
+    print(f"{(10: u32)}")
+```
 
 ### Numeric behavior
 
@@ -569,6 +592,10 @@ An implementation may generate machine code directly or use a native backend suc
 | Compile the unannotated `healthAfterHit` in §4 | Both parameter types and the result type are `i32`. |
 | Compile the same example with just `health: u32` annotated | Both parameter types and the result type are `u32`. The literal `0` is `u32`. |
 | Compile a function with `return 0.5` and an omitted result type | The result type is `f64`. With `returns f32`, the literal and the result are `f32`. |
+| Compile `if count == 10: u32:` with an indented body | The first colon annotates `10` and the second opens the block. |
+| Compare `-128: i8` and `-128i8` | Equal signed-byte values. `-129: i8` is a compile error. |
+| Evaluate `f"{{{(3.14159: f64):.2f}}}"` | An owned string containing `{3.14}`. |
+| Use `f"{10:u32}"` or apply `.2f` to a text field | Static format error. |
 | Return an `i32` variable from a function declared `returns u32` | Static type error. |
 | Leave a parameter untyped and use it only in `return value` | Static error requesting an annotation. |
 | Infer two function signatures that depend on each other recursively | Static error requesting a complete signature to break the cycle. |

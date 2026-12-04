@@ -14,6 +14,12 @@ constant tkLe: i32 = 264
 constant tkGe: i32 = 265
 constant tkRange: i32 = 266
 constant tkTupleField: i32 = 267
+constant tkFormatStart: i32 = 268
+constant tkFormatEnd: i32 = 269
+constant tkFormatText: i32 = 270
+constant tkFormatField: i32 = 271
+constant tkFormatClose: i32 = 272
+constant tkFormatPrecision: i32 = 273
 constant tyUnit: i32 = 1
 constant tyBool: i32 = 2
 constant tyI32: i32 = 3
@@ -33,6 +39,7 @@ constant tyThreads: i32 = 16
 constant tyJobs: i32 = 17
 constant tyTasks: i32 = 18
 constant tyLock: i32 = 19
+constant tyI8: i32 = 20
 constant kindLane: i32 = 0
 constant startLane: i32 = 1
 constant lengthLane: i32 = 2
@@ -296,6 +303,157 @@ def letter(byte: i32) returns bool:
 def digit(byte: i32) returns bool:
     return byte >= 48 and byte <= 57
 
+def lexAtom(at: i32) returns i32:
+    local byte = bootByte(at)
+    if byte == 102 and bootByte(at + 1) == 34:
+        return lexFormatted(at)
+    local mutable start = at
+    local mutable index = at + 1
+    local mutable kind = byte
+    if letter(byte):
+        while letter(bootByte(index)) or digit(bootByte(index)):
+            index = index + 1
+        kind = tkName
+    elseif digit(byte):
+        while digit(bootByte(index)):
+            index = index + 1
+        if bootByte(index) == 46 and digit(bootByte(index + 1)):
+            index = index + 1
+            while digit(bootByte(index)):
+                index = index + 1
+        if bootByte(index) == 101 or bootByte(index) == 69:
+            index = index + 1
+            if bootByte(index) == 43 or bootByte(index) == 45:
+                index = index + 1
+            if not digit(bootByte(index)):
+                bootFail(index, "expected digits in the numeric exponent")
+            while digit(bootByte(index)):
+                index = index + 1
+        while letter(bootByte(index)) or digit(bootByte(index)):
+            index = index + 1
+        kind = tkNumber
+    elseif byte == 34:
+        while bootByte(index) != 34:
+            if bootByte(index) < 32:
+                bootFail(index, "unterminated text literal or control character")
+            if bootByte(index) == 92:
+                index = index + 1
+                if bootByte(index) < 32:
+                    bootFail(index, "unterminated escape")
+            index = index + 1
+        index = index + 1
+        kind = tkText
+    elseif byte == 61 and bootByte(index) == 61:
+        index = index + 1
+        kind = tkEq
+    elseif byte == 33 and bootByte(index) == 61:
+        index = index + 1
+        kind = tkNe
+    elseif byte == 60 and bootByte(index) == 61:
+        index = index + 1
+        kind = tkLe
+    elseif byte == 62 and bootByte(index) == 61:
+        index = index + 1
+        kind = tkGe
+    elseif byte == 46 and bootByte(index) == 46:
+        index = index + 1
+        kind = tkRange
+    elseif byte == 46 and digit(bootByte(index)):
+        token(46, start, 1)
+        start = index
+        while digit(bootByte(index)):
+            index = index + 1
+        kind = tkTupleField
+    token(kind, start, index - start)
+    return index
+
+def lexPrecision(colon: i32) returns i32:
+    local first = colon + 2
+    local mutable end = first
+    while digit(bootByte(end)):
+        end = end + 1
+    if bootByte(colon + 1) != 46 or end == first or bootByte(end) != 102 or bootByte(end + 1) != 125:
+        bootFail(colon, "unsupported format; expected .Nf")
+    token(tkFormatPrecision, first, end - first)
+    return end + 1
+
+def lexFormatField(start: i32) returns i32:
+    token(tkFormatField, start, 1)
+    local mutable at = start + 1
+    local mutable nesting = 0
+    while true:
+        local byte = bootByte(at)
+        if byte < 32 and byte != 9:
+            bootFail(at, "unterminated formatted string field")
+        if byte == 125 and nesting == 0:
+            token(tkFormatClose, at, 1)
+            return at + 1
+        if byte == 58 and nesting == 0:
+            local end = lexPrecision(at)
+            token(tkFormatClose, end, 1)
+            return end + 1
+        if byte == 32 or byte == 9:
+            at = at + 1
+        elseif byte == 35:
+            if bootByte(at + 1) != 35:
+                bootFail(at, "a line comment cannot end a formatted string field")
+            at = at + 2
+            while bootByte(at) != 35 or bootByte(at + 1) != 35:
+                if bootByte(at) < 32 and bootByte(at) != 9:
+                    bootFail(at, "unterminated block comment in a formatted string field")
+                at = at + 1
+            at = at + 2
+        else:
+            if byte == 40 or byte == 91 or byte == 123:
+                nesting = nesting + 1
+            if byte == 41 or byte == 93 or byte == 125:
+                nesting = nesting - 1
+                if nesting < 0:
+                    bootFail(at, "unexpected closing delimiter in formatted string field")
+            at = lexAtom(at)
+
+def lexFormatEscape(at: i32) returns i32:
+    local escaped = bootByte(at + 1)
+    if escaped < 32:
+        bootFail(at, "unterminated escape")
+    if escaped != 117:
+        return at + 2
+    if bootByte(at + 2) != 123:
+        bootFail(at, "Unicode escape requires hexadecimal digits in braces")
+    local mutable end = at + 3
+    while end < at + 9 and (letter(bootByte(end)) or digit(bootByte(end))):
+        end = end + 1
+    if end == at + 3 or bootByte(end) != 125:
+        bootFail(at, "Unicode escape requires one to six hexadecimal digits in braces")
+    return end + 1
+
+def lexFormatted(start: i32) returns i32:
+    token(tkFormatStart, start, 2)
+    local mutable at = start + 2
+    local mutable part = at
+    while true:
+        local byte = bootByte(at)
+        if byte < 32:
+            bootFail(at, "unterminated formatted string or control character")
+        if byte == 34:
+            if part < at:
+                token(tkFormatText, part, at - part)
+            token(tkFormatEnd, at, 1)
+            return at + 1
+        if byte == 92:
+            at = lexFormatEscape(at)
+        elseif (byte == 123 or byte == 125) and bootByte(at + 1) == byte:
+            at = at + 2
+        elseif byte == 123:
+            if part < at:
+                token(tkFormatText, part, at - part)
+            at = lexFormatField(at)
+            part = at
+        elseif byte == 125:
+            bootFail(at, "single closing brace in formatted string")
+        else:
+            at = at + 1
+
 def lexIndent(index: i32, indent: i32, depth: i32) returns i32:
     if indent > cell(depth, indentLane):
         put(depth + 1, indentLane, indent)
@@ -352,71 +510,14 @@ def lex(startAt: i32) returns unit:
         elseif byte >= 0:
             if not hasTokens and nesting == 0:
                 depth = lexIndent(index, indent, depth)
-            local mutable start = index
-            index = index + 1
-            local mutable kind = byte
-            if letter(byte):
-                while letter(bootByte(index)) or digit(bootByte(index)):
-                    index = index + 1
-                kind = tkName
-            elseif digit(byte):
-                while digit(bootByte(index)):
-                    index = index + 1
-                if bootByte(index) == 46 and digit(bootByte(index + 1)):
-                    index = index + 1
-                    while digit(bootByte(index)):
-                        index = index + 1
-                if bootByte(index) == 101 or bootByte(index) == 69:
-                    index = index + 1
-                    if bootByte(index) == 43 or bootByte(index) == 45:
-                        index = index + 1
-                    if not digit(bootByte(index)):
-                        bootFail(index, "expected digits in the numeric exponent")
-                    while digit(bootByte(index)):
-                        index = index + 1
-                while letter(bootByte(index)) or digit(bootByte(index)):
-                    index = index + 1
-                kind = tkNumber
-            elseif byte == 34:
-                while bootByte(index) != 34:
-                    if bootByte(index) < 32:
-                        bootFail(index, "unterminated text literal or control character")
-                    if bootByte(index) == 92:
-                        index = index + 1
-                        if bootByte(index) < 32:
-                            bootFail(index, "unterminated escape")
-                    index = index + 1
-                index = index + 1
-                kind = tkText
-            elseif byte == 61 and bootByte(index) == 61:
-                index = index + 1
-                kind = tkEq
-            elseif byte == 33 and bootByte(index) == 61:
-                index = index + 1
-                kind = tkNe
-            elseif byte == 60 and bootByte(index) == 61:
-                index = index + 1
-                kind = tkLe
-            elseif byte == 62 and bootByte(index) == 61:
-                index = index + 1
-                kind = tkGe
-            elseif byte == 46 and bootByte(index) == 46:
-                index = index + 1
-                kind = tkRange
-            elseif byte == 46 and digit(bootByte(index)):
-                token(46, start, 1)
-                start = index
-                while digit(bootByte(index)):
-                    index = index + 1
-                kind = tkTupleField
             if byte != 34:
                 if byte == 40 or byte == 91 or byte == 123:
                     nesting = nesting + 1
                 if byte == 41 or byte == 93 or byte == 125:
                     nesting = nesting - 1
                     if nesting < 0:
-                        bootFail(start, "unexpected closing delimiter")
-            token(kind, start, index - start)
+                        bootFail(index, "unexpected closing delimiter")
+            index = lexAtom(index)
             hasTokens = true
     if blockStart >= 0:
         bootFail(blockStart, "unterminated block comment")
@@ -1466,7 +1567,10 @@ def isFloat(typ: i32) returns bool:
     return typ == tyF32 or typ == tyF64
 
 def isInt(typ: i32) returns bool:
-    return typ == tyI32 or typ == tyU32 or typ == tyUsize or typ == tyU8
+    return typ == tyI32 or typ == tyI8 or typ == tyU32 or typ == tyUsize or typ == tyU8
+
+def isSigned(typ: i32) returns bool:
+    return typ == tyI32 or typ == tyI8
 
 def readType() returns i32:
     if accept(40):
@@ -1481,6 +1585,8 @@ def readType() returns i32:
         return tyUnit
     if eat("i32"):
         return tyI32
+    if eat("i8"):
+        return tyI8
     if eat("u32"):
         return tyU32
     if eat("u8"):
@@ -1947,7 +2053,7 @@ def irType(typ: i32) returns unit:
         write("i32")
     elseif typ == tyUsize or isIndex(typ):
         write("i64")
-    elseif typ == tyU8 or typ == tyUnit or typ == tyAllocError:
+    elseif typ == tyI8 or typ == tyU8 or typ == tyUnit or typ == tyAllocError:
         write("i8")
     elseif typ == tyArena:
         write("{ ptr, i64, i64 }")
@@ -1979,7 +2085,7 @@ def alignSize(size: i32, alignment: i32) returns i32:
     return (size + alignment - 1) / alignment * alignment
 
 def scalarAlignment(typ: i32) returns i32:
-    if typ == tyBool or typ == tyU8 or typ == tyUnit or typ == tyAllocError:
+    if typ == tyBool or typ == tyI8 or typ == tyU8 or typ == tyUnit or typ == tyAllocError:
         return 1
     if typ == tyI32 or typ == tyU32 or typ == tyF32:
         return 4
@@ -2118,7 +2224,7 @@ def unresolvedType(typ: i32) returns bool:
     return false
 
 def width(typ: i32) returns unit:
-    if typ == tyU8:
+    if typ == tyI8 or typ == tyU8:
         write("8")
     elseif typ == tyUsize:
         write("64")
@@ -2462,14 +2568,49 @@ def suffix(row: i32) returns i32:
         return tyF64
     if bootEqual(end - 2, 2, "u8"):
         return tyU8
+    if bootEqual(end - 2, 2, "i8"):
+        return tyI8
     return 0
+
+def numericTypeWord(row: i32) returns i32:
+    if atWord(row, "usize"):
+        return tyUsize
+    if atWord(row, "i32"):
+        return tyI32
+    if atWord(row, "i8"):
+        return tyI8
+    if atWord(row, "u32"):
+        return tyU32
+    if atWord(row, "u8"):
+        return tyU8
+    if atWord(row, "f32"):
+        return tyF32
+    if atWord(row, "f64"):
+        return tyF64
+    return 0
+
+def numericAnnotation(row: i32) returns i32:
+    if current() != 58:
+        return 0
+    local after = position() + 1
+    local typ = numericTypeWord(after)
+    if typ == 0:
+        return 0
+    local mutable at = cell(row, startLane) + cell(row, lengthLane)
+    local stop = cell(after, startLane)
+    while at < stop:
+        if bootByte(at) == 10:
+            return 0
+        at = at + 1
+    set(posKey, after + 1)
+    return typ
 
 def literalWidth(row: i32) returns i32:
     local length = cell(row, lengthLane)
     local code = suffix(row)
     if code == tyUsize:
         return length - 5
-    if code == tyU8:
+    if code == tyU8 or code == tyI8:
         return length - 2
     if code != 0:
         return length - 3
@@ -2513,6 +2654,12 @@ def integerLiteral(row: i32, typ: i32, negative: bool) returns i32:
         p = p + 1
     if typ == tyU8 and (count > 3 or count == 3 and (high > 25 or high == 25 and low > 5)):
         fail("integer literal out of range for u8")
+    if typ == tyI8:
+        local mutable limit = 127
+        if negative:
+            limit = 128
+        if count > 3 or count == 3 and high * 10 + low > limit:
+            fail("integer literal out of range for i8")
     if typ == tyI32 or typ == tyU32:
         local mutable hi = 42
         local mutable lo = 94967295
@@ -2542,6 +2689,8 @@ def integerLiteral(row: i32, typ: i32, negative: bool) returns i32:
 
 def numeric(row: i32, hint: i32, negative: bool) returns i32:
     local mutable typ = suffix(row)
+    if typ == 0:
+        typ = numericAnnotation(row)
     local fraction = decimal(row)
     if state(inferenceKey) != 0:
         if typ == 0:
@@ -2567,7 +2716,7 @@ def numeric(row: i32, hint: i32, negative: bool) returns i32:
     if isInt(typ):
         if fraction:
             fail("a decimal literal requires a floating point type")
-        if negative and typ != tyI32:
+        if negative and not isSigned(typ):
             local positive = integerLiteral(row, typ, false)
             local zero = valueOf(typ)
             lhs(zero)
@@ -2684,8 +2833,12 @@ def unicodeBytes(scalar: i32, emit: bool) returns i32:
     return 4
 
 def stringSize(row: i32, emit: bool) returns i32:
-    local start = cell(row, startLane) + 1
-    local end = start + cell(row, lengthLane) - 2
+    local part = cell(row, kindLane) == tkFormatText
+    local mutable start = cell(row, startLane)
+    local mutable end = start + cell(row, lengthLane)
+    if not part:
+        start = start + 1
+        end = end - 1
     local mutable p = start
     local mutable count = 0
     while p < end:
@@ -2709,6 +2862,8 @@ def stringSize(row: i32, emit: bool) returns i32:
             if byte == 92:
                 p = p + 1
                 byte = escape(bootByte(p))
+            elseif part and (byte == 123 or byte == 125):
+                p = p + 1
             textByte(byte, emit)
             count = count + 1
         p = p + 1
@@ -2721,7 +2876,7 @@ def stringName(row: i32) returns unit:
 def strings() returns unit:
     local mutable row = 0
     while row < state(tokensKey):
-        if cell(row, kindLane) == tkText:
+        if cell(row, kindLane) == tkText or cell(row, kindLane) == tkFormatText:
             set(posKey, row)
             local size = stringSize(row, false)
             put(row, textSizeLane, size)
@@ -3433,7 +3588,7 @@ def checked(op: i32, a: i32, b: i32) returns i32:
     write("call { ")
     irType(typ)
     write(", i1 } @llvm.")
-    if typ == tyI32:
+    if isSigned(typ):
         write("s")
     else:
         write("u")
@@ -3499,11 +3654,14 @@ def arithmetic(op: i32, a: i32, b: i32, wraps: bool) returns i32:
         return emitBinary("mul ", a, b, typ)
     if op == 47:
         local mutable bad = isEqual(b, "0")
-        if typ == tyI32:
-            local overflow = emitBinary("and ", isEqual(a, "-2147483648"), isEqual(b, "-1"), tyBool)
+        if isSigned(typ):
+            local mutable minimum = "-2147483648"
+            if typ == tyI8:
+                minimum = "-128"
+            local overflow = emitBinary("and ", isEqual(a, minimum), isEqual(b, "-1"), tyBool)
             bad = emitBinary("or ", bad, overflow, tyBool)
         guard(bad)
-        if typ == tyI32:
+        if isSigned(typ):
             return emitBinary("sdiv ", a, b, typ)
         return emitBinary("udiv ", a, b, typ)
     return checked(op, a, b)
@@ -3537,7 +3695,7 @@ def compare(op: i32, a: i32, b: i32) returns i32:
         return emitBinary("icmp eq ", a, b, tyBool)
     if op == tkNe:
         return emitBinary("icmp ne ", a, b, tyBool)
-    if typ == tyI32:
+    if isSigned(typ):
         if op == 60:
             return emitBinary("icmp slt ", a, b, tyBool)
         if op == tkLe:
@@ -4019,6 +4177,16 @@ def nativeUnsigned(value: i32) returns i32:
     write(" to i64\n")
     return result
 
+def nativeSigned(value: i32) returns i32:
+    if valType(value) == tyI32:
+        return value
+    local result = valueOf(tyI32)
+    lhs(result)
+    write("sext ")
+    typed(value)
+    write(" to i32\n")
+    return result
+
 def compareText(op: i32, first: i32, second: i32) returns i32:
     local a = extract(first, 0)
     local aLength = extract(first, 1)
@@ -4039,6 +4207,25 @@ def compareText(op: i32, first: i32, second: i32) returns i32:
         return emitBinary("xor ", result, boolean(true), tyBool)
     return result
 
+def scalarOutputName(typ: i32) returns text:
+    if typ == tyBool:
+        return "bool"
+    if isSigned(typ):
+        return "i32"
+    if typ == tyF32:
+        return "f32"
+    if typ == tyF64:
+        return "f64"
+    return "unsigned"
+
+def outputScalar(value: i32) returns i32:
+    local typ = valType(value)
+    if isSigned(typ):
+        return nativeSigned(value)
+    if isInt(typ):
+        return nativeUnsigned(value)
+    return value
+
 def printValue(value: i32, length: i32) returns unit:
     if length != 0:
         write("  call void @dahl_native_write(")
@@ -4047,21 +4234,9 @@ def printValue(value: i32, length: i32) returns unit:
         typed(length)
         write(")\n")
         return
-    local typ = valType(value)
-    local mutable argument = value
-    if typ == tyUsize or typ == tyU32 or typ == tyU8:
-        argument = nativeUnsigned(value)
+    local argument = outputScalar(value)
     write("  call void @dahl_native_")
-    if typ == tyBool:
-        write("bool")
-    elseif typ == tyI32:
-        write("i32")
-    elseif typ == tyF32:
-        write("f32")
-    elseif typ == tyF64:
-        write("f64")
-    else:
-        write("unsigned")
+    write(scalarOutputName(valType(value)))
     write("(")
     typed(argument)
     write(")\n")
@@ -4570,7 +4745,78 @@ def constructTuple(hint: i32) returns i32:
     protectBorrow(loan)
     return fromBorrow(tuple, source, loan)
 
+def appendFormat(builder: i32, value: i32, precision: i32) returns unit:
+    local typ = valType(value)
+    if precision != 0:
+        if not isFloat(typ) and not isVariable(typ):
+            fail("fixed format requires a floating-point value")
+        applyDomain(typ, domainFloat)
+    if isVariable(typ):
+        return
+    if typ == tyText or typ == tyString:
+        local view = asTextView(value)
+        local data = extract(view, 0)
+        local length = extract(view, 1)
+        write("  call void @dahl_format_text(")
+        typed(builder)
+        write(", ")
+        typed(data)
+        write(", ")
+        typed(length)
+        write(")\n")
+        return
+    if typ != tyBool and not isInt(typ) and not isFloat(typ):
+        fail("formatted string requires text, a boolean, or a number")
+    local argument = outputScalar(value)
+    write("  call void @dahl_format_")
+    write(scalarOutputName(typ))
+    write("(")
+    typed(builder)
+    write(", ")
+    typed(argument)
+    if isFloat(typ):
+        if precision == 0:
+            write(", i64 0, i1 false")
+        else:
+            write(", ")
+            typed(precision)
+            write(", i1 true")
+    write(")\n")
+
+def formattedString() returns i32:
+    if state(constantKey) != 0:
+        fail("formatted strings cannot initialize a constant")
+    recordEffect(effHeap)
+    local builder = slotAddress(allocateSlot(stackBase + 24))
+    write("  call void @dahl_format_begin(")
+    typed(builder)
+    write(")\n")
+    while current() != tkFormatEnd:
+        if current() == tkFormatText:
+            appendFormat(builder, textValue(take()), 0)
+        else:
+            expect(tkFormatField, "expected formatted string text or a field")
+            if current() == tkFormatClose or current() == tkFormatPrecision:
+                fail("expected a formatted string expression")
+            local mark = state(localCountKey)
+            local loans = state(loansKey)
+            local value = expression(1, 0)
+            local mutable precision = 0
+            if current() == tkFormatPrecision:
+                precision = integerLiteral(take(), tyUsize, false)
+            expect(tkFormatClose, "expected end of formatted string field")
+            appendFormat(builder, value, precision)
+            cleanTemporaries(mark)
+            set(localCountKey, mark)
+            set(loansKey, loans)
+    skip()
+    local data = loadPointer(builder, tyPtr)
+    local length = loadPointer(itemAddress(tyUsize, builder, integerNumber(tyUsize, 1)), tyUsize)
+    return bufferDescriptor(tyString, data, length)
+
 def prefix(hint: i32) returns i32:
+    if accept(tkFormatStart):
+        return formattedString()
     if eat("await"):
         return awaitTask(hint)
     if eat("move"):
@@ -5826,7 +6072,7 @@ def countedLoop(names: i32, count: i32, first: i32, last: i32, data: i32, item: 
         branch(advance)
     openBlock(advance)
     lhs(next)
-    if typ == tyI32:
+    if isSigned(typ):
         write("add nsw ")
     else:
         write("add nuw ")
@@ -6634,6 +6880,13 @@ def nativeDeclarations() returns unit:
     write("declare void @dahl_native_bool(i1)\n")
     write("declare void @dahl_native_f32(float)\n")
     write("declare void @dahl_native_f64(double)\n")
+    write("declare void @dahl_format_begin(ptr)\n")
+    write("declare void @dahl_format_text(ptr, ptr, i64)\n")
+    write("declare void @dahl_format_bool(ptr, i1)\n")
+    write("declare void @dahl_format_i32(ptr, i32)\n")
+    write("declare void @dahl_format_unsigned(ptr, i64)\n")
+    write("declare void @dahl_format_f32(ptr, float, i64, i1)\n")
+    write("declare void @dahl_format_f64(ptr, double, i64, i1)\n")
     write("declare i64 @dahl_native_scalar_len(ptr, i64)\n")
     write("declare i1 @dahl_native_text_equal(ptr, i64, ptr, i64)\n")
     write("declare ptr @dahl_native_alloc(i64)\n")
@@ -6670,6 +6923,7 @@ export def bootstrapCompile() returns i32:
     write("target triple = \"x86_64-unknown-windows-gnu\"\n\n")
     write("declare void @llvm.trap()\n")
     intrinsics(tyI32, "s")
+    intrinsics(tyI8, "s")
     intrinsics(tyU32, "u")
     intrinsics(tyUsize, "u")
     intrinsics(tyU8, "u")
