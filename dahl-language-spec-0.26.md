@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.25**
+**Draft specification 0.26**
 
 ## 1. Purpose and scope
 
@@ -579,6 +579,12 @@ A test can call `applyDamage` directly. A separate function can match on the res
 ## 10. Compiler contract and conformance
 
 An implementation may generate machine code directly or use a native backend such as LLVM. The frontend resolves packages, modules, and names, checks types, ownership, and effects, and establishes cleanup on each normal exit. Debug and optimized builds preserve the same language behavior, including traps, evaluation order, and allocation guarantees. Diagnostics identify the offending operation and relevant declaration, borrow, move, or cleanup where applicable.
+
+### Windows x64 distribution
+
+The Windows x64 release provides a portable ZIP with the compiler, Dahl runtime, LLVM tools, Windows import archives, and PowerShell launch and update commands. The launcher uses the bundled toolchain to turn the compiler's IR into native programs and library archives. A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` from PowerShell or add its `bin` directory to `PATH`.
+
+`updatedahl.ps1` checks the latest published release and verifies the SHA-256 of each downloaded ZIP before extraction. It reuses a complete local cache for the toolchain ID recorded in the new release and downloads a toolchain only when that ID is absent or incomplete. It builds and runs a sample before switching the active release. The installation path, `PATH` entry, and project files remain in place.
 
 | Case | Required outcome |
 |---|---|

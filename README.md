@@ -6,14 +6,33 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.25.md">Dahl 0.25 language specification</a>
+  <a href="dahl-language-spec-0.26.md">Dahl 0.26 language specification</a>
 </p>
 
 # Dahl compiler
 
 Dahl is a statically typed language for game loops and simulations. The Windows x64 compiler emits LLVM IR directly. The program runtime and startup are written in Dahl. The compiler and generated executables link without the C runtime (CRT), and the build and verification scripts run without Python.
 
-## Build programs
+## Install on Windows x64
+
+Download [dahl-windows-x64.zip](https://github.com/WiDuck1/Dahl/releases/latest/download/dahl-windows-x64.zip), extract it into a writable folder, and open PowerShell there. The ZIP includes everything needed to build and run Dahl programs.
+
+```powershell
+.\bin\dahl.ps1 build .\examples\hello.dahl -o .\hello.exe
+.\hello.exe
+```
+
+The example prints `Health: 70`. Add the extracted `bin` folder to your user `PATH` to invoke `dahl` from other PowerShell directories. Run `dahl --version` to check the active release.
+
+Run the updater from the installation folder.
+
+```powershell
+.\updatedahl.ps1
+```
+
+The updater downloads the latest release with SHA-256 verification and reuses the installed LLVM toolchain whenever the release uses the same toolchain version. Your installation path and projects stay in place. For script setup and release packaging, see the [Windows release guide](release/README.md).
+
+## Build programs from the source checkout
 
 Set `DAHL_CC` to Clang or LLVM-enabled Zig for optimization and machine-code generation. The build uses x64 MinGW-w64 `gcc` as a linker driver with `-nostdlib`. Set `DAHL_LD` to its full path when `gcc` is absent from `PATH`. Keep `dahl-runtime.a` beside `dahlc-native.exe` so the linker can find the Dahl runtime and Windows startup object.
 

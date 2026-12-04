@@ -1,0 +1,144 @@
+param(
+    [Parameter(Mandatory = $true)][string]$ReleaseDir,
+    [string]$WorkDir = (Join-Path $PSScriptRoot '..\build\release-test')
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$release = (Resolve-Path -LiteralPath $ReleaseDir).Path
+$null = New-Item -ItemType Directory -Path $WorkDir -Force
+$work = Join-Path (Resolve-Path -LiteralPath $WorkDir).Path ([guid]::NewGuid().ToString('N'))
+$install = Join-Path $work 'Dahl portable'
+$versionRoot = Join-Path $install '.dahl\versions'
+$toolchainRoot = Join-Path $install '.dahl\toolchains'
+$appName = 'dahl-update-windows-x64.zip'
+$updater = Join-Path $install 'updatedahl.ps1'
+$downloaded = New-Object 'System.Collections.Generic.List[string]'
+
+function Assert($Condition, [string]$Message) {
+    if (-not $Condition) { throw $Message }
+}
+
+# Emulate the GitHub API and tag-scoped downloads with checksum-bearing local assets.
+function Invoke-RestMethod($Uri, $Headers) {
+    Assert ($Uri -ceq 'https://api.github.com/repos/WiDuck1/Dahl/releases/latest') "Unexpected release lookup $Uri"
+    return @{
+        tag_name = "v$latest"
+        assets = @(Get-ChildItem -LiteralPath $assets -File | ForEach-Object {
+            @{ name = $_.Name; browser_download_url = "https://github.com/WiDuck1/Dahl/releases/download/v$latest/$($_.Name)" }
+        })
+    }
+}
+
+function Invoke-WebRequest($Uri, $Headers, $OutFile, [switch]$UseBasicParsing) {
+    $name = $Uri.Substring($Uri.LastIndexOf('/') + 1)
+    Assert ($Uri -ceq "https://github.com/WiDuck1/Dahl/releases/download/v$latest/$name") "Unexpected asset download $Uri"
+    $downloaded.Add($name)
+    Copy-Item -LiteralPath (Join-Path $assets $name) -Destination $OutFile
+}
+
+function New-Asset([string]$Contents, [string]$Name) {
+    $file = Join-Path $assets $Name
+    [IO.Compression.ZipFile]::CreateFromDirectory($Contents, $file)
+    [IO.File]::WriteAllText("$file.sha256", (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)
+}
+
+function New-App([string]$Toolchain) {
+    $app = Join-Path $work "app-$latest"
+    $null = New-Item -ItemType Directory -Path $assets -Force
+    [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $release $appName), $app)
+    @{ version = $latest; toolchain = $Toolchain } | ConvertTo-Json -Compress |
+        Set-Content -LiteralPath (Join-Path $app 'release.json') -Encoding Ascii
+    New-Asset $app $appName
+}
+
+function Invoke-RejectedUpdate {
+    $failed = $false
+    try { & $updater }
+    catch {
+        Assert ($_.Exception.Message -match 'SHA-256 verification failed') $_.Exception.Message
+        $failed = $true
+    }
+    Assert $failed 'The updater accepted a corrupt archive.'
+}
+
+$oldPath = $env:PATH
+$oldCC = $env:DAHL_CC
+try {
+    [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $release 'dahl-windows-x64.zip'), $install)
+    $env:PATH = "$(Join-Path $install 'bin');$env:SystemRoot\System32;$env:SystemRoot"
+    $env:DAHL_CC = 'does-not-exist.exe'
+    $original = [IO.File]::ReadAllText((Join-Path $install '.dahl\active.txt')).Trim()
+    $parts = [version]$original
+    $first = "$($parts.Major).$($parts.Minor).$($parts.Build + 1)"
+    $second = "$($parts.Major).$($parts.Minor).$($parts.Build + 2)"
+    $third = "$($parts.Major).$($parts.Minor).$($parts.Build + 3)"
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $versionRoot "$original\release.json") | ConvertFrom-Json
+    $cached = $manifest.toolchain
+    Assert ((dahl --version) -ceq "Dahl $original") 'The PATH launcher could not report the installed version.'
+
+    $sample = Join-Path $install 'examples\hello.dahl'
+    $project = Join-Path $install 'my project.dahl'
+    $exe = Join-Path $work 'my program.exe'
+    Copy-Item -LiteralPath $sample -Destination $project
+    $projectHash = (Get-FileHash -LiteralPath $project).Hash
+    foreach ($mode in @('llvm', 'optimized-llvm', 'object', 'asm', 'native', 'native')) {
+        dahl build $project --emit $mode -o $exe
+        Assert ($LASTEXITCODE -eq 0) "Building with --emit $mode failed."
+    }
+    Assert ((& $exe) -ceq 'Health: 70') 'The portable Hello World gave unexpected output.'
+    $package = Join-Path $install 'examples\packages\cavern'
+    dahl build $package --target cavern -o (Join-Path $work 'cavern.exe')
+    Assert ($LASTEXITCODE -eq 0) 'The portable compiler could not build a package executable.'
+    $library = Join-Path $install 'examples\packages\gameMath'
+    dahl build $library --library -o (Join-Path $work 'gameMath.a')
+    Assert ($LASTEXITCODE -eq 0) 'The portable compiler could not archive a package library.'
+
+    $latest = $original
+    $assets = $release
+    & $updater
+    Assert ($downloaded.Count -eq 0) 'The up-to-date installation downloaded an asset.'
+
+    $latest = $first
+    $assets = Join-Path $work "release-$latest"
+    New-App $cached
+    & $updater
+    Assert (($downloaded -join ',') -ceq "$appName,$appName.sha256") 'The routine update did not reuse the cached toolchain.'
+    Assert ((dahl --version) -ceq "Dahl $first") 'The routine update did not activate the new version.'
+
+    $downloaded.Clear()
+    $latest = $second
+    $assets = Join-Path $work "release-$latest"
+    $changed = $cached -replace '-[0-9]+$', '-9999'
+    $toolchain = Join-Path $work 'new-toolchain'
+    Copy-Item -LiteralPath (Join-Path $toolchainRoot $cached) -Destination $toolchain -Recurse
+    [IO.File]::WriteAllText((Join-Path $toolchain 'toolchain.txt'), $changed)
+    $toolAsset = "dahl-toolchain-$changed-windows-x64.zip"
+    New-App $changed
+    New-Asset $toolchain $toolAsset
+    $checksum = [IO.File]::ReadAllText((Join-Path $assets "$toolAsset.sha256"))
+    [IO.File]::WriteAllText((Join-Path $assets "$toolAsset.sha256"), ('0' * 64))
+    Invoke-RejectedUpdate
+    Assert ((dahl --version) -ceq "Dahl $first") 'A failed toolchain download changed the active version.'
+    [IO.File]::WriteAllText((Join-Path $assets "$toolAsset.sha256"), $checksum)
+    $downloaded.Clear()
+    & $updater
+    Assert (($downloaded -join ',') -ceq "$appName,$appName.sha256,$toolAsset,$toolAsset.sha256") 'The update did not fetch the changed toolchain exactly once.'
+    Assert ((dahl --version) -ceq "Dahl $second") 'The update with a changed toolchain did not activate.'
+    $downloaded.Clear()
+    & $updater
+    Assert ($downloaded.Count -eq 0) 'The toolchain was downloaded again after a successful update.'
+
+    $latest = $third
+    $assets = Join-Path $work "release-$latest"
+    New-App $changed
+    [IO.File]::WriteAllText((Join-Path $assets "$appName.sha256"), ('0' * 64))
+    Invoke-RejectedUpdate
+    Assert ((dahl --version) -ceq "Dahl $second") 'A failed compiler download changed the active version.'
+    Assert ((Get-FileHash -LiteralPath $project).Hash -eq $projectHash) 'An update changed a project file.'
+    Assert ($env:DAHL_CC -ceq 'does-not-exist.exe') 'The portable compiler did not restore the environment.'
+    Write-Output 'Portable build, cached update, changed toolchain, and checksum rejection passed.'
+} finally {
+    $env:PATH = $oldPath
+    $env:DAHL_CC = $oldCC
+}

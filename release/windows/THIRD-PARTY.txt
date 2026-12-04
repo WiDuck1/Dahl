@@ -1,0 +1,10 @@
+Dahl's Windows x64 toolchain includes Zig 0.15.2 and its embedded LLVM tools.
+Zig is distributed under the MIT license in LICENSE.
+The LLVM license terms are in LICENSE-LLVM.txt.
+https://ziglang.org/download/
+https://llvm.org/LICENSE.txt
+
+The Kernel32 import archive is generated from the mingw-w64 import definitions
+in the Zig distribution. The KernelBase import archive names a Windows export.
+The mingw-w64 license terms are in LICENSE-mingw-w64.txt. Windows DLLs are
+supplied by Windows.
