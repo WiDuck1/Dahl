@@ -10,6 +10,8 @@ constant tkEq: i32 = 262
 constant tkNe: i32 = 263
 constant tkLe: i32 = 264
 constant tkGe: i32 = 265
+constant tkRange: i32 = 266
+constant tkTupleField: i32 = 267
 constant tyUnit: i32 = 1
 constant tyBool: i32 = 2
 constant tyI32: i32 = 3
@@ -175,6 +177,7 @@ constant callCopyLane: i32 = 143
 constant dropVisitLane: i32 = 144
 constant transferVisitLane: i32 = 145
 constant fnExternalLane: i32 = 146
+constant tupleTemplateLane: i32 = 147
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -225,6 +228,7 @@ constant handlesKey: i32 = 47
 constant workerLoansKey: i32 = 48
 constant lockKey: i32 = 49
 constant timerKey: i32 = 50
+constant sequenceLoopsKey: i32 = 51
 constant kindRecord: i32 = 1
 constant kindEnum: i32 = 2
 constant nominalBase: i32 = 1000
@@ -331,7 +335,7 @@ def lex(startAt: i32) returns unit:
             while bootByte(index) >= 0 and bootByte(index) != 10:
                 index = index + 1
         elseif byte >= 0:
-            local start = index
+            local mutable start = index
             index = index + 1
             local mutable kind = byte
             if letter(byte):
@@ -379,6 +383,15 @@ def lex(startAt: i32) returns unit:
             elseif byte == 62 and bootByte(index) == 61:
                 index = index + 1
                 kind = tkGe
+            elseif byte == 46 and bootByte(index) == 46:
+                index = index + 1
+                kind = tkRange
+            elseif byte == 46 and digit(bootByte(index)):
+                token(46, start, 1)
+                start = index
+                while digit(bootByte(index)):
+                    index = index + 1
+                kind = tkTupleField
             if byte != 34:
                 if byte == 40 or byte == 91 or byte == 123:
                     nesting = nesting + 1
@@ -929,7 +942,7 @@ def qualifiedName(first: i32) returns i32:
     local mutable qualifier = moduleQualifier(moduleId, name)
     if qualifier < 0:
         qualifier = resolveSymbol(moduleId, moduleId, name, symbolModule)
-    while qualifier >= 0 and current() == 46:
+    while qualifier >= 0 and current() == 46 and cell(position() + 1, kindLane) == tkName:
         skip()
         set(lookupModuleKey, qualifier)
         name = readName()
@@ -1239,6 +1252,50 @@ def builtinTypes() returns unit:
     set(resultKey, builtinEnum(2, genericBase, genericBase + 1))
     set(textErrorKey, builtinEnum(0, 0, tyAllocError))
 
+def tupleTemplate(count: i32) returns i32:
+    local previous = cell(count, tupleTemplateLane)
+    if previous != 0:
+        return previous
+    local row = state(typesKey)
+    if row >= 8192:
+        fail("too many generated types")
+    local typ = nominalBase + row
+    put(row, typeBuiltinLane, 2)
+    put(row, typeKindLane, kindRecord)
+    put(row, typeGenericLane, count)
+    put(row, typeCountLane, count)
+    local mutable i = 0
+    while i < count:
+        put(fieldRow(typ, i), fieldTypeLane, genericBase + i)
+        i = i + 1
+    put(count, tupleTemplateLane, typ)
+    set(typesKey, row + 1)
+    return typ
+
+def isTuple(typ: i32) returns bool:
+    return isNominal(typ) and cell(typeBase(typ) - nominalBase, typeBuiltinLane) == 2
+
+def readTupleType() returns i32:
+    local depth = state(typeParseKey)
+    local frame = depth * 8
+    set(typeParseKey, depth + 1)
+    local mutable count = 0
+    local mutable more = true
+    while more:
+        if count == 8:
+            fail("a tuple has at most eight elements")
+        put(frame + count, typeScratchLane, readType())
+        count = count + 1
+        if accept(44):
+            more = current() != 41
+        else:
+            if count == 1:
+                fail("a one-element tuple type needs a trailing comma")
+            more = false
+    expect(41, "expected end of tuple type")
+    set(typeParseKey, depth)
+    return internType(tupleTemplate(count), frame)
+
 def builtinInstance(typ: i32, first: i32, second: i32) returns i32:
     local frame = state(typeParseKey) * 8
     put(frame, typeScratchLane, first)
@@ -1393,6 +1450,8 @@ def isInt(typ: i32) returns bool:
     return typ == tyI32 or typ == tyU32 or typ == tyUsize or typ == tyU8
 
 def readType() returns i32:
+    if accept(40):
+        return readTupleType()
     if state(modeKey) == 2 and eat("pointer"):
         return tyPtr
     if eat("def"):
@@ -2707,6 +2766,44 @@ def requireField(typ: i32, index: i32) returns unit:
     if not accessible(state(moduleKey), owner, visibility):
         fail("record field is private or internal")
 
+def readField(typ: i32) returns i32:
+    if isTuple(typ):
+        if current() != tkTupleField:
+            fail("expected a tuple position such as .0")
+        local row = take()
+        local start = cell(row, startLane)
+        local stop = start + cell(row, lengthLane)
+        local mutable pos = start
+        local mutable index = 0
+        while pos < stop:
+            index = index * 10 + bootByte(pos) - 48
+            if index >= typeCount(typ):
+                set(posKey, row)
+                fail("tuple position is out of bounds")
+            pos = pos + 1
+        return index
+    local index = findMember(typ, readName(), fieldNameLane)
+    if index < 0:
+        fail("unknown record field")
+    requireField(typ, index)
+    return index
+
+def insertMember(typ: i32, aggregate: i32, index: i32, member: i32) returns i32:
+    local result = valueOf(typ)
+    lhs(result)
+    write("insertvalue ")
+    if aggregate == 0:
+        irType(typ)
+        write(" poison")
+    else:
+        typed(aggregate)
+    write(", ")
+    typed(member)
+    write(", ")
+    number(index)
+    write("\n")
+    return result
+
 def fieldPointer(slot: i32, typ: i32, field: i32) returns i32:
     local result = valueOf(tyPtr)
     lhs(result)
@@ -2896,20 +2993,7 @@ def constructRecord(typ: i32, hint: i32) returns i32:
     local mutable value = 0
     index = 0
     while index < count:
-        local result = valueOf(concrete)
-        lhs(result)
-        write("insertvalue ")
-        if value == 0:
-            irType(concrete)
-            write(" poison")
-        else:
-            typed(value)
-        write(", ")
-        typed(cell(frame + index, initializerValueLane))
-        write(", ")
-        number(cell(frame + index, initializerFieldLane))
-        write("\n")
-        value = result
+        value = insertMember(concrete, value, cell(frame + index, initializerFieldLane), cell(frame + index, initializerValueLane))
         index = index + 1
     set(callKey, depth)
     return fromBorrow(value, source, loan)
@@ -4335,11 +4419,8 @@ def borrowExpression() returns i32:
             source = origin(binding)
         if accept(46):
             if typeKind(typ) != kindRecord:
-                fail("borrowing a field requires a record")
-            local field = findMember(typ, readName(), fieldNameLane)
-            if field < 0:
-                fail("unknown record field")
-            requireField(typ, field)
+                fail("borrowing a field requires a record or tuple")
+            local field = readField(typ)
             address = recordAddress(address, typ, field)
             typ = fieldType(typ, field)
         else:
@@ -4407,6 +4488,69 @@ def validateIndex(view: i32) returns i32:
     storePointer(rawIndex, payloadPointer(slot, typ, 0, 0))
     return loadSlot(slot, typ)
 
+def tupleLiteralAhead() returns bool:
+    local mutable at = position()
+    local mutable depth = 0
+    while cell(at, kindLane) != 0:
+        local kind = cell(at, kindLane)
+        if kind == 44 and depth == 0:
+            return true
+        if kind == 41 and depth == 0:
+            return false
+        if kind == 40 or kind == 91 or kind == 123:
+            depth = depth + 1
+        elseif kind == 41 or kind == 93 or kind == 125:
+            depth = depth - 1
+        at = at + 1
+    return false
+
+def constructTuple(hint: i32) returns i32:
+    local depth = state(callKey)
+    local frame = depth * 32
+    set(callKey, depth + 1)
+    local loans = state(loansKey)
+    local mutable source = 0
+    local mutable loan = 0
+    local mutable count = 0
+    local mutable more = true
+    while more:
+        if count == 8:
+            fail("a tuple has at most eight elements")
+        local mutable expected = 0
+        if isTuple(hint) and count < typeCount(hint):
+            expected = fieldType(hint, count)
+        local value = expression(1, expected)
+        if expected != 0:
+            requireType(value, expected)
+        local typ = defaultType(valType(value))
+        if isVariable(typ):
+            fail("cannot infer tuple element type; add a type annotation")
+        if cannotStore(typ):
+            fail("a compiler-scoped value cannot be stored in a tuple")
+        transfer(value)
+        source = combineOrigins(source, origin(value))
+        loan = combineLoans(loan, loanOf(value))
+        protectBorrow(loanOf(value))
+        put(frame + count, initializerValueLane, value)
+        count = count + 1
+        more = accept(44) and current() != 41
+    expect(41, "expected closing parenthesis after tuple")
+    local scratch = state(typeParseKey) * 8
+    local mutable i = 0
+    while i < count:
+        put(scratch + i, typeScratchLane, valType(cell(frame + i, initializerValueLane)))
+        i = i + 1
+    local typ = internType(tupleTemplate(count), scratch)
+    local mutable tuple = 0
+    i = 0
+    while i < count:
+        tuple = insertMember(typ, tuple, i, cell(frame + i, initializerValueLane))
+        i = i + 1
+    set(callKey, depth)
+    set(loansKey, loans)
+    protectBorrow(loan)
+    return fromBorrow(tuple, source, loan)
+
 def prefix(hint: i32) returns i32:
     if eat("await"):
         return awaitTask(hint)
@@ -4446,6 +4590,8 @@ def prefix(hint: i32) returns i32:
         write(" 0, 0\n")
         return checked(45, zero, value)
     if accept(40):
+        if tupleLiteralAhead():
+            return constructTuple(resolveType(hint))
         local value = expression(1, hint)
         expect(41, "expected closing parenthesis")
         return value
@@ -4587,10 +4733,7 @@ def expression(minimum: i32, hint: i32) returns i32:
             left = readReferent(left)
             local typ = valType(left)
             if typeKind(typ) == kindRecord:
-                local index = findMember(typ, readName(), fieldNameLane)
-                if index < 0:
-                    fail("unknown record field")
-                requireField(typ, index)
+                local index = readField(typ)
                 if owns(typ):
                     local retained = retainTemporary(left)
                 left = extractField(left, index)
@@ -4943,7 +5086,7 @@ def checkSuspend(limit: i32) returns unit:
             if typ == tyFrame or isIndexed(typ) or containsProperty(typ, 4) or cell(row, localOriginLane) != 0:
                 fail("cannot suspend with an active borrow, indexed view, or arena frame")
         row = row + 1
-    if state(loansKey) != 0:
+    if state(loansKey) != 0 or state(sequenceLoopsKey) != 0:
         fail("cannot suspend with an active temporary borrow")
 
 def awaitTask(hint: i32) returns i32:
@@ -5232,6 +5375,7 @@ def entrySetup(fn: i32) returns unit:
     set(localCountKey, 0)
     set(scopeKey, 0)
     set(loopKey, 0)
+    set(sequenceLoopsKey, 0)
     set(flowKey, 0)
     set(indexedCountKey, 0)
     set(loansKey, 0)
@@ -5358,7 +5502,7 @@ def skipUnreachable() returns unit:
         start = current() == tkLine
         skip()
 
-def block() returns unit:
+def beginBlock() returns i32:
     expect(58, "expected :")
     expect(tkLine, "expected end of block header")
     expect(tkIndent, "expected indented block")
@@ -5366,11 +5510,17 @@ def block() returns unit:
     local depth = state(scopeKey) + 1
     set(scopeKey, depth)
     put(depth, scopeLane, mark)
+    return mark
+
+def finishBlock(mark: i32) returns unit:
     body()
     if state(closedKey) == 0:
         cleanupLocals(mark)
     set(localCountKey, mark)
-    set(scopeKey, depth - 1)
+    set(scopeKey, state(scopeKey) - 1)
+
+def block() returns unit:
+    finishBlock(beginBlock())
 
 def skipBody() returns unit:
     expect(58, "expected :")
@@ -5569,6 +5719,16 @@ def conditional() returns unit:
         openBlock(join)
     set(flowKey, frame)
 
+def beginLoop(done: i32, next: i32, frame: i32, limit: i32) returns i32:
+    local depth = state(loopKey)
+    put(depth, breakLane, done)
+    put(depth, continueLane, next)
+    put(depth, loopFlowLane, frame)
+    put(depth, loopLocalLane, limit)
+    put(depth, loopBrokenLane, 0)
+    set(loopKey, depth + 1)
+    return depth
+
 def loop() returns unit:
     local limit = state(localCountKey)
     local loans = state(loansKey)
@@ -5589,13 +5749,7 @@ def loop() returns unit:
     stableLoop(frame, limit)
     when(test, inside, done)
     openBlock(inside)
-    local depth = state(loopKey)
-    put(depth, breakLane, done)
-    put(depth, continueLane, head)
-    put(depth, loopFlowLane, frame)
-    put(depth, loopLocalLane, limit)
-    put(depth, loopBrokenLane, 0)
-    set(loopKey, depth + 1)
+    local depth = beginLoop(done, head, frame, limit)
     block()
     set(loopKey, depth)
     if state(closedKey) == 0:
@@ -5607,6 +5761,100 @@ def loop() returns unit:
     if forever and cell(depth, loopBrokenLane) == 0:
         write("  unreachable\n")
         set(closedKey, 1)
+
+def countedLoop(names: i32, count: i32, first: i32, last: i32, data: i32, item: i32) returns unit:
+    local typ = valType(first)
+    local limit = state(localCountKey)
+    local frame = state(flowKey)
+    set(flowKey, frame + 1)
+    captureFlow(frame, limit, flowBeforeLane)
+    local head = fresh()
+    local inside = fresh()
+    local advance = fresh()
+    local done = fresh()
+    local initial = state(currentBlockKey)
+    local next = valueOf(typ)
+    branch(head)
+    openBlock(head)
+    local index = valueOf(typ)
+    lhs(index)
+    write("phi ")
+    irType(typ)
+    write(" [ ")
+    register(first)
+    write(", ")
+    label(initial)
+    write(" ], [ ")
+    register(next)
+    write(", ")
+    label(advance)
+    write(" ]\n")
+    when(compare(60, index, last), inside, done)
+    openBlock(inside)
+    local depth = beginLoop(done, advance, frame, limit)
+    local mark = beginBlock()
+    local mutable value = index
+    if data != 0:
+        value = loadPointer(itemAddress(item, data, index), item)
+    if count == 0:
+        saveAt(value, localSlot(names, valType(value), false))
+    else:
+        bindTuplePattern(names, count, value, false)
+    finishBlock(mark)
+    set(loopKey, depth)
+    if state(closedKey) == 0:
+        stableLoop(frame, limit)
+        branch(advance)
+    openBlock(advance)
+    lhs(next)
+    if typ == tyI32:
+        write("add nsw ")
+    else:
+        write("add nuw ")
+    -- A step is reached only when index < last, so adding one cannot overflow.
+    typed(index)
+    write(", 1\n")
+    branch(head)
+    restoreFlow(frame, limit, flowBeforeLane)
+    set(flowKey, frame)
+    openBlock(done)
+
+def forLoop() returns unit:
+    local mutable names = 0
+    local mutable count = 0
+    if accept(40):
+        names = position()
+        count = readTuplePattern()
+    else:
+        names = readName()
+    if not eat("in"):
+        fail("expected in after for binding")
+    local first = expression(1, 0)
+    if accept(tkRange):
+        local last = expression(1, valType(first))
+        requireType(last, valType(first))
+        applyDomain(valType(first), domainInteger)
+        local typ = defaultType(valType(first))
+        if not isInt(typ):
+            fail("for range bounds must be integers of the same type")
+        countedLoop(names, count, first, last, 0, 0)
+        return
+    local buffer = readReferent(first)
+    local typ = valType(buffer)
+    if not isArray(typ) and not isSlice(typ):
+        fail("for requires an integer range, array, or slice")
+    local item = element(typ)
+    requireArrayItem(item)
+    local mutable root = cell(buffer, valueRootLane)
+    if isArray(typ):
+        local owner = retainTemporary(buffer)
+        if owner > 0 and root == 0:
+            root = owner
+    protectBorrow(root)
+    protectBorrow(loanOf(buffer))
+    set(sequenceLoopsKey, state(sequenceLoopsKey) + 1)
+    countedLoop(names, count, integerNumber(tyUsize, 0), extract(buffer, 1), extract(buffer, 0), item)
+    set(sequenceLoopsKey, state(sequenceLoopsKey) - 1)
 
 def resultStatement() returns unit:
     local typ = state(returnTypeKey)
@@ -5637,11 +5885,58 @@ def resultStatement() returns unit:
             write("\n")
     set(closedKey, 1)
 
-def declareLocal() returns unit:
-    local writable = eat("mutable")
-    local name = readName()
+def bindLocal(name: i32, value: i32, writable: bool) returns unit:
     if lookupLocal(name) >= cell(state(scopeKey), scopeLane):
         fail("duplicate local in this scope")
+    local typ = valType(value)
+    if isIndexed(typ):
+        fail("an indexed view cannot be copied to another binding")
+    local source = origin(value)
+    if source > 0 and cell(source - 1, localTemporaryLane) != 0:
+        fail("a borrowed local cannot outlive a temporary owner")
+    local row = state(localCountKey)
+    saveAt(value, localSlot(name, typ, writable))
+    put(row, localOriginLane, source)
+    put(row, localLoanLane, loanOf(value))
+
+def readTuplePattern() returns i32:
+    local mutable count = 0
+    local mutable more = true
+    while more:
+        local name = readName()
+        count = count + 1
+        more = accept(44) and current() != 41
+    expect(41, "expected end of tuple pattern")
+    return count
+
+def bindTuplePattern(names: i32, count: i32, value: i32, writable: bool) returns unit:
+    local typ = valType(value)
+    if not isTuple(typ) or typeCount(typ) != count:
+        fail("tuple pattern needs a tuple of the same length")
+    transfer(value)
+    local resume = position()
+    set(posKey, names)
+    local mutable i = 0
+    while i < count:
+        bindLocal(readName(), extractField(value, i), writable)
+        i = i + 1
+        local comma = accept(44)
+    set(posKey, resume)
+
+def destructureTuple(writable: bool) returns unit:
+    local names = position()
+    local count = readTuplePattern()
+    expect(61, "expected a tuple initializer")
+    local value = expression(1, 0)
+    expect(tkLine, "expected end of local declaration")
+    bindTuplePattern(names, count, value, writable)
+
+def declareLocal() returns unit:
+    local writable = eat("mutable")
+    if accept(40):
+        destructureTuple(writable)
+        return
+    local name = readName()
     local mutable hint = 0
     if accept(58):
         hint = readType()
@@ -5650,17 +5945,8 @@ def declareLocal() returns unit:
     transfer(value)
     if hint != 0:
         requireType(value, hint)
-    local typ = valType(value)
-    if isIndexed(typ):
-        fail("an indexed view cannot be copied to another binding")
     expect(tkLine, "expected end of local declaration")
-    local source = origin(value)
-    if source > 0 and cell(source - 1, localTemporaryLane) != 0:
-        fail("a borrowed local cannot outlive a temporary owner")
-    local row = state(localCountKey)
-    saveAt(value, localSlot(name, typ, writable))
-    put(row, localOriginLane, source)
-    put(row, localLoanLane, loanOf(value))
+    bindLocal(name, value, writable)
 
 def assignment() returns unit:
     local row = lookupLocal(readName())
@@ -5693,12 +5979,9 @@ def storeField() returns unit:
     if (indirect and not writableReference(rootType)) or (not indirect and cell(row, varMutableLane) == 0):
         fail("a mutable record local or exclusive reference is required for field assignment")
     if typeKind(typ) != kindRecord:
-        fail("field assignment requires a record")
+        fail("field assignment requires a record or tuple")
     expect(46, "expected field")
-    local field = findMember(typ, readName(), fieldNameLane)
-    if field < 0:
-        fail("unknown record field")
-    requireField(typ, field)
+    local field = readField(typ)
     expect(61, "expected = after field")
     local fieldTyp = fieldType(typ, field)
     local value = expression(1, fieldTyp)
@@ -5771,26 +6054,12 @@ def writablePlace(row: i32) returns bool:
         return writableReference(typ)
     return cell(row, varMutableLane) != 0
 
-def beginNamedBlock() returns i32:
-    expect(58, "expected :")
-    expect(tkLine, "expected end of with header")
-    expect(tkIndent, "expected indented with block")
-    local mark = state(localCountKey)
-    local depth = state(scopeKey) + 1
-    set(scopeKey, depth)
-    put(depth, scopeLane, mark)
-    return mark
-
 def withBody(mark: i32, owner: i32) returns unit:
     if owner >= 0:
         put(owner, localLockLane, 1)
-    body()
-    if state(closedKey) == 0:
-        cleanupLocals(mark)
+    finishBlock(mark)
     if owner >= 0:
         put(owner, localLockLane, 0)
-    set(localCountKey, mark)
-    set(scopeKey, state(scopeKey) - 1)
 
 def workerBlock(kind: i32, owner: i32) returns unit:
     local mutable limit = 0
@@ -5805,7 +6074,7 @@ def workerBlock(kind: i32, owner: i32) returns unit:
         fail("expected as before the worker group name")
     local name = readName()
     local marker = position() + 1
-    local mark = beginNamedBlock()
+    local mark = beginBlock()
     local mutable group = 0
     if kind == tyJobs:
         recordEffect(effThreads)
@@ -5843,7 +6112,7 @@ def lockBlock() returns unit:
     if not isMutex(valType(value)) or not eat("as"):
         fail("expected a mutex and as in the lock header")
     local name = readName()
-    local mark = beginNamedBlock()
+    local mark = beginBlock()
     recordEffect(effSync)
     resourceCall("dahl_native_lock", value)
     saveAt(asReference(value, tyLock), localSlot(-1, tyLock, false))
@@ -5860,7 +6129,7 @@ def indexedBlock(owner: i32) returns unit:
     if not eat("as"):
         fail("expected as after indexed()")
     local name = readName()
-    local mark = beginNamedBlock()
+    local mark = beginBlock()
     requireNoBorrow(owner)
     local array = readReferent(loadLocal(owner))
     local index = state(indexedCountKey)
@@ -5887,7 +6156,7 @@ def splitBlock(owner: i32) returns unit:
     local right = readName()
     if same(left, right):
         fail("splitAt() requires distinct slice names")
-    local mark = beginNamedBlock()
+    local mark = beginBlock()
     requireNoBorrow(owner)
     local array = readReferent(loadLocal(owner))
     local data = extract(array, 0)
@@ -5905,7 +6174,7 @@ def splitBlock(owner: i32) returns unit:
 
 def arenaBlock(owner: i32) returns unit:
     local name = readName()
-    local mark = beginNamedBlock()
+    local mark = beginBlock()
     recordEffect(effScratch)
     requireNoBorrow(owner)
     local binding = loadLocal(owner)
@@ -5950,6 +6219,12 @@ def withStatement() returns unit:
             return
     fail("unsupported with operation")
 
+def forPatternAhead() returns bool:
+    local mutable at = position() + 2
+    while cell(at, kindLane) == tkName or cell(at, kindLane) == 44:
+        at = at + 1
+    return cell(at, kindLane) == 41 and atWord(at + 1, "in")
+
 def statement() returns unit:
     if eat("return"):
         resultStatement()
@@ -5959,6 +6234,9 @@ def statement() returns unit:
         conditional()
     elseif eat("while"):
         loop()
+    elseif word("for") and (cell(position() + 1, kindLane) == tkName or (cell(position() + 1, kindLane) == 40 and forPatternAhead())):
+        skip()
+        forLoop()
     elseif eat("match"):
         matchEnum()
     elseif eat("scope"):

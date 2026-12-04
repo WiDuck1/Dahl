@@ -1,0 +1,40 @@
+Run 1
+Outputs matched across four implementations for 4100 slice lengths and 1024 scalar cases.
+Median ns/call (9 measured rounds, 2 warm-up, 16000 calls per sample):
+compiler, range64, range4096, slice4096/4097
+Dahl, 6.287, 783.731, 330.744
+C, 6.787, 747.938, 292.906
+C++, 6.050, 751.962, 280.081
+Rust, 9.469, 931.706, 283.988
+Run 2
+Outputs matched across four implementations for 4100 slice lengths and 1024 scalar cases.
+Median ns/call (9 measured rounds, 2 warm-up, 16000 calls per sample):
+compiler, range64, range4096, slice4096/4097
+Dahl, 7.631, 1031.544, 312.244
+C, 6.287, 827.556, 338.906
+C++, 6.450, 973.431, 276.675
+Rust, 10.019, 1228.125, 367.194
+Run 3
+Outputs matched across four implementations for 4100 slice lengths and 1024 scalar cases.
+Median ns/call (9 measured rounds, 2 warm-up, 16000 calls per sample):
+compiler, range64, range4096, slice4096/4097
+Dahl, 5.681, 737.975, 275.119
+C, 5.963, 803.438, 292.469
+C++, 6.412, 756.900, 261.506
+Rust, 8.963, 904.931, 273.956
+Run 4
+Outputs matched across four implementations for 4100 slice lengths and 1024 scalar cases.
+Median ns/call (9 measured rounds, 2 warm-up, 16000 calls per sample):
+compiler, range64, range4096, slice4096/4097
+Dahl, 5.769, 717.550, 289.381
+C, 6.506, 803.456, 282.406
+C++, 6.463, 768.031, 270.837
+Rust, 8.963, 966.675, 349.169
+Run 5
+Outputs matched across four implementations for 4100 slice lengths and 1024 scalar cases.
+Median ns/call (9 measured rounds, 2 warm-up, 16000 calls per sample):
+compiler, range64, range4096, slice4096/4097
+Dahl, 6.487, 756.344, 267.106
+C, 5.963, 722.375, 323.087
+C++, 6.394, 843.956, 273.869
+Rust, 10.044, 943.869, 290.931

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.21.md">Dahl 0.21 language specification</a>
+  <a href="dahl-language-spec-0.22.md">Dahl 0.22 language specification</a>
 </p>
 
 # Dahl compiler
@@ -25,6 +25,7 @@ New-Item -ItemType Directory -Force build
 .\bin\dahlc-native.exe build examples\packages\cavern --target cavern -o build\cavern.exe
 .\bin\dahlc-native.exe build examples\packages\gameMath --library -o build\gameMath.a
 .\bin\dahlc-native.exe build examples\simulation.dahl --library -o build\simulation.a
+.\bin\dahlc-native.exe build bootstrap\examples\loops-tuples.dahl -o build\loops-tuples.exe
 .\bin\dahlc-native.exe build bootstrap\examples\kernels.dahl --emit optimized-llvm -o build\kernels.ll
 ```
 
@@ -32,7 +33,7 @@ New-Item -ItemType Directory -Force build
 
 `--emit llvm` writes direct IR and requires no external toolchain. `--emit optimized-llvm`, `--emit object`, and `--emit asm` invoke LLVM. `--opt 0` keeps optimizations off and `--opt 2` is the default. Both preserve required traps.
 
-The Dahl implementation covers local packages and imports, inferred signatures and effects, records, tagged enums, generics, and callable values. It also supports owned strings and UTF-8 views, shared and exclusive references, array slices and indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
+The Dahl implementation covers local packages and imports, inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for` to iterate over integer ranges, arrays, and slices. It also supports owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
 
 ## Rebuild and test the compiler
 

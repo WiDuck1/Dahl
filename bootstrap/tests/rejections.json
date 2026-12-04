@@ -218,5 +218,40 @@
     "name": "text_unterminated",
     "source": "def test() returns text:\n    return \"open\n",
     "diagnostic": "unterminated text literal or control character"
+  },
+  {
+    "name": "range_non_integer",
+    "source": "def test():\n    for value in 0.0f64..1.0f64:\n        pass\n",
+    "diagnostic": "numeric type requirements do not match"
+  },
+  {
+    "name": "range_mismatched_bounds",
+    "source": "def test():\n    for value in 0u32..3i32:\n        pass\n",
+    "diagnostic": "type mismatch"
+  },
+  {
+    "name": "for_immutable_binding",
+    "source": "def test():\n    for value in 0..3:\n        value = 1\n",
+    "diagnostic": "a mutable local is required for assignment"
+  },
+  {
+    "name": "for_mutate_borrowed_array",
+    "source": "def test(items: ref mutable array<u32>):\n    for value in items:\n        items[0] = value\n",
+    "diagnostic": "place is unavailable during a live borrow"
+  },
+  {
+    "name": "tuple_projection",
+    "source": "def test() returns i32:\n    local value = (1, 2)\n    return value.2\n",
+    "diagnostic": "tuple position is out of bounds"
+  },
+  {
+    "name": "tuple_pattern_length",
+    "source": "def test():\n    local (x, y, z) = (1, 2)\n",
+    "diagnostic": "tuple pattern needs a tuple of the same length"
+  },
+  {
+    "name": "tuple_implicit_move",
+    "source": "def test(pair: (string, u32)):\n    local (name, score) = pair\n",
+    "diagnostic": "an owned binding must be transferred explicitly with move"
   }
 ]

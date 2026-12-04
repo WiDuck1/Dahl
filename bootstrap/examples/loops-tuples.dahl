@@ -1,0 +1,97 @@
+export pure def rangeFold(first: u32, stop: u32, seed: u32) returns u32:
+    local mutable acc = seed
+    for index in first..stop:
+        acc = wrappingAdd(wrappingMul(acc, 33), index)
+    return acc
+
+export pure def sliceTotal(values: slice<u32>) returns u32:
+    local mutable total = 0u32
+    for value in values:
+        total = wrappingAdd(total, value)
+    return total
+
+pure def offsets(x: u32, y: u32) returns (u32, u32):
+    return (wrappingAdd(x, 3), wrappingMul(y, 5))
+
+export pure def tupleMix(x: u32, y: u32) returns u32:
+    local (left, right) = offsets(x, y)
+    return wrappingAdd(wrappingMul(left, right), x)
+
+pure def pair<T: copy>(value: T) returns (T, (T,)):
+    return (value, (value,))
+
+pure def signedRange() returns i32:
+    local mutable total = 0
+    for value in -3..5:
+        if value == -2:
+            continue
+        if value == 3:
+            break
+        total = total + value
+    return total
+
+pure def earliest(flag: bool) returns u8:
+    for value in 254u8..255u8:
+        if flag:
+            return value
+    return 0u8
+
+record counter:
+    count: u32
+
+def bound(value: u32, calls: ref mutable counter) returns u32 uses mutation:
+    calls.count = calls.count * 10 + value
+    return value
+
+def testRanges() returns bool uses mutation:
+    local mutable calls = counter { count = 0 }
+    local mutable total = 0u32
+    for index in bound(2, borrow mutable calls)..bound(6, borrow mutable calls):
+        for nested in 0u32..index:
+            total = total + nested
+    return calls.count == 26 and total == 20
+
+def testBuffers() returns bool uses heap:
+    match array.tryFilled(heap, 3, (7u32, false)):
+        case result.ok(items):
+            local mutable total = 0u32
+            for (points, blocked) in items:
+                if not blocked:
+                    total = total + points
+            if total != 21:
+                return false
+        case result.err(error):
+            return false
+    match array.tryFilled(heap, 4, 7u32):
+        case result.ok(items):
+            return sliceTotal(items.asSlice()) == 28
+        case result.err(error):
+            return false
+
+def testOwnedTuple() returns bool uses heap:
+    match string.tryCopy(heap, "Dahl"):
+        case result.ok(name):
+            local value = (move name, 22u32)
+            local (label, version) = move value
+            return label == "Dahl" and version == 22
+        case result.err(error):
+            return false
+
+def main():
+    if rangeFold(1, 5, 0) != 38218 or rangeFold(5, 1, 9) != 9:
+        return 1
+    if signedRange() != -1 or earliest(true) != 254 or earliest(false) != 0:
+        return 2
+    if not testRanges():
+        return 3
+    if not testBuffers():
+        return 4
+    if tupleMix(4, 2) != 74:
+        return 5
+    local mutable nested = pair(2u32)
+    nested.0 = 3
+    if nested.0 != 3 or nested.1.0 != 2:
+        return 6
+    if not testOwnedTuple():
+        return 7
+    return 0

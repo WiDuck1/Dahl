@@ -4,11 +4,11 @@
 
 `runtime.dahl` supplies memory operations, allocation, UTF-8 processing, numeric formatting and parsing, arena reservations, threading, locking, worker queues, and cooperative task scheduling. `startup.dahl` provides the Windows executable entry point. The build links with `-nostdlib` and selects the PE entry point explicitly. The compiler's command-line and file driver remains freestanding C. [Runtime source](runtime.dahl) · [Startup source](startup.dahl) · [Compiler driver](host.c)
 
-GNU `objdump` showed only `KERNEL32.dll` and `SHELL32.dll` in the compiler's PE import table. The 22 standalone example builds, the two builds of the stock API harness, and the audited executables imported only `KERNEL32.dll`. No build in that set imported a CRT DLL or an `api-ms-win-crt-*` contract. [PE import checks](evidence/migration.txt)
+GNU `objdump` showed only `KERNEL32.dll` and `SHELL32.dll` in the compiler's PE import table. The 24 example builds, the two builds of the stock API harness, and the audited executables imported only `KERNEL32.dll`. No build in that set imported a CRT DLL or an `api-ms-win-crt-*` contract. [PE import checks](evidence/migration.txt)
 
 ## Self-hosting
 
-Three compiler generations emitted 1,327,046 identical bytes of LLVM IR for `compiler.dahl`. The SHA-256 was `926b62a684d4a1f6242161de26bdb2bf0362e6567efc49e5c0b12be08f6a5a07`. Successive compilers also emitted identical runtime IR with SHA-256 `a3d9ef63417f7e83abb14f6233394c0d309968561a6a786e49f175d18b734427`. The shipped executable uses the stage 2 compiler object. [Bootstrap log](evidence/bootstrap.txt)
+Three compiler generations emitted 1,378,296 identical bytes of LLVM IR for `compiler.dahl`. The SHA-256 was `3440ece72900df4bad0505c0f1d3b93c4f7ce86cc3f2a411de34252fd5f7ef2c`. Successive compilers also emitted identical runtime IR with SHA-256 `a3d9ef63417f7e83abb14f6233394c0d309968561a6a786e49f175d18b734427`. The shipped executable uses the stage 2 compiler object. [Bootstrap log](evidence/bootstrap.txt)
 
 ```powershell
 .\bootstrap\rebuild.ps1 -WorkDir build\native-bootstrap
@@ -16,7 +16,7 @@ Three compiler generations emitted 1,327,046 identical bytes of LLVM IR for `com
 
 ## Language features migrated to Dahl
 
-With Python absent from `PATH`, the native compiler built and ran 11 standalone examples at `-O0` and `-O2`. A Dahl harness imported the original `simulation.dahl` and `draft10.dahl` sources and exercised their APIs at both optimization levels. The suite also built and listed the `gameMath` archive. The compiler rejected all 44 historical invalid sources and both invalid packages, which test private access and a dependency cycle. [Migration log](evidence/migration.txt)
+With Python absent from `PATH`, the native compiler built and ran 12 examples at `-O0` and `-O2`. A Dahl harness imported the original `simulation.dahl` and `draft10.dahl` sources and exercised their APIs at both optimization levels. The suite also built and listed the `gameMath` archive. The compiler rejected all 51 invalid source fixtures and both invalid packages, which test private access and a dependency cycle. [Migration log](evidence/migration.txt)
 
 At both optimization levels, the entry-point tests observed status `0` for explicit `return 0` and fallthrough, and status `1` for explicit `return 1`, including inside a branch. The compiler rejected a bare `return` in the entry point and fallthrough in an ordinary function returning `i32`. [Entry-point cases](tests/migration.ps1)
 
@@ -62,6 +62,27 @@ The comparison harness uses PowerShell, Rust for `x86_64-pc-windows-gnu`, GNU `o
 .\bootstrap\tests\performance.ps1 -WorkDir build\performance
 ```
 
+## For-loop and tuple code generation in 0.22
+
+The comparison uses Windows x64 and `-O2`. Dahl and the C and C++ baselines use Clang/LLVM 20.1.2 through Zig 0.15.2. Rust 1.89.0 uses LLVM 20.1.7. The baselines use the same wrapping unsigned arithmetic, with a C struct, C++ `std::tuple`, and a Rust tuple for the aggregation case. Rust uses ordinary range and slice iteration. The output checks matched for 4,100 slice lengths and 1,024 scalar input cases, including empty and reversed ranges. [Dahl example](examples/loops-tuples.dahl)
+
+| Kernel | Dahl instructions | C | C++ | Rust |
+| --- | ---: | --- | --- | --- |
+| Half-open range fold | 33 | Identical | Identical | 57 |
+| Wrapping sum over a slice | 33 | Identical | Identical | 39 |
+| Return and destructure a pair | 5 | Identical | Identical | Identical |
+
+The comparison removes alignment NOPs and normalizes branch targets. LLVM vectorized the slice reduction. The loop and tuple kernels made no calls to allocate or free memory. In the tuple kernel, LLVM eliminated the aggregate and its helper call entirely. [Normalized disassembly](evidence/loops-tuples-instructions.txt)
+
+The aligned timing run rotated the compiler order over nine measured rounds after two warm-ups, with 16,000 calls per sample. The values below are medians across five runs, in nanoseconds per call. They describe this host and these kernels. [Timing samples](evidence/loops-tuples-timing.txt)
+
+| Compiler | 64 range items | 4,096 range items | 4,096/4,097 slice elements |
+| --- | ---: | ---: | ---: |
+| Dahl | 6.287 | 756.344 | 289.381 |
+| C | 6.287 | 803.438 | 292.906 |
+| C++ | 6.412 | 768.031 | 273.869 |
+| Rust | 9.469 | 943.869 | 290.931 |
+
 ## Scope of the migration
 
-The native implementation runs the migrated language features without a Python fallback. The tests establish compatibility for the shipped examples and the recorded rejection cases. Conservative lifetime analysis, concrete worker entry points, and limited nested writes and recursive owned destructors still restrict some draft 0.21 programs. The executable and runtime target Windows x64.
+The native implementation runs the migrated language features without a Python fallback. The tests establish compatibility for the shipped examples and the recorded rejection cases. Conservative lifetime analysis, concrete worker entry points, and limited nested writes and recursive owned destructors still restrict some draft 0.22 programs. The executable and runtime target Windows x64.

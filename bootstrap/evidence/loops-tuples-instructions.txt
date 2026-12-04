@@ -1,0 +1,337 @@
+## rangeFold (Dahl)
+mov eax,r8d
+mov r8d,ecx
+sub r8d,edx
+jae L32
+mov r9d,edx
+sub r9d,ecx
+and r9d,0x7
+je L19
+mov r10d,eax
+mov r11d,eax
+shl r11d,0x5
+lea eax,[rcx+r10*1]
+add eax,r11d
+inc ecx
+dec r9d
+jne L8
+add r10d,r11d
+lea eax,[rcx+r10*1]
+dec eax
+cmp r8d,0xfffffff8
+ja L32
+sub edx,ecx
+imul ecx,ecx,0x3ba3e388
+add ecx,0x74be02dc
+imul r8d,eax,0x747c7101
+lea eax,[rcx+r8*1]
+add eax,0xdd1f1c40
+add ecx,0xdd1f1c40
+add edx,0xfffffff8
+jne L24
+add r8d,ecx
+mov eax,r8d
+ret
+
+## rangeFold (C)
+mov eax,r8d
+mov r8d,ecx
+sub r8d,edx
+jae L32
+mov r9d,edx
+sub r9d,ecx
+and r9d,0x7
+je L19
+mov r10d,eax
+mov r11d,eax
+shl r11d,0x5
+lea eax,[rcx+r10*1]
+add eax,r11d
+inc ecx
+dec r9d
+jne L8
+add r10d,r11d
+lea eax,[rcx+r10*1]
+dec eax
+cmp r8d,0xfffffff8
+ja L32
+sub edx,ecx
+imul ecx,ecx,0x3ba3e388
+add ecx,0x74be02dc
+imul r8d,eax,0x747c7101
+lea eax,[rcx+r8*1]
+add eax,0xdd1f1c40
+add ecx,0xdd1f1c40
+add edx,0xfffffff8
+jne L24
+add r8d,ecx
+mov eax,r8d
+ret
+
+## rangeFold (C++)
+mov eax,r8d
+mov r8d,ecx
+sub r8d,edx
+jae L32
+mov r9d,edx
+sub r9d,ecx
+and r9d,0x7
+je L19
+mov r10d,eax
+mov r11d,eax
+shl r11d,0x5
+lea eax,[rcx+r10*1]
+add eax,r11d
+inc ecx
+dec r9d
+jne L8
+add r10d,r11d
+lea eax,[rcx+r10*1]
+dec eax
+cmp r8d,0xfffffff8
+ja L32
+sub edx,ecx
+imul ecx,ecx,0x3ba3e388
+add ecx,0x74be02dc
+imul r8d,eax,0x747c7101
+lea eax,[rcx+r8*1]
+add eax,0xdd1f1c40
+add ecx,0xdd1f1c40
+add edx,0xfffffff8
+jne L24
+add r8d,ecx
+mov eax,r8d
+ret
+
+## rangeFold (Rust)
+push rsi
+push rdi
+mov r9d,ecx
+sub r9d,edx
+jae L30
+mov r10d,edx
+sub r10d,ecx
+and r10d,0x7
+je L32
+neg r10d
+xor eax,eax
+mov esi,ecx
+mov r11d,r8d
+mov edi,r8d
+shl edi,0x5
+lea r8d,[r11+rsi*1]
+inc esi
+add r8d,edi
+dec eax
+cmp r10d,eax
+jne L12
+add r11d,ecx
+add r11d,edi
+sub ecx,eax
+not eax
+add eax,r11d
+mov r8d,eax
+cmp r9d,0xfffffff8
+jbe L34
+jmp L54
+mov eax,r8d
+jmp L54
+cmp r9d,0xfffffff8
+ja L54
+neg edx
+lea r11d,[rcx+0x1]
+imul eax,ecx,0x3ba3e388
+mov r9d,0x8b41fd24
+sub r9d,eax
+imul r10d,ecx,0x3ba3e387
+add r10d,0x51dd1f15
+imul eax,r8d,0x747c7101
+lea r8d,[r10+rax*1]
+add r8d,ecx
+add r8d,0x7
+add ecx,0x8
+lea esi,[rdx+r11*1]
+add esi,0x8
+add r11d,0x8
+add r9d,0x22e0e3c0
+add r10d,0xdd1f1c38
+cmp esi,0x1
+jne L41
+sub eax,r9d
+pop rdi
+pop rsi
+ret
+
+## sliceTotal (Dahl)
+test rdx,rdx
+je L7
+cmp rdx,0x8
+jae L9
+xor r8d,r8d
+xor eax,eax
+jmp L28
+xor eax,eax
+ret
+mov r8,rdx
+and r8,0xfffffffffffffff8
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r8,rax
+jne L14
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+jmp L30
+add eax,DWORD PTR [rcx+r8*4]
+inc r8
+cmp rdx,r8
+jne L28
+ret
+
+## sliceTotal (C)
+test rdx,rdx
+je L7
+cmp rdx,0x8
+jae L9
+xor r8d,r8d
+xor eax,eax
+jmp L28
+xor eax,eax
+ret
+mov r8,rdx
+and r8,0xfffffffffffffff8
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r8,rax
+jne L14
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+jmp L30
+add eax,DWORD PTR [rcx+r8*4]
+inc r8
+cmp rdx,r8
+jne L28
+ret
+
+## sliceTotal (C++)
+test rdx,rdx
+je L7
+cmp rdx,0x8
+jae L9
+xor r8d,r8d
+xor eax,eax
+jmp L28
+xor eax,eax
+ret
+mov r8,rdx
+and r8,0xfffffffffffffff8
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r8,rax
+jne L14
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+jmp L30
+add eax,DWORD PTR [rcx+r8*4]
+inc r8
+cmp rdx,r8
+jne L28
+ret
+
+## sliceTotal (Rust)
+test rdx,rdx
+je L37
+lea rax,[rdx-0x1]
+movabs r9,0x3fffffffffffffff
+and r9,rax
+xor eax,eax
+mov r8,rcx
+cmp r9,0x7
+jb L31
+inc r9
+mov r10,r9
+and r10,0xfffffffffffffff8
+lea r8,[rcx+r10*4]
+pxor xmm0,xmm0
+xor eax,eax
+pxor xmm1,xmm1
+movdqu xmm2,XMMWORD PTR [rcx+rax*4]
+paddd xmm0,xmm2
+movdqu xmm2,XMMWORD PTR [rcx+rax*4+0x10]
+paddd xmm1,xmm2
+add rax,0x8
+cmp r10,rax
+jne L16
+paddd xmm1,xmm0
+pshufd xmm0,xmm1,0xee
+paddd xmm0,xmm1
+pshufd xmm1,xmm0,0x55
+paddd xmm1,xmm0
+movd eax,xmm1
+cmp r9,r10
+je L36
+lea rcx,[rcx+rdx*4]
+add eax,DWORD PTR [r8]
+add r8,0x4
+cmp r8,rcx
+jne L32
+ret
+xor eax,eax
+ret
+
+## tupleMix (Dahl)
+lea eax,[rcx+0x3]
+imul eax,edx
+lea eax,[rax+rax*4]
+add eax,ecx
+ret
+
+## tupleMix (C)
+lea eax,[rcx+0x3]
+imul eax,edx
+lea eax,[rax+rax*4]
+add eax,ecx
+ret
+
+## tupleMix (C++)
+lea eax,[rcx+0x3]
+imul eax,edx
+lea eax,[rax+rax*4]
+add eax,ecx
+ret
+
+## tupleMix (Rust)
+lea eax,[rcx+0x3]
+imul eax,edx
+lea eax,[rax+rax*4]
+add eax,ecx
+ret

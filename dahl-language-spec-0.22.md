@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.21**
+**Draft specification 0.22**
 
 ## 1. Purpose and scope
 
@@ -27,6 +27,22 @@ The initial target is a native desktop game loop. This draft covers local packag
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
 - `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
 - Values and call arguments are evaluated eagerly, left to right. `and` and `or` short-circuit and take boolean operands. In descending precedence, expressions bind by postfix calls, fields and indexing, then unary operators such as `not`, unary `-`, `move`, `borrow`, and `await`, then `*` and `/`, then `+` and `-`, then comparisons and equality, then `and`, then `or`. Arithmetic operators at the same precedence associate left to right. Assignment is a statement.
+
+### For loops
+
+`for index in start..stop:` visits a half-open integer range in ascending order. The compiler evaluates the bounds once, from left to right, before entering the loop. Both bounds must have the same integer type, which is also the type of `index`. If `start >= stop`, the body runs zero times. Each step advances the index by one. Because a step follows an index strictly below `stop`, it cannot overflow.
+
+`for value in items:` visits an array, slice, or a reference to either in increasing index order. The compiler evaluates the source once and retains a shared borrow for the loop. Each iteration copies its element. Elements must be copyable data without borrowed storage. The source remains readable through shared access and cannot be mutated or moved while the loop is active. The borrow ends when the loop exits. A buffer iteration cannot suspend while that borrow is active.
+
+The iteration binding is immutable and scoped to the body. Use `for (x, y) in points:` to bind each element of a sequence of pairs by position. `continue` ends the current iteration and advances to the next one. `break` leaves the innermost loop. Both perform normal cleanup for the scopes they leave. Iteration itself allocates no heap memory and contributes no effects. Any effects from evaluating or cleaning up the source, and from running the body, follow the ordinary rules. The loop test proves each element access in bounds, so iteration needs no separate element bounds check.
+
+```dahl
+pure def total(values: slice<u32>) returns u32:
+    local mutable sum = 0u32
+    for value in values:
+        sum = wrappingAdd(sum, value)
+    return sum
+```
 
 ## 3. Packages, libraries, and modules
 
@@ -56,7 +72,7 @@ A dependency key such as `math` is the name used in source. Its `path` points to
 
 A root file is itself a module. A declaration such as `module vector` loads `vector.dahl` from that module's directory. A root module's directory is the directory containing its root file. A child module named `vector` uses the subdirectory `vector/` to find its own children. For example, `module units` declared in `src/vector.dahl` loads `src/vector/units.dahl`. The compiler reports a missing module file at its declaration. Files enter compilation through a target root or a module declaration.
 
-A module may contain modules, imports, named functions, records, enums, and constants. Names can refer to declarations elsewhere in the same module regardless of source order. Constants have the form `constant name: valueType = value`. Their initializers are literals or record or enum constructions composed of literals, so module loading has no runtime initialization order.
+A module may contain modules, imports, named functions, records, enums, and constants. Names can refer to declarations elsewhere in the same module regardless of source order. Constants have the form `constant name: valueType = value`. Their initializers are literals or tuple, record, or enum constructions composed of literals, so module loading has no runtime initialization order.
 
 | Syntax | Meaning |
 |---|---|
@@ -124,6 +140,7 @@ Libraries expose resolved function types and effective effect sets through their
 |---|---|
 | `bool`, `unit`, `i32`, `u8`, `u32`, `usize`, `f32`, `f64` | Booleans, the unit type, and fixed-width numbers. `usize` is an unsigned integer with the target's pointer width. |
 | `record vec2:` | A named record with indented field declarations. Construct a value with `vec2 { x = 0.0, y = 1.0 }`, providing each field exactly once. Field initializers run in the order written. |
+| `(u32, bool)` | A structural tuple type with ordered elements. Construct a value with `(7, true)` in a matching type context. |
 | `enum hitResult:` | A tagged union with indented variant declarations such as `case alive(health: u32)` or `case dead`. Form a value with `hitResult.alive(5)` or `hitResult.dead`. |
 | `array<itemType>` | An owner of a contiguous buffer of elements. Its length is fixed at creation. |
 | `ref itemType`, `ref mutable itemType` | A shared read-only reference or an exclusive mutable reference. |
@@ -137,6 +154,25 @@ Libraries expose resolved function types and effective effect sets through their
 Thread and task handles have compiler-inferred types. A handle is tied to the group that created it and can be used once to collect its result.
 
 Generic parameters follow the declared name in angle brackets. `def identity<itemType>(value: itemType) returns itemType:` introduces a type parameter. A constraint such as `itemType: copy` requires an implicitly copyable type. A call infers type arguments from its arguments and expected result type when those determine a unique answer. For example, `local mask: array<u8> = ...` gives the element type explicitly. Generic operations must be valid under the declared constraints.
+
+### Tuples
+
+Tuples have one to eight ordered elements. Two tuple types are identical when their lengths and element types match in order. A trailing comma distinguishes `(value,)` from a parenthesized expression. Tuple literals evaluate elements once, left to right. A tuple annotation supplies the expected type for each position. Without an annotation the compiler uses each element's resolved or default type and may need annotations for otherwise ambiguous elements.
+
+Use a numeric projection such as `pair.0` or `pair.1` to select a position. The position must exist in the tuple type and is checked at compile time. A mutable tuple binding or an exclusive reference to a tuple permits an element assignment. Borrowing a position follows the ordinary rules for fields, including conservative overlap between positions of the same binding.
+
+`local (left, right) = pair` destructures a tuple into local bindings in positional order. The pattern must bind one name for each element, and `local mutable` makes the bindings writable. To destructure a named move-only tuple, write `local (left, right) = move pair`. Individual move-only elements can be borrowed, and moves use a whole binding or a destructuring pattern.
+
+```dahl
+pure def spawnPoint(x: f32, y: f32) returns (f32, f32):
+    return (x, y)
+
+pure def spawnHeight() returns f32:
+    local (x, y) = spawnPoint(2.0, 5.0)
+    return y
+```
+
+Tuple positions have fixed layout and are stored inline, like record fields. A tuple carries no runtime tag, dynamic dispatch, or heap allocation of its own.
 
 ### Type inference
 
@@ -204,7 +240,7 @@ The compiler can remove an ordinary overflow check when it proves the result fit
 
 ## 5. Ownership and borrowing
 
-A `copy` value can be copied implicitly. Scalars, shared references, shared slices, and `text` views are `copy`. A record or enum is `copy` when all its fields or variant payloads are `copy`. Arrays, arenas, owned strings, exclusive references, and mutable slices are move-only. Arrays own their elements. Moving an array or owned string transfers its cleanup obligation and preserves the buffer address.
+A `copy` value can be copied implicitly. Scalars, shared references, shared slices, and `text` views are `copy`. A tuple, record, or enum is `copy` when all its elements, fields, or variant payloads are `copy`. Arrays, arenas, owned strings, exclusive references, and mutable slices are move-only. Arrays own their elements. Moving an array or owned string transfers its cleanup obligation and preserves the buffer address.
 
 1. **Transfer ownership with `move`.** A named move-only value used by value must be written `move value`. The caller loses access to the source binding until it is assigned a replacement. Temporaries from calls and constructors transfer directly. The language supports moves from whole bindings and consuming matches for extracting variant payloads.
 2. **Read with `borrow`.** Use `borrow value` to create a shared reference. The owner and other shared references may read the same place. While a shared borrow is active, the compiler rejects writes, moves, drops, and exclusive borrows of that place.
@@ -212,7 +248,7 @@ A `copy` value can be copied implicitly. Scalars, shared references, shared slic
 4. **Track how long references remain valid.** Named borrows last through the block where they are introduced. A temporary borrow used as a call argument ends after the call unless the result carries a derived reference, slice, or `text` view. A function with a borrowed result may have at most one borrowed input, with a `text` parameter counting as a borrowed input. With one borrowed input, the result must derive from that input or from program-lifetime storage, and callers tie the result to the input's lifetime. With no borrowed inputs, a borrowed result must derive from program-lifetime storage, such as a text literal. The same rules apply to borrowed values inside fields or variants. Returning a reference or view into owned local data or frame storage is a static error.
 5. **Check every path.** A binding is usable at a branch join or loop back edge only if it is initialized on all paths reaching that point. The compiler tracks conditionally live owners and destroys each live value exactly once.
 
-Normal exits, including early returns and loop exits, destroy remaining owned locals in reverse declaration order. Reassignment evaluates the new value first, destroys any previous live value, then stores the replacement. Array destruction drops elements in reverse index order before releasing its storage. A trap on any thread terminates the program. Cleanup during a trap is unspecified. §8 defines how scopes wait for concurrent work before borrowed storage can be reclaimed.
+Normal exits, including early returns and loop exits, destroy remaining owned locals in reverse declaration order. Reassignment evaluates the new value first, destroys any previous live value, then stores the replacement. Tuple destruction drops owned elements in reverse position order. Array destruction drops elements in reverse index order before releasing its storage. A trap on any thread terminates the program. Cleanup during a trap is unspecified. §8 defines how scopes wait for concurrent work before borrowed storage can be reclaimed.
 
 ## 6. Effects
 
@@ -504,6 +540,11 @@ An implementation may generate machine code directly or use a native backend suc
 | Let executable `main` reach the end of its body with or without an explicit `returns i32` | Normal cleanup runs, and the process exits with status `0`. |
 | Execute `return 0` or `return 1` in `main` | The process exits with the specified status after normal cleanup. |
 | Use a bare `return` in `main` or let an ordinary non-unit function fall through | Static type error. |
+| Run `for i in 254u8..255u8` or `for i in 6..3` | The first loop yields `254u8` once without overflow. The second loop has no iterations. |
+| Sum a slice using `for value in values` | The compiler traverses the elements in order without allocation or an independent bounds check per element. |
+| Mutate an array through its owner while iterating over it | Static borrow error. |
+| Destructure a tuple of two elements into two local names and select `.0` from the original copyable tuple | Each binding receives its corresponding element, and `.0` selects the first. |
+| Use `.2` on a two-element tuple or destructure it into three names | Static error. |
 | Import `math.vector.vec2` directly from `cavern` | Static error because `vector` is private. `math.vec2` resolves through the re-export. |
 | Give two library packages path dependencies on each other | The build reports the cycle before compilation. |
 | Dedent a statement to an indentation level that has no enclosing block | Static error at the incorrectly indented line. |
