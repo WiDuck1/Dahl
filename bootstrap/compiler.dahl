@@ -12,7 +12,6 @@ constant tkEq: i32 = 262
 constant tkNe: i32 = 263
 constant tkLe: i32 = 264
 constant tkGe: i32 = 265
-constant tkRange: i32 = 266
 constant tkTupleField: i32 = 267
 constant tkFormatStart: i32 = 268
 constant tkFormatEnd: i32 = 269
@@ -356,8 +355,7 @@ def lexAtom(at: i32) returns i32:
         index = index + 1
         kind = tkGe
     elseif byte == 46 and bootByte(index) == 46:
-        index = index + 1
-        kind = tkRange
+        bootFail(start, "use (start, stop) or (start, stop, step) for a range")
     elseif byte == 46 and digit(bootByte(index)):
         token(46, start, 1)
         start = index
@@ -3581,7 +3579,7 @@ def arithName(op: i32) returns unit:
     else:
         write("mul")
 
-def checked(op: i32, a: i32, b: i32) returns i32:
+def overflowPair(op: i32, a: i32, b: i32) returns i32:
     local typ = valType(a)
     local pair = fresh()
     lhs(pair)
@@ -3600,21 +3598,26 @@ def checked(op: i32, a: i32, b: i32) returns i32:
     write(", ")
     typed(b)
     write(")\n")
-    local bad = valueOf(tyBool)
-    lhs(bad)
-    write("extractvalue { ")
-    irType(typ)
-    write(", i1 } ")
-    register(pair)
-    write(", 1\n")
-    guard(bad)
-    local result = valueOf(typ)
+    return pair
+
+def overflowMember(result: i32, typ: i32, pair: i32, member: i32) returns unit:
     lhs(result)
     write("extractvalue { ")
     irType(typ)
     write(", i1 } ")
     register(pair)
-    write(", 0\n")
+    write(", ")
+    number(member)
+    write("\n")
+
+def checked(op: i32, a: i32, b: i32) returns i32:
+    local typ = valType(a)
+    local pair = overflowPair(op, a, b)
+    local bad = valueOf(tyBool)
+    overflowMember(bad, typ, pair, 1)
+    guard(bad)
+    local result = valueOf(typ)
+    overflowMember(result, typ, pair, 0)
     return result
 
 def isEqual(value: i32, spelling: text) returns i32:
@@ -4682,8 +4685,8 @@ def validateIndex(view: i32) returns i32:
     storePointer(rawIndex, payloadPointer(slot, typ, 0, 0))
     return loadSlot(slot, typ)
 
-def tupleLiteralAhead() returns bool:
-    local mutable at = position()
+def tupleLiteralAhead(start: i32) returns bool:
+    local mutable at = start
     local mutable depth = 0
     while cell(at, kindLane) != 0:
         local kind = cell(at, kindLane)
@@ -4691,9 +4694,9 @@ def tupleLiteralAhead() returns bool:
             return true
         if kind == 41 and depth == 0:
             return false
-        if kind == 40 or kind == 91 or kind == 123:
+        if kind == 40 or kind == 91 or kind == 123 or kind == tkFormatStart:
             depth = depth + 1
-        elseif kind == 41 or kind == 93 or kind == 125:
+        elseif kind == 41 or kind == 93 or kind == 125 or kind == tkFormatEnd:
             depth = depth - 1
         at = at + 1
     return false
@@ -4855,7 +4858,7 @@ def prefix(hint: i32) returns i32:
         write(" 0, 0\n")
         return checked(45, zero, value)
     if accept(40):
-        if tupleLiteralAhead():
+        if tupleLiteralAhead(position()):
             return constructTuple(resolveType(hint))
         local value = expression(1, hint)
         expect(41, "expected closing parenthesis")
@@ -6027,8 +6030,49 @@ def loop() returns unit:
         write("  unreachable\n")
         set(closedKey, 1)
 
-def countedLoop(names: i32, count: i32, first: i32, last: i32, data: i32, item: i32) returns unit:
+def rangeCondition(index: i32, last: i32, descending: i32) returns i32:
+    local ascendingTest = compare(60, index, last)
+    if descending == 0:
+        return ascendingTest
+    local descendingTest = compare(62, index, last)
+    local result = valueOf(tyBool)
+    lhs(result)
+    write("select ")
+    typed(descending)
+    write(", ")
+    typed(descendingTest)
+    write(", ")
+    typed(ascendingTest)
+    write("\n")
+    return result
+
+def rangeAdvance(next: i32, index: i32, step: i32, head: i32, done: i32) returns unit:
+    local typ = valType(index)
+    if step != 0:
+        # Crossing the integer limit also crosses the exclusive endpoint.
+        local pair = overflowPair(43, index, step)
+        overflowMember(next, typ, pair, 0)
+        local overflow = valueOf(tyBool)
+        overflowMember(overflow, typ, pair, 1)
+        when(overflow, done, head)
+        return
+    lhs(next)
+    if isSigned(typ):
+        write("add nsw ")
+    else:
+        write("add nuw ")
+    # When index < last, adding one cannot overflow.
+    typed(index)
+    write(", 1\n")
+    branch(head)
+
+def countedLoop(names: i32, count: i32, first: i32, last: i32, step: i32, data: i32, item: i32) returns unit:
     local typ = valType(first)
+    local mutable descending = 0
+    if step != 0:
+        guard(isEqual(step, "0"))
+        if isSigned(typ):
+            descending = compare(60, step, integerNumber(typ, 0))
     local limit = state(localCountKey)
     local frame = state(flowKey)
     set(flowKey, frame + 1)
@@ -6054,7 +6098,7 @@ def countedLoop(names: i32, count: i32, first: i32, last: i32, data: i32, item: 
     write(", ")
     label(advance)
     write(" ]\n")
-    when(compare(60, index, last), inside, done)
+    when(rangeCondition(index, last, descending), inside, done)
     openBlock(inside)
     local depth = beginLoop(done, advance, frame, limit)
     local mark = beginBlock()
@@ -6071,18 +6115,27 @@ def countedLoop(names: i32, count: i32, first: i32, last: i32, data: i32, item: 
         stableLoop(frame, limit)
         branch(advance)
     openBlock(advance)
-    lhs(next)
-    if isSigned(typ):
-        write("add nsw ")
-    else:
-        write("add nuw ")
-    # A step is reached only when index < last, so adding one cannot overflow.
-    typed(index)
-    write(", 1\n")
-    branch(head)
+    rangeAdvance(next, index, step, head, done)
     restoreFlow(frame, limit, flowBeforeLane)
     set(flowKey, frame)
     openBlock(done)
+
+def integerRange(names: i32, count: i32) returns unit:
+    local first = expression(1, 0)
+    expect(44, "expected the start and stop of the range")
+    local last = expression(1, valType(first))
+    requireType(last, valType(first))
+    local mutable step = 0
+    if accept(44) and current() != 41:
+        step = expression(1, valType(first))
+        requireType(step, valType(first))
+        if current() == 44:
+            skip()
+    expect(41, "expected the end of the range")
+    applyDomain(valType(first), domainInteger)
+    if not isInt(defaultType(valType(first))):
+        fail("for range bounds and step must be integers of the same type")
+    countedLoop(names, count, first, last, step, 0, 0)
 
 def forLoop() returns unit:
     local mutable names = 0
@@ -6094,16 +6147,11 @@ def forLoop() returns unit:
         names = readName()
     if not eat("in"):
         fail("expected in after for binding")
-    local first = expression(1, 0)
-    if accept(tkRange):
-        local last = expression(1, valType(first))
-        requireType(last, valType(first))
-        applyDomain(valType(first), domainInteger)
-        local typ = defaultType(valType(first))
-        if not isInt(typ):
-            fail("for range bounds must be integers of the same type")
-        countedLoop(names, count, first, last, 0, 0)
+    if current() == 40 and tupleLiteralAhead(position() + 1):
+        skip()
+        integerRange(names, count)
         return
+    local first = expression(1, 0)
     local buffer = readReferent(first)
     local typ = valType(buffer)
     if not isArray(typ) and not isSlice(typ):
@@ -6118,7 +6166,10 @@ def forLoop() returns unit:
     protectBorrow(root)
     protectBorrow(loanOf(buffer))
     set(sequenceLoopsKey, state(sequenceLoopsKey) + 1)
-    countedLoop(names, count, integerNumber(tyUsize, 0), extract(buffer, 1), extract(buffer, 0), item)
+    local start = integerNumber(tyUsize, 0)
+    local stop = extract(buffer, 1)
+    local data = extract(buffer, 0)
+    countedLoop(names, count, start, stop, 0, data, item)
     set(sequenceLoopsKey, state(sequenceLoopsKey) - 1)
 
 def resultStatement() returns unit:

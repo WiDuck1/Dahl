@@ -87,6 +87,9 @@ Rejected spec-text_unterminated
 Rejected spec-range_non_integer
 Rejected spec-range_mismatched_bounds
 Rejected spec-for_immutable_binding
+Rejected spec-range_mismatched_step
+Rejected spec-range_extra_operand
+Rejected spec-legacy_range_syntax
 Rejected spec-for_mutate_borrowed_array
 Rejected spec-tuple_projection
 Rejected spec-tuple_pattern_length
@@ -101,7 +104,7 @@ Rejected spec-format_empty_field
 Rejected spec-format_single_closing_brace
 Rejected spec-colon_literal_overflow
 Rejected spec-signed_byte_literal_overflow
-Rejected all 61 historical invalid Dahl source fixtures
+Rejected all 64 historical invalid Dahl source fixtures
 Rejected private package access
 Rejected the package dependency cycle
 Passed Dahl allocation and concurrency audit for strings at -O0

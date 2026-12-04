@@ -221,18 +221,33 @@
   },
   {
     "name": "range_non_integer",
-    "source": "def test():\n    for value in 0.0f64..1.0f64:\n        pass\n",
+    "source": "def test():\n    for value in (0.0f64, 1.0f64):\n        pass\n",
     "diagnostic": "numeric type requirements do not match"
   },
   {
     "name": "range_mismatched_bounds",
-    "source": "def test():\n    for value in 0u32..3i32:\n        pass\n",
+    "source": "def test():\n    for value in (0u32, 3i32):\n        pass\n",
     "diagnostic": "type mismatch"
   },
   {
     "name": "for_immutable_binding",
-    "source": "def test():\n    for value in 0..3:\n        value = 1\n",
+    "source": "def test():\n    for value in (0, 3):\n        value = 1\n",
     "diagnostic": "a mutable local is required for assignment"
+  },
+  {
+    "name": "range_mismatched_step",
+    "source": "def test():\n    for value in (0u32, 3u32, 1i32):\n        pass\n",
+    "diagnostic": "type mismatch"
+  },
+  {
+    "name": "range_extra_operand",
+    "source": "def test():\n    for value in (0, 3, 1, 2):\n        pass\n",
+    "diagnostic": "expected the end of the range"
+  },
+  {
+    "name": "legacy_range_syntax",
+    "source": "def test():\n    for value in 0..3:\n        pass\n",
+    "diagnostic": "use (start, stop) or (start, stop, step) for a range"
   },
   {
     "name": "for_mutate_borrowed_array",

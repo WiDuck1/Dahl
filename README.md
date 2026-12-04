@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.24.md">Dahl 0.24 language specification</a>
+  <a href="dahl-language-spec-0.25.md">Dahl 0.25 language specification</a>
 </p>
 
 # Dahl compiler
@@ -36,7 +36,7 @@ Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Val
 
 `--emit llvm` writes direct IR and requires no external toolchain. `--emit optimized-llvm`, `--emit object`, and `--emit asm` invoke LLVM. `--opt 0` keeps optimizations off and `--opt 2` is the default. Both preserve required traps.
 
-The Dahl implementation covers local packages and imports, inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for` to iterate over integer ranges, arrays, and slices. It also supports owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
+The Dahl implementation covers local packages and imports, inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
 
 ## Rebuild and test the compiler
 

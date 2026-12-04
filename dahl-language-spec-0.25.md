@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.24**
+**Draft specification 0.25**
 
 ## 1. Purpose and scope
 
@@ -45,13 +45,21 @@ pure def bonus(score: u32) returns u32:
 
 ### For loops
 
-`for index in start..stop:` visits a half-open integer range in ascending order. The compiler evaluates the bounds once, from left to right, before entering the loop. Both bounds must have the same integer type, which is also the type of `index`. If `start >= stop`, the body runs zero times. Each step advances the index by one. Because a step follows an index strictly below `stop`, it cannot overflow.
+`for index in (start, stop):` uses a step of `1`. To choose another step, write `for index in (start, stop, step):`. The compiler evaluates the supplied expressions once from left to right before entering the loop. The bounds and explicit step must have the same integer type, which is also the type of `index`. A trailing comma is allowed.
+
+Iteration starts at `start`. A positive step visits values strictly below `stop`, and a negative step visits values strictly above it. A negative step requires a signed integer type. If `start` already equals or lies beyond `stop` in the direction of the step, the body runs zero times. A zero step traps before the first iteration, even for equal bounds. If advancing would overflow the index type, the loop ends. The compiler lowers the range header directly to a loop.
 
 `for value in items:` visits an array, slice, or a reference to either in increasing index order. The compiler evaluates the source once and retains a shared borrow for the loop. Each iteration copies its element. Elements must be copyable data without borrowed storage. The source remains readable through shared access and cannot be mutated or moved while the loop is active. The borrow ends when the loop exits. A buffer iteration cannot suspend while that borrow is active.
 
 The iteration binding is immutable and scoped to the body. Use `for (x, y) in points:` to bind each element of a sequence of pairs by position. `continue` ends the current iteration and advances to the next one. `break` leaves the innermost loop. Both perform normal cleanup for the scopes they leave. Iteration itself allocates no heap memory and contributes no effects. Any effects from evaluating or cleaning up the source, and from running the body, follow the ordinary rules. The loop test proves each element access in bounds, so iteration needs no separate element bounds check.
 
 ```dahl
+pure def countdownTotal() returns i32:
+    local mutable total = 0
+    for value in (7, 0, -2):
+        total = total + value
+    return total
+
 pure def total(values: slice<u32>) returns u32:
     local mutable sum = 0u32
     for value in values:
@@ -220,7 +228,7 @@ Writing just `health: u32` in the header also works. The same constraints then m
 
 Write a type suffix such as `10u32` or put the type after a colon on the same source line, as in `10: u32` or `10:u32`. Both forms use the same type, range checks, and code generation. The supported numeric types are `i8`, `i32`, `u8`, `u32`, `usize`, `f32`, and `f64`. The sign is checked with the literal in both forms, so `-128: i8` and `-128i8` denote the same value, and `256: u8` is out of range.
 
-The annotation binds to the literal in an expression such as `count + 10: u32` or `first..10: u32`. Existing colon delimiters take precedence when ambiguous. Use parentheses to mark the annotation explicitly. A block header can contain both colons, as in `if count == 10: u32:`. A source formatter that emits the colon spelling uses one space after the colon.
+The annotation binds to the literal in an expression such as `count + 10: u32` or a range header such as `for index in (first, 10: u32):`. Existing colon delimiters take precedence when ambiguous. Use parentheses to mark the annotation explicitly. A block header can contain both colons, as in `if count == 10: u32:`. A source formatter that emits the colon spelling uses one space after the colon.
 
 ### Text and strings
 
@@ -578,7 +586,9 @@ An implementation may generate machine code directly or use a native backend suc
 | Let executable `main` reach the end of its body with or without an explicit `returns i32` | Normal cleanup runs, and the process exits with status `0`. |
 | Execute `return 0` or `return 1` in `main` | The process exits with the specified status after normal cleanup. |
 | Use a bare `return` in `main` or let an ordinary non-unit function fall through | Static type error. |
-| Run `for i in 254u8..255u8` or `for i in 6..3` | The first loop yields `254u8` once without overflow. The second loop has no iterations. |
+| Run `for i in (254u8, 255u8, 2u8)` or `for i in (6, 3)` | The first loop yields `254u8` once and ends without overflow. The second loop has no iterations. |
+| Run `for i in (7, 0, -2)` | The loop yields `7`, `5`, `3`, and `1`. |
+| Run a range with a step of zero | The program traps before executing the body. |
 | Sum a slice using `for value in values` | The compiler traverses the elements in order without allocation or an independent bounds check per element. |
 | Mutate an array through its owner while iterating over it | Static borrow error. |
 | Destructure a tuple of two elements into two local names and select `.0` from the original copyable tuple | Each binding receives its corresponding element, and `.0` selects the first. |

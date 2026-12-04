@@ -1,6 +1,6 @@
 export pure def rangeFold(first: u32, stop: u32, seed: u32) returns u32:
     local mutable acc = seed
-    for index in first..stop:
+    for index in (first, stop):
         acc = wrappingAdd(wrappingMul(acc, 33), index)
     return acc
 
@@ -22,7 +22,7 @@ pure def pair<T: copy>(value: T) returns (T, (T,)):
 
 pure def signedRange() returns i32:
     local mutable total = 0
-    for value in -3..5:
+    for value in (-3, 5):
         if value == -2:
             continue
         if value == 3:
@@ -31,7 +31,7 @@ pure def signedRange() returns i32:
     return total
 
 pure def earliest(flag: bool) returns u8:
-    for value in 254u8..255u8:
+    for value in (254u8, 255u8,):
         if flag:
             return value
     return 0u8
@@ -46,16 +46,50 @@ def bound(value: u32, calls: ref mutable counter) returns u32 uses mutation:
 def testRanges() returns bool uses mutation:
     local mutable calls = counter { count = 0 }
     local mutable total = 0u32
-    for index in bound(2, borrow mutable calls)..bound(6, borrow mutable calls):
-        for nested in 0u32..index:
+    for index in (bound(2, borrow mutable calls), bound(6, borrow mutable calls)):
+        for nested in (0u32, index):
             total = total + nested
-    return calls.count == 26 and total == 20
+    if calls.count != 26 or total != 20:
+        return false
+    calls.count = 0
+    total = 0
+    for index in (bound(2, borrow mutable calls), bound(8, borrow mutable calls), bound(3, borrow mutable calls)):
+        total = total + index
+    return calls.count == 283 and total == 7
+
+pure def steppedSum(first: i32, stop: i32, step: i32) returns i32:
+    local mutable sum = 0
+    for value in (first, stop, step):
+        sum = sum + value
+    return sum
+
+pure def descendingControl() returns i32:
+    local mutable sum = 0
+    for value in (8, -1, -2,):
+        if value == 6:
+            continue
+        if value == 2:
+            break
+        sum = sum + value
+    return sum
+
+pure def boundarySteps() returns i32:
+    local mutable count = 0
+    for value in (254u8, 255u8, 2u8):
+        count = count + 1
+    for value in (2147483646, 2147483647, 2):
+        count = count + 1
+    for value in (-2147483647, -2147483648, -2):
+        count = count + 1
+    for value in (127i8, -128i8, -128i8):
+        count = count + 1
+    return count
 
 def testBuffers() returns bool uses heap:
     match array.tryFilled(heap, 3, (7u32, false)):
         case result.ok(items):
             local mutable total = 0u32
-            for (points, blocked) in items:
+            for (points, blocked) in (items):
                 if not blocked:
                     total = total + points
             if total != 21:
@@ -94,4 +128,10 @@ def main():
         return 6
     if not testOwnedTuple():
         return 7
+    if steppedSum(1, 7, 2) != 9 or steppedSum(7, 1, -2) != 15:
+        return 8
+    if steppedSum(1, 7, -2) != 0 or steppedSum(7, 1, 2) != 0 or steppedSum(1, 1, -2) != 0:
+        return 9
+    if descendingControl() != 12 or boundarySteps() != 5:
+        return 10
     return 0
