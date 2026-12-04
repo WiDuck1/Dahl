@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.28 language book. Learn the syntax, module bundles, ownership, concurrency, and native compiler.">
+  <meta name="description" content="The Dahl 0.29 language book. Learn the syntax, bundles, ownership, concurrency, and native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.28</title>
+  <title>The Dahl book — Documentation for draft 0.29</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -23,7 +23,7 @@
   <main class="shell">
     <header class="doc-masthead">
       <div>
-        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.28 draft</a>
+        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.29 draft</a>
         <h1>The Dahl book</h1>
         <p>A guide to writing Dahl and understanding how its native compiler checks and builds your code.</p>
       </div>
@@ -51,7 +51,7 @@
                 <li><a href="#effects">Effects</a></li>
                 <li><a href="#memory">Arrays and frame storage</a></li>
                 <li><a href="#concurrency">Threads, pools, and tasks</a></li>
-                <li><a href="#packages">Packages, modules, and bundles</a></li>
+                <li><a href="#packages">Bundles and modules</a></li>
                 <li><a href="#compiler">Native compiler</a></li>
                 <li><a href="#implementation">Implementation status</a></li>
               </ul>
@@ -289,9 +289,9 @@ def waitForValue() returns i32 uses schedule, heap, io, blocking:
         </section>
 
         <section class="doc-section" id="packages">
-          <h2><a href="#packages">Packages, modules, and bundles</a></h2>
-          <p><code>package.toml</code> names a package and its version, executable or library targets, and local dependencies. Modules declare child files with <code>module</code>, bring in names with <code>import</code>, and expose public declarations with <code>export</code>. Declarations are private by default. <code>internal</code> makes them available within the target.</p>
-          <div class="code-block"><div class="code-header"><span>cavern/package.toml</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>[package]
+          <h2><a href="#packages">Bundles and modules</a></h2>
+          <p>A bundle is a directory of Dahl modules. Build a directory with <code>main.dahl</code> to produce an executable. A directory with only <code>lib.dahl</code> builds a library by default. Add <code>bundle.toml</code> when you need dependencies, custom entry files, or named targets.</p>
+          <div class="code-block"><div class="code-header"><span>cavern/bundle.toml</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>[bundle]
 name = "cavern"
 version = "0.1.0"
 
@@ -300,12 +300,13 @@ cavern = "src/main.dahl"
 
 [dependencies]
 math = { path = "../gameMath" }</code></pre></div>
-          <p>The manifest above lets <code>src/main.dahl</code> use imports such as <code>import math.vec2</code>. The included <code>cavern</code> example builds against the adjacent <code>gameMath</code> package.</p>
+          <p>The manifest lets <code>src/main.dahl</code> import <code>math.vec2</code> from the adjacent <code>gameMath</code> library. Its local import <code>scenery.wind</code> starts at <code>cavern/</code>. The library resolves its own import <code>directions.planar</code> from <code>gameMath/</code>.</p>
+          <p>When there are several executables, select one with <code>--target NAME</code>. An <code>[executables]</code> table replaces the default <code>main</code> target. Use <code>--library</code> to select the library in a bundle that also has executables.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>New-Item -ItemType Directory -Force build | Out-Null
-.\bin\dahl.ps1 build examples\packages\cavern --target cavern -o build\cavern.exe
-.\bin\dahl.ps1 build examples\packages\gameMath --library -o build\gameMath.a</code></pre></div>
+.\bin\dahl.ps1 build examples\shared-bundles\cavern --target cavern -o build\cavern.exe
+.\bin\dahl.ps1 build examples\shared-bundles\gameMath --library -o build\gameMath.a</code></pre></div>
           <h3 id="bundles"><a href="#bundles">Bundles and import aliases</a></h3>
-          <p>A bundle is a directory of Dahl modules. The import <code>ui.widgets.button</code> loads <code>ui/widgets/button.dahl</code> relative to the build’s entry file. In a manifest build, the selected executable or library root is the entry file. Paths beginning with a package alias, <code>root</code>, <code>self</code>, or <code>parent</code> use ordinary package and module lookup.</p>
+          <p>The import <code>ui.widgets.button</code> loads <code>ui/widgets/button.dahl</code> from the importing bundle’s root. For a directory build, the selected directory is the root. For a file build, Dahl uses the nearest enclosing <code>bundle.toml</code> directory or the file’s own directory when there is no manifest. Direct dependency aliases take precedence over local directories with the same name.</p>
           <div class="code-block"><div class="code-header"><span>main.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl">import ui.menu as menu
 import debug.menu as debug_menu
 import ui.hud
@@ -316,9 +317,12 @@ def main() returns i32:
     ui.hud.draw()
     return 0</code></pre></div>
           <p>Here, <code>menu</code> and <code>debug_menu</code> belong to the importing file. Use <code>ui.hud</code> in full because the third import has no alias. Imports that resolve to the same file share one module, and assigning two different modules to the same alias is a compile-time error. A missing file diagnostic shows both the import and the path Dahl tried.</p>
+          <p>Use <code>module</code> for declared children and <code>export</code> for public declarations. <code>internal</code> makes a declaration accessible within its target. A nested <code>bundle.toml</code> marks a separate bundle. Use a declared dependency alias and the library’s public exports to cross that boundary.</p>
           <p>The example ships under <code>examples/bundles</code>. The two menu files export <code>show</code>, and the HUD file exports <code>draw</code>.</p>
-          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build .\examples\bundles\main.dahl -o .\bundles.exe
+          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build .\examples\bundles -o .\bundles.exe
 .\bundles.exe</code></pre></div>
+          <h3 id="migrating-bundles"><a href="#migrating-bundles">Migrate from Dahl 0.28</a></h3>
+          <p>Rename <code>package.toml</code> to <code>bundle.toml</code> and change <code>[package]</code> to <code>[bundle]</code>. Keep the library, executable, and dependency tables. Adjust filesystem imports that previously started at a target entry’s directory so they start at their bundle root.</p>
         </section>
 
         <section class="doc-section" id="compiler">
@@ -340,14 +344,14 @@ def main() returns i32:
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report also describes incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/f4db31dabc99bcab13c646c0570bcfe29482e237/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f4db31dabc99bcab13c646c0570bcfe29482e237/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f4db31dabc99bcab13c646c0570bcfe29482e237/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.28.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/f4db31dabc99bcab13c646c0570bcfe29482e237/dahl-language-spec-0.28.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.29.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/dahl-language-spec-0.29.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
