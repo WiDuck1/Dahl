@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.28**
+**Draft specification 0.29**
 
 ## 1. Purpose and scope
 
@@ -15,7 +15,7 @@ def healthAfterHit(health: u32, damage: u32) returns u32:
     return health - damage
 ```
 
-The initial target is a native desktop game loop. This draft covers local packages, scoped threads and worker pools, mutexes, and cooperative async tasks. A public package registry, compile-time metaprogramming, and a concrete foreign-function interface are future design topics.
+The initial target is a native desktop game loop. This draft covers local bundles, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry, compile-time metaprogramming, and a concrete foreign-function interface are future design topics.
 
 ## 2. Source syntax and evaluation
 
@@ -67,16 +67,27 @@ pure def total(values: slice<u32>) returns u32:
     return sum
 ```
 
-## 3. Packages, libraries, and modules
+## 3. Bundles, libraries, and modules
 
-A **package** is a project with a name, a version, and one or more targets. A **library** is a package's reusable target. An **executable** is a target with a `main` function. A **module** is a named group of source declarations within a target. One package may contain one library and any number of named executables. Each executable links the libraries it uses into a native program using the compiler's target toolchain.
+A **bundle** is a directory containing Dahl modules. A **module** is a `.dahl` source file. A bundle can group local modules, build an executable with a `main` function, or expose a library. A buildable bundle may contain one library and multiple named executables. Each executable links the libraries it uses into a native program using the compiler's target toolchain.
+
+### Build roots and targets
+
+A directory build uses the selected directory as its bundle root. A file build uses the selected file as the target entry and the nearest enclosing directory with a `bundle.toml` as its bundle root. For a file with no enclosing manifest, the directory containing that file is the bundle root.
+
+| File at a bundle root | Default target |
+|---|---|
+| `main.dahl` | An executable named `main`. |
+| `lib.dahl` | The library and its public entry module. |
+
+A directory build selects the sole executable by default. Use `--target NAME` to select one of several executables, or `--library` to select the library. A bundle with only a library builds that library by default. A requested target must exist. A directory with neither kind of target is a build error. A directory's `bundle.toml` can also be passed directly to select targets from that bundle.
 
 ### Manifest and dependencies
 
-Each package has a `package.toml` file. Here is one for a game that uses a sibling `gameMath` library:
+A bundle can have a `bundle.toml` file. The `cavern` example uses one to name its executable and a sibling `gameMath` dependency.
 
 ```toml
-[package]
+[bundle]
 name = "cavern"
 version = "0.1.0"
 
@@ -87,9 +98,9 @@ cavern = "src/main.dahl"
 math = { path = "../gameMath" }
 ```
 
-`[package]` requires a source identifier for `name` and a three-part `major.minor.patch` version. An optional `[library]` section gives the path to the library's root file. `[executables]` maps executable names to root files. Target paths are relative to the manifest directory and must point to `.dahl` files within the package. At least one target is required. An executable can access its own package's library using the package name. For example, an executable in `cavern` can write `import cavern.someExport` when that library exists.
+`[bundle]` contains optional metadata. A supplied `name` is a Dahl identifier and a supplied `version` has three numeric components. `[library]` names the library root with the `root` key and takes precedence over `lib.dahl`. `[executables]` maps target names to entry files and replaces the default `main` target. Target paths are relative to the bundle root and must point to `.dahl` files inside it. An executable in a named bundle can access its library's public interface through the bundle name.
 
-A dependency key such as `math` is the name used in source. Its `path` points to a package directory relative to the importing manifest. That package must have a library target. Only a package's direct dependencies are available by alias in its source. The build resolves each dependency path to a canonical manifest path and rejects dependency cycles before compiling targets. Dependency aliases, executable names, and package names use the identifier rules in §2. The names `root`, `self`, and `parent` are reserved for module paths, and a dependency alias may not shadow the package's own name. Version fields identify packages in this draft. Dependency resolution uses local paths.
+A dependency key such as `math` is the alias used in source. Its `path` names a bundle directory relative to the manifest. That bundle must have a library target. Each bundle can use its direct dependency aliases. The compiler resolves dependencies by canonical directory and rejects cycles before compiling targets. Names use the identifier rules in §2. The qualifiers `root`, `self`, and `parent` are reserved, and dependency aliases must differ from the bundle's own name.
 
 ### Module files and imports
 
@@ -107,15 +118,17 @@ A module may contain modules, imports, named functions, records, enums, and cons
 | `import ui.hud` | Load `ui/hud.dahl` and qualify its members with `ui.hud`. |
 | `import ui.menu as menu` | Load `ui/menu.dahl` and qualify its members with `menu`. |
 
-Paths beginning with `root`, `self`, `parent`, a direct dependency alias, or the package's own library alias use ordinary module and package lookup. Later components select declarations. `parent` is available in declared child modules. A single-name import such as `import menu` looks up a module already in scope. `import menu as controls` gives such a module another local name.
+Paths beginning with `root`, `self`, `parent`, a direct dependency alias, or the bundle's own library alias use ordinary module lookup. Later components select declarations. `root` selects the target's entry module and `parent` is available in declared child modules. A single-name import such as `import menu` looks up a module already in scope. `import menu as controls` gives such a module another local name.
 
 ### Bundles and import aliases
 
-A **bundle** is a named directory containing Dahl source modules. In a bundle import, each component before the last names a directory and the last names a file with `.dahl` appended. For example, `import ui.widgets.button` resolves to `ui/widgets/button.dahl` relative to the directory containing the build's entry file. When building through a manifest, the selected executable or library root is the entry file. The same base directory applies to bundle imports in other files reached during that build.
+A dotted filesystem import resolves from the bundle root that owns the importing file. Each component before the last names a directory and the last names a file with `.dahl` appended. For example, `import ui.widgets.button` resolves to `ui/widgets/button.dahl` under that root. A dependency resolves its own filesystem imports from its own root. A dependency alias takes precedence over a local directory with the same name.
+
+A directory with its own `bundle.toml` establishes a boundary. A filesystem import stays within its owning bundle. To access another bundle, use a declared dependency and its public exports.
 
 Use the full path to qualify members after an unaliased bundle import, as in `ui.hud.draw()`. Append `as alias` to use a shorter name in the importing file. Different files can use different names for the same module. Two distinct targets bound to the same alias in a file are a compile-time conflict, as are collisions with declared module names or reserved roots. An `export` or `internal` bundle or single-name module import requires an alias and follows the ordinary visibility rules. Local bindings may shadow import names inside a function.
 
-The compiler resolves bundle imports and checks references at compile time. Imports of the same canonical source path share a module within the build. A missing bundle file diagnostic includes the written import path and the filesystem path tried. Ordinary member visibility applies inside each imported module. A cycle of aliases or re-exports is a static error.
+The compiler resolves imports and checks visibility at compile time. Imports of the same canonical source path share a module under its owning bundle. A file reached under two different bundle roots produces a conflicting ownership error. A missing filesystem import diagnostic includes the written import path and the filesystem path tried. A cycle of aliases or re-exports is a static error.
 
 For a project with `main.dahl`, `ui/menu.dahl`, `debug/menu.dahl`, and `ui/hud.dahl`, the entry file can use both menu modules.
 
@@ -131,17 +144,17 @@ def main() returns i32:
     return 0
 ```
 
-### Visibility and a two-package example
+### Visibility and a shared bundle example
 
-Declarations are private by default and accessible within the declaring module and its descendants. `internal` allows access from all modules in the same library or executable target. `export` permits access through a public path, including from another package. Each component of a path must be accessible from the use site. An exported declaration inside a private module can be re-exported by a module that can access it. An export cannot widen the visibility of a private or internal declaration. When an exported signature mentions a named type, that type must be reachable through a public path.
+Declarations are private by default and accessible within the declaring module and its descendants. `internal` allows access from all modules in the same library or executable target. `export` permits access through a public path, including from another bundle. Each component of a path must be accessible from the use site. An exported declaration inside a private module can be re-exported by a module that can access it. An export cannot widen the visibility of a private or internal declaration. When an exported signature mentions a named type, that type must be reachable through a public path.
 
 Record fields follow the same visibility rules. Construction from another module requires access to all fields. An exported record can keep its fields private and offer an exported constructor or accessor. Enum variants are visible wherever the enum is visible.
 
-The `gameMath` library uses this manifest and source layout:
+The `gameMath` library declares its entry file in the manifest.
 
 ```toml
-# gameMath/package.toml
-[package]
+# gameMath/bundle.toml
+[bundle]
 name = "gameMath"
 version = "0.1.0"
 
@@ -156,30 +169,45 @@ export import root.vector.vec2
 export import root.vector.horizontal
 
 # gameMath/src/vector.dahl
+import directions.planar as planar
+
 export record vec2:
     export x: f32
     export y: f32
 
 export def horizontal(speed: f32) returns vec2:
-    return vec2 { x = speed, y = 0.0 }
+    return vec2 { x = speed, y = planar.zero() }
+
+# gameMath/directions/planar.dahl
+export pure def zero() returns f32:
+    return 0.0
 ```
 
-The game's manifest assigns the alias `math` to that library. Its entry point can use the exports without knowing which file defines them:
+The game's manifest assigns the alias `math` to that library. The library resolves `directions.planar` under `gameMath/`. The executable resolves `scenery.wind` under `cavern/`.
 
 ```text
 # cavern/src/main.dahl
 import math.vec2
 import math.horizontal
+import scenery.wind as weather
 
 def main():
-    local wind: vec2 = horizontal(12.0)
+    local wind: vec2 = horizontal(weather.speed())
     if wind.x <= 0.0:
         return 1
+
+# cavern/scenery/wind.dahl
+export pure def speed() returns f32:
+    return 12.0
 ```
 
 Every executable root declares a synchronous, non-generic `main` with no parameters. The result type is `i32` whether the function spells it out with `returns i32` or omits the annotation. The return value becomes the process exit status. Reaching the end of the body performs normal cleanup and implicitly returns `0`. Explicit returns such as `return 0` and `return 1` exit immediately after normal cleanup. A bare `return` is a type error in the entry point. The function can infer or specify effects like any other function.
 
 Libraries expose resolved function types and effective effect sets through their exported interface. The build resolves inferred types and effects within the library before checking its callers.
+
+### Migrate from Dahl 0.28
+
+Rename `package.toml` to `bundle.toml` and change `[package]` to `[bundle]`. The library, executable, and dependency tables keep their structure. In a manifest build, adjust filesystem import paths that were relative to the target entry directory so they start at their own bundle root.
 
 ## 4. Types and values
 
@@ -602,13 +630,13 @@ A test can call `applyDamage` directly. A separate function can match on the res
 
 ## 10. Compiler contract and conformance
 
-An implementation may generate machine code directly or use a native backend such as LLVM. The frontend resolves packages, modules, and names, checks types, ownership, and effects, and establishes cleanup on each normal exit. Debug and optimized builds preserve the same language behavior, including traps, evaluation order, and allocation guarantees. Diagnostics identify the offending operation and relevant declaration, borrow, move, or cleanup where applicable.
+An implementation may generate machine code directly or use a native backend such as LLVM. The frontend resolves bundles, modules, and names, checks types, ownership, and effects, and establishes cleanup on each normal exit. Debug and optimized builds preserve the same language behavior, including traps, evaluation order, and allocation guarantees. Diagnostics identify the offending operation and relevant declaration, borrow, move, or cleanup where applicable.
 
 ### Windows x64 distribution
 
 The Windows x64 release provides a portable ZIP with the compiler, Dahl runtime, an LLVM code generator, and PowerShell launch and update commands. The compiler, Windows driver, startup, runtime, and linker are written in Dahl. LLVM lowers IR to Windows x64 COFF objects. Dahl's in-process linker resolves those objects against the Dahl runtime and emits a PE32+ executable or a static archive. It constructs Windows DLL imports from built-in declarations. Linking requires no installed linker, Windows SDK, or C runtime.
 
-The incremental linker may reuse relocated sections from an earlier build when the input bytes, section addresses, and resolved external addresses match. A build may also reuse a compiled object when its generated IR, optimization level, and LLVM backend identity match. Cache reuse and cache invalidation must produce the same executable bytes as a clean link from the same objects. Changes to other source in an executable's package may still require LLVM to regenerate that package's object.
+The incremental linker may reuse relocated sections from an earlier build when the input bytes, section addresses, and resolved external addresses match. A build may also reuse a compiled object when its generated IR, optimization level, and LLVM backend identity match. Cache reuse and cache invalidation must produce the same executable bytes as a clean link from the same objects. Changes to source in a bundle may require LLVM to regenerate the target's object.
 
 A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` from PowerShell or add its `bin` directory to `PATH`.
 
@@ -619,6 +647,10 @@ A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` f
 | Build a Windows x64 executable with the portable distribution on a path containing only Windows system tools | Dahl emits COFF with the bundled code generator and produces a runnable PE32+ executable with its own linker. |
 | Change a function body while reusing a previously linked runtime | A cached build and a clean build produce identical executable bytes from the same objects. |
 | Build `cavern` against the `gameMath` example | Its public imports resolve, and `main` returns `0`. |
+| Build a manifest-free directory containing only `main.dahl` or only `lib.dahl` | The first builds an executable and the second builds a library. |
+| Build an executable under `src/` and import `scenery.wind` | The compiler loads `scenery/wind.dahl` from the executable's bundle root. |
+| Build a library dependency that imports `directions.planar` | The compiler loads the file from the dependency's own bundle root. |
+| Use a filesystem import to reach a nested bundle that declares its own manifest | The compiler reports a bundle boundary error. |
 | Import the same bundle file under two aliases and pass a record from one alias to a function expecting the other | The record has one type identity within the build. |
 | Import two distinct bundle modules under the same alias in one file | The compiler reports an alias conflict. |
 | Import a missing bundle file | The diagnostic reports the written import path and the filesystem path tried. |
@@ -633,7 +665,7 @@ A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` f
 | Destructure a tuple of two elements into two local names and select `.0` from the original copyable tuple | Each binding receives its corresponding element, and `.0` selects the first. |
 | Use `.2` on a two-element tuple or destructure it into three names | Static error. |
 | Import `math.vector.vec2` directly from `cavern` | Static error because `vector` is private. `math.vec2` resolves through the re-export. |
-| Give two library packages path dependencies on each other | The build reports the cycle before compilation. |
+| Give two library bundles path dependencies on each other | The build reports the cycle before compilation. |
 | Put comment-only lines between an indented header and its first statement | The first code line establishes the indentation. |
 | Put `#` or `##` inside a text literal | The literal contains those characters. |
 | Reach the end of a source file with an open block comment | Compile error at the opening `##`. |

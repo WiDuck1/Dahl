@@ -11,6 +11,7 @@ external def CloseHandle(handle: pointer) returns i32
 external def CreateFileA(name: pointer, access: u32, sharing: u32, security: pointer, creation: u32, attributes: u32, templateFile: pointer) returns pointer
 external def GetFileSizeEx(handle: pointer, size: pointer) returns i32
 external def GetFullPathNameA(name: pointer, capacity: u32, path: pointer, filename: pointer) returns u32
+external def GetFinalPathNameByHandleA(handle: pointer, name: pointer, capacity: u32, flags: u32) returns u32
 external def GetTempFileNameA(directory: pointer, prefix: pointer, number: u32, filename: pointer) returns u32
 external def DeleteFileA(path: pointer) returns i32
 external def GetFileAttributesA(path: pointer) returns u32
@@ -42,7 +43,7 @@ constant sourcePtr: usize = 0
 constant sourceSize: usize = 8
 constant sourceName: usize = 16
 constant targetName: usize = 24
-constant packageInput: usize = 32
+constant inputRoot: usize = 32
 constant libraryTarget: usize = 40
 constant inputPath: usize = 48
 constant scratchPtr: usize = 56
@@ -325,10 +326,30 @@ def canonical(name: pointer, buffer: pointer, filename: pointer) returns usize:
         fatal("invalid or overlong path")
     return size
 
+def resolvedPath(name: pointer, buffer: pointer) returns usize:
+    local size = canonical(name, buffer, nil())
+    local file = CreateFileA(buffer, 0u32, 7u32, nil(), 3u32, 33554432u32, nil())
+    if file == invalidHandle():
+        return size
+    local finalPath = rawStack(264)
+    local finalSize = rawUsize(GetFinalPathNameByHandleA(file, finalPath, 264u32, 0u32))
+    local closed = CloseHandle(file)
+    if finalSize >= 264:
+        fatal("resolved source path is too long")
+    if finalSize < 4 or memcmp(finalPath, z("\\\\?\\"), 4) != 0:
+        return size
+    if finalSize >= 8 and memcmp(at(finalPath, 4), z("UNC\\"), 4) == 0:
+        rawStore(buffer, 92u8)
+        rawStore(at(buffer, 1), 92u8)
+        local unc = memcpy(at(buffer, 2), at(finalPath, 8), finalSize - 7)
+        return finalSize - 6
+    local copied = memcpy(buffer, at(finalPath, 4), finalSize - 3)
+    return finalSize - 4
+
 def intern(name: pointer) returns i32:
     local context = state()
     local absolute = rawStack(260)
-    local size = canonical(name, absolute, nil())
+    local size = resolvedPath(name, absolute)
     local count = number(context, pathCount)
     for id in (1usize, count + 1):
         local existing = path(rawI32(id))
@@ -419,6 +440,24 @@ def joinPath(id: i32, suffix: pointer, size: usize, separated: bool) returns i32
     rawStore(at(combined, prefix + size), 0u8)
     return intern(combined)
 
+def isSourceFile(id: i32) returns bool:
+    local attributes = GetFileAttributesA(path(id))
+    return attributes != 4294967295u32 and rawAnd(rawUsize(attributes), 16usize) == 0
+
+def bundleManifest(directory: i32) returns i32:
+    return joinPath(directory, z("bundle.toml"), 11, true)
+
+def enclosingBundle(directory: i32) returns i32:
+    local mutable current = directory
+    while true:
+        if isSourceFile(bundleManifest(current)):
+            return current
+        local parent = joinPath(current, z(".."), 2, true)
+        if parent == current:
+            return 0
+        current = parent
+    return 0
+
 def missingBundle(id: i32, start: i32, count: i32) returns i32:
     if not validSpan(start, count):
         fatal("invalid bundle import span")
@@ -439,9 +478,7 @@ def missingBundle(id: i32, start: i32, count: i32) returns i32:
 export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
     local context = state()
     if operation == 0:
-        if number(context, packageInput) != 0:
-            return rawI32(number(context, inputPath))
-        return 0
+        return rawI32(number(context, inputRoot))
     if operation == 1:
         return readSource(a)
     if operation == 2 or operation == 6:
@@ -468,7 +505,7 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
     if operation == 4:
         return joinPath(a, z(".dahl"), 5, false)
     if operation == 5:
-        return joinPath(a, z("package.toml"), 12, true)
+        return bundleManifest(a)
     if operation == 7:
         local directory = path(a)
         local file = path(b)
@@ -490,6 +527,17 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         return 0
     if operation == 14:
         return missingBundle(a, b, c)
+    if operation == 15:
+        return enclosingBundle(a)
+    if operation == 16:
+        return rawI32(isSourceFile(a))
+    if operation == 17:
+        local target = ptr(context, targetName)
+        return rawI32(target == nil() or equals(target, "main"))
+    if operation == 18:
+        return joinPath(a, z("main.dahl"), 9, true)
+    if operation == 19:
+        return joinPath(a, z("lib.dahl"), 8, true)
     fatal("unknown filesystem primitive")
     return -1
 
@@ -816,7 +864,7 @@ def emitNative(ir: pointer, destination: pointer, optimization: u8):
         saveCache(cache, bytes, keySize + 16 + count)
 
 def usage(handle: pointer):
-    message(handle, "usage: dahlc-native build SOURCE.dahl|PACKAGE -o FILE [--target NAME|--library] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
+    message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
     message(handle, "       dahlc-native link -o FILE --entry SYMBOL OBJECT|ARCHIVE ...\n")
     message(handle, "       dahlc-native archive -o FILE OBJECT ...\n")
 
@@ -851,10 +899,9 @@ def build(argc: usize, args: pointer) returns i32:
     local suffix = last(source, 46u8)
     local attributes = GetFileAttributesA(source)
     local directory = attributes != 4294967295u32 and rawAnd(rawUsize(attributes), 16usize) != 0
-    local package = directory or equals(suffix, ".toml")
-    setNumber(context, packageInput, rawUsize(package))
-    if not package and not equals(suffix, ".dahl"):
-        fatal("expected a .dahl source file or package")
+    local bundle = directory or equals(suffix, ".toml")
+    if not bundle and not equals(suffix, ".dahl"):
+        fatal("expected a .dahl source file, bundle directory, or bundle.toml")
     local mutable destination = nil()
     local mutable mode = z("native")
     local mutable optimization = 50u8
@@ -892,14 +939,27 @@ def build(argc: usize, args: pointer) returns i32:
         fatal("expected an output file and a valid emission mode")
     if number(context, compilerMode) != 0 and native:
         fatal("compile platform or compiler source to an object")
-    if ptr(context, targetName) != nil() and (not package or number(context, libraryTarget) != 0):
-        fatal("select a package executable or library")
-    local mutable sourceId = intern(source)
+    if ptr(context, targetName) != nil() and (not bundle or number(context, libraryTarget) != 0):
+        fatal("select a bundle executable or library")
+    local sourceId = intern(source)
+    local mutable root = sourceId
     if directory:
-        sourceId = dahl_boot_file(5, sourceId, 0, 0)
-    setNumber(context, inputPath, rawUsize(sourceId))
-    if readSource(sourceId) < 0:
-        fatal("could not open input")
+        setNumber(context, inputPath, 0)
+    else:
+        root = dahl_boot_file(2, sourceId, 0, 0)
+        if bundle:
+            if bundleManifest(root) != sourceId:
+                fatal("expected bundle.toml. Rename package.toml and change [package] to [bundle]")
+            if not isSourceFile(sourceId):
+                fatal("could not open bundle.toml")
+        else:
+            if readSource(sourceId) < 0:
+                fatal("could not open input")
+            setNumber(context, inputPath, rawUsize(sourceId))
+            local owner = enclosingBundle(root)
+            if owner != 0:
+                root = owner
+    setNumber(context, inputRoot, rawUsize(root))
     local ir = tempNextTo(destination, irTemporary)
     local file = openWrite(ir)
     setPtr(context, outputFile, file)

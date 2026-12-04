@@ -1,4 +1,4 @@
-[package]
+[bundle]
 name = "cavern"
 version = "0.1.0"
 

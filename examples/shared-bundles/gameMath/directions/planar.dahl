@@ -1,0 +1,2 @@
+export pure def zero() returns f32:
+    return 0.0

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.28.md">Dahl 0.28 language specification</a>
+  <a href="dahl-language-spec-0.29.md">Dahl 0.29 language specification</a>
 </p>
 
 # Dahl compiler
@@ -41,9 +41,9 @@ New-Item -ItemType Directory -Force build
 .\bin\dahlc-native.exe build examples\hello.dahl -o build\hello.exe
 .\build\hello.exe
 .\bin\dahlc-native.exe build examples\gameplay.dahl -o build\gameplay.exe
-.\bin\dahlc-native.exe build examples\bundles\main.dahl -o build\bundles.exe
-.\bin\dahlc-native.exe build examples\packages\cavern --target cavern -o build\cavern.exe
-.\bin\dahlc-native.exe build examples\packages\gameMath --library -o build\gameMath.a
+.\bin\dahlc-native.exe build examples\bundles -o build\bundles.exe
+.\bin\dahlc-native.exe build examples\shared-bundles\cavern --target cavern -o build\cavern.exe
+.\bin\dahlc-native.exe build examples\shared-bundles\gameMath --library -o build\gameMath.a
 .\bin\dahlc-native.exe build examples\simulation.dahl --library -o build\simulation.a
 .\bin\dahlc-native.exe build bootstrap\examples\loops-tuples.dahl -o build\loops-tuples.exe
 .\bin\dahlc-native.exe build bootstrap\examples\formatted-strings.dahl -o build\formatted-strings.exe
@@ -58,13 +58,15 @@ Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Val
 
 Native builds cache LLVM objects and relocated sections beside the requested output. Set `$env:DAHL_LINK_TRACE = '1'` to see how many input objects a build reused, or set `$env:DAHL_CACHE = '0'` to compare against a clean build.
 
-Bundle imports group local modules under directories. Use `import ui.menu as menu` to load `ui/menu.dahl` relative to the build's entry file and call `menu.show()`. Use `import ui.hud` to qualify its members with `ui.hud`. [Bundle example](examples/bundles/main.dahl)
+A bundle can use `main.dahl` or `lib.dahl` at its root. Add `bundle.toml` for metadata, custom targets, or local dependencies. Use `import ui.menu as menu` to load `ui/menu.dahl` from the importing bundle's root. Each dependency resolves its own local imports from its own root. [Simple bundle](examples/bundles/main.dahl) · [Bundle with a dependency](examples/shared-bundles/cavern/bundle.toml)
 
-The Dahl implementation covers local packages, inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
+Rename `package.toml` to `bundle.toml` and change `[package]` to `[bundle]` when moving a project from 0.28. Adjust filesystem imports that previously started from a target's entry directory to start from its bundle root. [Migration rules](dahl-language-spec-0.29.md#migrate-from-dahl-028)
+
+Dahl supports inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
 
 ## Rebuild and test the compiler
 
-Run these from the package root with the same LLVM code generator. The migration tests use GNU `objdump` for PE inspection. Set `DAHL_OBJDUMP` to its full path if needed.
+Run these from the source checkout with the same LLVM code generator. The migration tests use GNU `objdump` for PE inspection. Set `DAHL_OBJDUMP` to its full path if needed.
 
 ```powershell
 .\bootstrap\rebuild.ps1 -WorkDir build\native-bootstrap
@@ -84,4 +86,4 @@ The performance suite requires GNU `objdump` and a Rust toolchain targeting `x86
 
 ## Current implementation limits
 
-Borrow checking uses one tracked origin per value and conservatively rejects some reassignments of borrowed values and overlap between places from the same root. Worker entry points require concrete signatures. Nested assignment paths and recursive owned destructors have limited support. The package reader supports the local manifest forms used by the examples. Dahl aggregates use the compiler's own calling convention.
+Borrow checking uses one tracked origin per value and conservatively rejects some reassignments of borrowed values and overlap between places from the same root. Worker entry points require concrete signatures. Nested assignment paths and recursive owned destructors have limited support. The manifest reader supports the local `bundle.toml` forms used by the examples. Dahl aggregates use the compiler's own calling convention.

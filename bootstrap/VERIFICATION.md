@@ -29,9 +29,11 @@ The portable package test checks that a changed build executes the new code and 
 
 ## Language features migrated to Dahl
 
+The 0.29 compiler builds manifest-free directories and selects `main.dahl` or `lib.dahl` by default. The migrated Cavern example builds both from its directory and from a source file under `src/`. Both builds resolve the game's local imports and the dependency's imports from their respective bundle roots. Focused checks covered dependency alias precedence, canonical file identity, nested bundle boundaries, and missing import diagnostics. [Cavern manifest](../examples/shared-bundles/cavern/bundle.toml) · [Migration tests](tests/migration.ps1)
+
 The 0.28 bundle example runs at `-O0` and `-O2`. A multi-file check passed the same exported record type through different aliases and qualified paths across an entry file, a declared child module, and nested bundle modules. The check also ran through a manifest whose entry file sits under `src/`. Negative cases rejected duplicate aliases, private member access, and aliases used outside their importing file. A missing nested file diagnostic included the written import and its resolved path. [Bundle example](../examples/bundles/main.dahl)
 
-With Python absent from `PATH`, the native compiler built and ran 14 examples at `-O0` and `-O2`. A Dahl harness imported the original `simulation.dahl` and `draft10.dahl` sources and exercised their APIs at both optimization levels. The suite also built and listed the `gameMath` archive. The compiler rejected all 64 invalid source fixtures and both invalid packages, which test private access and a dependency cycle. [Migration log](evidence/migration.txt)
+With Python absent from `PATH`, the native compiler built and ran 14 examples at `-O0` and `-O2`. A Dahl harness imported the original `simulation.dahl` and `draft10.dahl` sources and exercised their APIs at both optimization levels. The suite also built and listed the `gameMath` archive. The compiler rejected all 64 invalid source fixtures and both invalid manifest fixtures, which test private access and a dependency cycle. [Migration log](evidence/migration.txt)
 
 At both optimization levels, the entry-point tests observed status `0` for explicit `return 0` and fallthrough, and status `1` for explicit `return 1`, including inside a branch. The compiler rejected a bare `return` in the entry point and fallthrough in an ordinary function returning `i32`. [Entry-point cases](tests/migration.ps1)
 

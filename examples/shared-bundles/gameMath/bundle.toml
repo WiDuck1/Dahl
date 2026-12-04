@@ -1,4 +1,4 @@
-[package]
+[bundle]
 name = "gameMath"
 version = "0.1.0"
 

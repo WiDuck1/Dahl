@@ -116,23 +116,23 @@ constant typeArgumentLane: i32 = 74
 constant typeScratchLane: i32 = 75
 constant initializerValueLane: i32 = 76
 constant initializerFieldLane: i32 = 77
-constant packagePathLane: i32 = 78
-constant packageStateLane: i32 = 79
-constant packageNameLane: i32 = 80
-constant packageLibraryLane: i32 = 81
-constant packageLibraryModuleLane: i32 = 82
-constant packageExecutablesLane: i32 = 83
-constant packageDependenciesLane: i32 = 84
+constant bundlePathLane: i32 = 78
+constant bundleStateLane: i32 = 79
+constant bundleNameLane: i32 = 80
+constant bundleLibraryLane: i32 = 81
+constant bundleLibraryModuleLane: i32 = 82
+constant bundleExecutablesLane: i32 = 83
+constant bundleDependenciesLane: i32 = 84
 constant dependencyNameLane: i32 = 85
 constant dependencyPathLane: i32 = 86
-constant dependencyPackageLane: i32 = 87
+constant dependencyBundleLane: i32 = 87
 constant executableNameLane: i32 = 88
 constant executablePathLane: i32 = 89
-constant packageVersionLane: i32 = 90
+constant bundleVersionLane: i32 = 90
 constant modulePathLane: i32 = 91
 constant moduleParentLane: i32 = 92
 constant moduleRootLane: i32 = 93
-constant modulePackageLane: i32 = 94
+constant moduleBundleLane: i32 = 94
 constant moduleNameLane: i32 = 95
 constant moduleVisibilityLane: i32 = 96
 constant moduleStartLane: i32 = 97
@@ -188,6 +188,8 @@ constant fnExternalLane: i32 = 146
 constant tupleTemplateLane: i32 = 147
 constant importExplicitAliasLane: i32 = 148
 constant importBundleLane: i32 = 149
+constant bundleSectionLane: i32 = 150
+constant bundleManifestLane: i32 = 151
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -219,7 +221,7 @@ constant callableChecksKey: i32 = 28
 constant typeDeclarationKey: i32 = 29
 constant typeParseKey: i32 = 30
 constant manifestKey: i32 = 31
-constant packagesKey: i32 = 32
+constant bundlesKey: i32 = 32
 constant modulesKey: i32 = 33
 constant moduleKey: i32 = 34
 constant entryModuleKey: i32 = 35
@@ -239,7 +241,6 @@ constant workerLoansKey: i32 = 48
 constant lockKey: i32 = 49
 constant timerKey: i32 = 50
 constant sequenceLoopsKey: i32 = 51
-constant bundleRootKey: i32 = 52
 constant kindRecord: i32 = 1
 constant kindEnum: i32 = 2
 constant nominalBase: i32 = 1000
@@ -635,18 +636,18 @@ def manifestLine() returns unit:
     elseif manifestByte() >= 0:
         manifestFail("unexpected trailing manifest input")
 
-def validatePackageName(row: i32) returns unit:
+def validateBundleName(row: i32) returns unit:
     local first = cell(row, startLane)
     local end = first + cell(row, lengthLane)
     if first == end or not letter(bootByte(first)):
-        manifestFail("invalid package or target identifier")
+        manifestFail("invalid bundle or target identifier")
     local mutable at = first
     while at < end:
         if not letter(bootByte(at)) and not digit(bootByte(at)):
-            manifestFail("invalid package or target identifier")
+            manifestFail("invalid bundle or target identifier")
         at = at + 1
     if atWord(row, "root") or atWord(row, "self") or atWord(row, "parent"):
-        manifestFail("reserved package or target identifier")
+        manifestFail("reserved bundle or target identifier")
 
 def validateVersion(row: i32) returns unit:
     local first = cell(row, startLane)
@@ -655,62 +656,62 @@ def validateVersion(row: i32) returns unit:
     local mutable parts = 0
     while parts < 3:
         if at >= end or not digit(bootByte(at)):
-            manifestFail("package version must have three numeric parts")
+            manifestFail("bundle version must have three numeric parts")
         while at < end and digit(bootByte(at)):
             at = at + 1
         parts = parts + 1
         if parts < 3:
             if at >= end or bootByte(at) != 46:
-                manifestFail("package version must have three numeric parts")
+                manifestFail("bundle version must have three numeric parts")
             at = at + 1
     if at != end:
-        manifestFail("package version must have three numeric parts")
+        manifestFail("bundle version must have three numeric parts")
 
-def packageTarget(directory: i32, row: i32) returns i32:
+def bundleTarget(directory: i32, row: i32) returns i32:
     local path = relativeToken(directory, row)
     if bootFile(7, directory, path, 0) == 0 or bootFile(12, path, 0, 0) == 0:
-        manifestFail("target must be a .dahl file within its package")
+        manifestFail("target must be a .dahl file within its bundle")
     return path
 
-def manifestEntry(pkg: i32, directory: i32, section: i32) returns unit:
+def manifestEntry(bundleId: i32, directory: i32, section: i32) returns unit:
     local key = manifestKeyToken()
     manifestExpect(61, "expected = in manifest")
     if section == 1 and atWord(key, "name"):
-        if cell(pkg, packageNameLane) != 0:
-            manifestFail("package name declared twice")
+        if cell(bundleId, bundleNameLane) != 0:
+            manifestFail("bundle name declared twice")
         local name = manifestString()
-        validatePackageName(name)
-        put(pkg, packageNameLane, name + 1)
+        validateBundleName(name)
+        put(bundleId, bundleNameLane, name + 1)
     elseif section == 1 and atWord(key, "version"):
-        if cell(pkg, packageVersionLane) != 0:
-            manifestFail("package version declared twice")
+        if cell(bundleId, bundleVersionLane) != 0:
+            manifestFail("bundle version declared twice")
         validateVersion(manifestString())
-        put(pkg, packageVersionLane, 1)
+        put(bundleId, bundleVersionLane, 1)
     elseif section == 2 and atWord(key, "root"):
-        if cell(pkg, packageLibraryLane) != 0:
+        if cell(bundleId, bundleLibraryLane) != 0:
             manifestFail("library root declared twice")
-        put(pkg, packageLibraryLane, packageTarget(directory, manifestString()))
+        put(bundleId, bundleLibraryLane, bundleTarget(directory, manifestString()))
     elseif section == 3:
-        validatePackageName(key)
-        local count = cell(pkg, packageExecutablesLane)
+        validateBundleName(key)
+        local count = cell(bundleId, bundleExecutablesLane)
         if count == 32:
             manifestFail("at most 32 executable targets")
         local mutable i = 0
         while i < count:
-            if same(key, cell(pkg * 32 + i, executableNameLane)):
+            if same(key, cell(bundleId * 32 + i, executableNameLane) - 1):
                 manifestFail("duplicate executable target")
             i = i + 1
-        put(pkg * 32 + count, executableNameLane, key)
-        put(pkg * 32 + count, executablePathLane, packageTarget(directory, manifestString()))
-        put(pkg, packageExecutablesLane, count + 1)
+        put(bundleId * 32 + count, executableNameLane, key + 1)
+        put(bundleId * 32 + count, executablePathLane, bundleTarget(directory, manifestString()))
+        put(bundleId, bundleExecutablesLane, count + 1)
     elseif section == 4:
-        validatePackageName(key)
-        local count = cell(pkg, packageDependenciesLane)
+        validateBundleName(key)
+        local count = cell(bundleId, bundleDependenciesLane)
         if count == 32:
             manifestFail("at most 32 direct dependencies")
         local mutable i = 0
         while i < count:
-            if same(key, cell(pkg * 32 + i, dependencyNameLane)):
+            if same(key, cell(bundleId * 32 + i, dependencyNameLane)):
                 manifestFail("duplicate dependency alias")
             i = i + 1
         manifestExpect(123, "expected a local dependency path")
@@ -719,18 +720,18 @@ def manifestEntry(pkg: i32, directory: i32, section: i32) returns unit:
         manifestExpect(61, "expected = after dependency path")
         local depDir = relativeToken(directory, manifestString())
         manifestExpect(125, "expected } after dependency path")
-        put(pkg * 32 + count, dependencyNameLane, key)
-        put(pkg * 32 + count, dependencyPathLane, bootFile(5, depDir, 0, 0))
-        put(pkg, packageDependenciesLane, count + 1)
+        put(bundleId * 32 + count, dependencyNameLane, key)
+        put(bundleId * 32 + count, dependencyPathLane, depDir)
+        put(bundleId, bundleDependenciesLane, count + 1)
     else:
         manifestFail("unknown or misplaced manifest key")
 
-def parseManifest(pkg: i32, path: i32) returns unit:
+def parseManifest(bundleId: i32, path: i32, directory: i32) returns unit:
     local start = bootFile(1, path, 0, 0)
     if start < 0:
-        manifestFail("cannot open dependency package.toml")
+        fail("cannot open bundle.toml")
     set(manifestKey, start)
-    local directory = bootFile(2, path, 0, 0)
+    put(bundleId, bundleManifestLane, start + 1)
     local mutable section = 0
     while manifestByte() >= 0:
         manifestSpace()
@@ -738,7 +739,7 @@ def parseManifest(pkg: i32, path: i32) returns unit:
             manifestSkip()
             local name = manifestKeyToken()
             manifestExpect(93, "expected end of manifest section")
-            if atWord(name, "package"):
+            if atWord(name, "bundle"):
                 section = 1
             elseif atWord(name, "library"):
                 section = 2
@@ -748,40 +749,65 @@ def parseManifest(pkg: i32, path: i32) returns unit:
                 section = 4
             else:
                 manifestFail("unknown manifest section")
+            local row = bundleId * 4 + section - 1
+            if cell(row, bundleSectionLane) != 0:
+                manifestFail("manifest section declared twice")
+            put(row, bundleSectionLane, 1)
         elseif manifestByte() >= 0 and manifestByte() != 10 and manifestByte() != 35:
-            manifestEntry(pkg, directory, section)
+            manifestEntry(bundleId, directory, section)
         manifestLine()
-    if cell(pkg, packageNameLane) == 0 or cell(pkg, packageVersionLane) == 0:
-        manifestFail("package name and version are required")
-    if cell(pkg, packageLibraryLane) == 0 and cell(pkg, packageExecutablesLane) == 0:
-        manifestFail("package has no targets")
+    if cell(bundleId * 4 + 1, bundleSectionLane) != 0 and cell(bundleId, bundleLibraryLane) == 0:
+        manifestFail("the library section requires a root")
 
-def visitPackage(path: i32) returns i32:
-    local mutable pkg = 0
-    while pkg < state(packagesKey):
-        if cell(pkg, packagePathLane) == path:
-            if cell(pkg, packageStateLane) == 1:
-                manifestFail("package dependency cycle")
-            return pkg
-        pkg = pkg + 1
-    if pkg >= 128:
-        manifestFail("too many packages")
-    set(packagesKey, pkg + 1)
-    put(pkg, packagePathLane, path)
-    put(pkg, packageStateLane, 1)
-    parseManifest(pkg, path)
+def bundleFail(bundle: i32, message: text) returns unit:
+    local start = cell(bundle, bundleManifestLane) - 1
+    if start >= 0:
+        bootFail(start, message)
+    else:
+        fail(message)
+
+def bundleDefaults(bundle: i32, directory: i32) returns unit:
+    if cell(bundle * 4 + 1, bundleSectionLane) == 0:
+        local library = bootFile(19, directory, 0, 0)
+        if bootFile(16, library, 0, 0) != 0:
+            put(bundle, bundleLibraryLane, library)
+    if cell(bundle * 4 + 2, bundleSectionLane) == 0:
+        local main = bootFile(18, directory, 0, 0)
+        if bootFile(16, main, 0, 0) != 0:
+            put(bundle, bundleExecutablesLane, 1)
+            put(bundle * 32, executablePathLane, main)
+
+def visitBundle(directory: i32) returns i32:
+    local mutable bundleId = 0
+    while bundleId < state(bundlesKey):
+        if cell(bundleId, bundlePathLane) == directory:
+            if cell(bundleId, bundleStateLane) == 1:
+                bundleFail(bundleId, "bundle dependency cycle")
+            return bundleId
+        bundleId = bundleId + 1
+    if bundleId >= 128:
+        manifestFail("too many bundles")
+    set(bundlesKey, bundleId + 1)
+    put(bundleId, bundlePathLane, directory)
+    put(bundleId, bundleStateLane, 1)
+    local manifest = bootFile(5, directory, 0, 0)
+    if bootFile(16, manifest, 0, 0) != 0:
+        parseManifest(bundleId, manifest, directory)
+    bundleDefaults(bundleId, directory)
     local mutable i = 0
-    while i < cell(pkg, packageDependenciesLane):
-        local key = pkg * 32 + i
-        if same(cell(key, dependencyNameLane), cell(pkg, packageNameLane) - 1):
-            manifestFail("dependency alias shadows the package name")
-        local dependency = visitPackage(cell(key, dependencyPathLane))
-        if cell(dependency, packageLibraryLane) == 0:
-            manifestFail("dependency has no library target")
-        put(key, dependencyPackageLane, dependency)
+    while i < cell(bundleId, bundleDependenciesLane):
+        local key = bundleId * 32 + i
+        local alias = cell(key, dependencyNameLane)
+        local name = cell(bundleId, bundleNameLane)
+        if name != 0 and same(alias, name - 1):
+            bootFail(cell(alias, startLane), "dependency alias shadows the bundle name")
+        local dependency = visitBundle(cell(key, dependencyPathLane))
+        if cell(dependency, bundleLibraryLane) == 0:
+            bootFail(cell(alias, startLane), "dependency bundle has no library target")
+        put(key, dependencyBundleLane, dependency)
         i = i + 1
-    put(pkg, packageStateLane, 2)
-    return pkg
+    put(bundleId, bundleStateLane, 2)
+    return bundleId
 
 def readVisibility() returns i32:
     if eat("export"):
@@ -843,22 +869,44 @@ def discoverImport(moduleId: i32, visibility: i32) returns unit:
     put(row, importVisibilityLane, visibility)
     put(moduleId, moduleImportsLane, next + 1)
 
-def loadedModule(path: i32) returns i32:
+def loadedModule(path: i32, bundle: i32) returns i32:
     local mutable moduleId = 0
     while moduleId < state(modulesKey):
         if cell(moduleId, modulePathLane) == path:
+            if cell(moduleId, moduleBundleLane) != bundle + 1:
+                fail("source file has conflicting bundle ownership")
             return moduleId
         moduleId = moduleId + 1
     return -1
 
-def discoverModule(path: i32, parent: i32, pkg: i32, name: i32, visibility: i32, library: bool, bundleRoot: i32) returns i32:
-    if parent >= 0:
-        local previous = loadedModule(path)
-        if previous >= 0 and cell(previous, moduleParentLane) == 0 and cell(previous, moduleRootLane) == cell(parent, moduleRootLane) and previous != cell(previous, moduleRootLane):
-            put(previous, moduleParentLane, parent + 1)
-            put(previous, moduleNameLane, name)
-            put(previous, moduleVisibilityLane, visibility)
-            return previous
+def checkBundleSource(path: i32, owner: i32) returns unit:
+    local directory = cell(owner, bundlePathLane)
+    if bootFile(7, directory, path, 0) == 0:
+        fail("source file is outside its bundle root")
+    local nearest = bootFile(15, bootFile(2, path, 0, 0), 0, 0)
+    if nearest != 0 and nearest != directory and bootFile(7, directory, nearest, 0) != 0:
+        fail("source path crosses a nested bundle boundary. Use a dependency alias")
+    local mutable bundle = 0
+    while bundle < state(bundlesKey):
+        if bundle != owner:
+            local other = cell(bundle, bundlePathLane)
+            if bootFile(7, directory, other, 0) != 0 and bootFile(7, other, path, 0) != 0:
+                fail("source file has conflicting bundle ownership. Use a dependency alias")
+        bundle = bundle + 1
+
+def discoverModule(path: i32, parent: i32, bundleId: i32, name: i32, visibility: i32, library: bool, targetRoot: i32) returns i32:
+    local previous = loadedModule(path, bundleId)
+    if previous >= 0:
+        if parent >= 0:
+            local previousRoot = cell(previous, moduleRootLane)
+            if cell(previous, moduleParentLane) == 0 and previous != previousRoot and previousRoot == cell(parent, moduleRootLane):
+                put(previous, moduleParentLane, parent + 1)
+                put(previous, moduleNameLane, name)
+                put(previous, moduleVisibilityLane, visibility)
+            elseif cell(previous, moduleParentLane) != parent + 1 or not same(name, cell(previous, moduleNameLane)):
+                fail("module file already has a declaration under a different name or parent")
+        return previous
+    checkBundleSource(path, bundleId)
     local start = bootFile(1, path, 0, 0)
     if start < 0:
         fail("missing module or target file")
@@ -868,12 +916,12 @@ def discoverModule(path: i32, parent: i32, pkg: i32, name: i32, visibility: i32,
     local mutable root = moduleId
     if parent >= 0:
         root = cell(parent, moduleRootLane)
-    elseif bundleRoot >= 0:
-        root = bundleRoot
+    elseif targetRoot >= 0:
+        root = targetRoot
     set(modulesKey, moduleId + 1)
     put(moduleId, modulePathLane, path)
     put(moduleId, moduleParentLane, parent + 1)
-    put(moduleId, modulePackageLane, pkg + 1)
+    put(moduleId, moduleBundleLane, bundleId + 1)
     put(moduleId, moduleRootLane, root)
     put(moduleId, moduleNameLane, name)
     put(moduleId, moduleVisibilityLane, visibility)
@@ -884,7 +932,7 @@ def discoverModule(path: i32, parent: i32, pkg: i32, name: i32, visibility: i32,
     lex(start)
     set(posKey, first)
     local mutable directory = 0
-    if parent >= 0 or bundleRoot >= 0:
+    if parent >= 0 or targetRoot >= 0:
         directory = bootFile(6, path, 0, 0)
     else:
         directory = bootFile(2, path, 0, 0)
@@ -912,7 +960,7 @@ def discoverModule(path: i32, parent: i32, pkg: i32, name: i32, visibility: i32,
                 local resume = position()
                 local scopedPath = bootFile(4, relativeToken(directory, name), 0, 0)
                 set(posKey, name)
-                local child = discoverModule(scopedPath, moduleId, pkg, name, access, library, -1)
+                local child = discoverModule(scopedPath, moduleId, bundleId, name, access, library, -1)
                 set(posKey, resume)
                 lineHead = true
             elseif eat("import"):
@@ -924,56 +972,59 @@ def discoverModule(path: i32, parent: i32, pkg: i32, name: i32, visibility: i32,
             skip()
     return moduleId
 
-def discoverLibraries(pkg: i32) returns unit:
+def discoverLibraries(bundleId: i32) returns unit:
     local mutable dep = 0
-    while dep < cell(pkg, packageDependenciesLane):
-        local index = cell(pkg * 32 + dep, dependencyPackageLane)
-        if cell(index, packageLibraryModuleLane) == 0:
+    while dep < cell(bundleId, bundleDependenciesLane):
+        local index = cell(bundleId * 32 + dep, dependencyBundleLane)
+        if cell(index, bundleLibraryModuleLane) == 0:
             discoverLibraries(index)
-            local moduleId = discoverModule(cell(index, packageLibraryLane), -1, index, 0, visibilityPublic, true, -1)
-            put(index, packageLibraryModuleLane, moduleId + 1)
+            local moduleId = discoverModule(cell(index, bundleLibraryLane), -1, index, 0, visibilityPublic, true, -1)
+            put(index, bundleLibraryModuleLane, moduleId + 1)
         dep = dep + 1
 
-def prepareRoot() returns unit:
-    local manifest = bootFile(0, 0, 0, 0)
-    if manifest == 0:
-        local library = bootFile(9, 0, 0, 0) != 0
-        local moduleId = discoverModule(bootFile(10, 0, 0, 0), -1, -1, 0, visibilityPublic, library, -1)
-        set(bundleRootKey, moduleId)
-        if not library:
-            set(entryModuleKey, moduleId + 1)
-        return
-    local pkg = visitPackage(manifest)
-    local count = cell(pkg, packageExecutablesLane)
-    local library = bootFile(9, 0, 0, 0) != 0
-    local named = bootFile(11, 0, 0, 0) != 0
-    discoverLibraries(pkg)
-    if library or (count == 0 and not named):
-        local root = cell(pkg, packageLibraryLane)
-        if root == 0:
-            manifestFail("package has no library target")
-        local moduleId = discoverModule(root, -1, pkg, 0, visibilityPublic, true, -1)
-        set(bundleRootKey, moduleId)
-        put(pkg, packageLibraryModuleLane, moduleId + 1)
-        local outputMode = bootFile(13, 1, 0, 0)
-        return
+def selectExecutable(bundleId: i32, named: bool) returns i32:
+    local count = cell(bundleId, bundleExecutablesLane)
     if count > 1 and not named:
-        manifestFail("select a named executable with --target")
-    local mutable target = 0
+        bundleFail(bundleId, "select a named executable with --target")
     local mutable i = 0
     while i < count:
-        local row = pkg * 32 + i
-        local tokenId = cell(row, executableNameLane)
-        if bootFile(8, cell(tokenId, startLane), cell(tokenId, lengthLane), 0) != 0:
-            target = cell(row, executablePathLane)
+        local row = bundleId * 32 + i
+        local tokenId = cell(row, executableNameLane) - 1
+        if (tokenId < 0 and bootFile(17, 0, 0, 0) != 0) or (tokenId >= 0 and bootFile(8, cell(tokenId, startLane), cell(tokenId, lengthLane), 0) != 0):
+            return cell(row, executablePathLane)
         i = i + 1
-    if target == 0:
-        manifestFail("package executable target was not found")
-    if cell(pkg, packageLibraryLane) != 0:
-        local libraryModule = discoverModule(cell(pkg, packageLibraryLane), -1, pkg, 0, visibilityPublic, true, -1)
-        put(pkg, packageLibraryModuleLane, libraryModule + 1)
-    local moduleId = discoverModule(target, -1, pkg, 0, visibilityPublic, false, -1)
-    set(bundleRootKey, moduleId)
+    bundleFail(bundleId, "bundle executable target was not found")
+    return 0
+
+def prepareRoot() returns unit:
+    local bundleId = visitBundle(bootFile(0, 0, 0, 0))
+    local named = bootFile(11, 0, 0, 0) != 0
+    local library = cell(bundleId, bundleLibraryLane)
+    local explicitFile = bootFile(10, 0, 0, 0)
+    local mutable target = explicitFile
+    local mutable libraryOutput = bootFile(9, 0, 0, 0) != 0
+    if explicitFile == 0:
+        if libraryOutput or (not named and cell(bundleId, bundleExecutablesLane) == 0):
+            if library == 0:
+                if libraryOutput:
+                    bundleFail(bundleId, "bundle has no library target")
+                bundleFail(bundleId, "bundle has no executable or library target")
+            target = library
+            libraryOutput = true
+        else:
+            target = selectExecutable(bundleId, named)
+    discoverLibraries(bundleId)
+    if libraryOutput:
+        local moduleId = discoverModule(target, -1, bundleId, 0, visibilityPublic, true, -1)
+        put(bundleId, bundleLibraryModuleLane, moduleId + 1)
+        local outputMode = bootFile(13, 1, 0, 0)
+        return
+    if library != 0 and library != target and cell(bundleId, bundleNameLane) != 0:
+        local libraryModule = discoverModule(library, -1, bundleId, 0, visibilityPublic, true, -1)
+        put(bundleId, bundleLibraryModuleLane, libraryModule + 1)
+    local moduleId = discoverModule(target, -1, bundleId, 0, visibilityPublic, false, -1)
+    if library == target:
+        put(bundleId, bundleLibraryModuleLane, moduleId + 1)
     set(entryModuleKey, moduleId + 1)
 
 def moduleQualifier(moduleId: i32, name: i32) returns i32:
@@ -986,39 +1037,36 @@ def moduleQualifier(moduleId: i32, name: i32) returns i32:
         if parent < 0:
             fail("parent is only available in a child module")
         return parent
-    local pkg = cell(moduleId, modulePackageLane) - 1
-    if pkg >= 0:
-        if same(name, cell(pkg, packageNameLane) - 1) and cell(moduleId, moduleLibraryLane) == 0:
-            return cell(pkg, packageLibraryModuleLane) - 1
+    local bundleId = cell(moduleId, moduleBundleLane) - 1
+    if bundleId >= 0:
+        local ownName = cell(bundleId, bundleNameLane)
+        if ownName != 0 and same(name, ownName - 1) and cell(moduleId, moduleLibraryLane) == 0:
+            return cell(bundleId, bundleLibraryModuleLane) - 1
         local mutable i = 0
-        while i < cell(pkg, packageDependenciesLane):
-            local row = pkg * 32 + i
+        while i < cell(bundleId, bundleDependenciesLane):
+            local row = bundleId * 32 + i
             if same(name, cell(row, dependencyNameLane)):
-                return cell(cell(row, dependencyPackageLane), packageLibraryModuleLane) - 1
+                return cell(cell(row, dependencyBundleLane), bundleLibraryModuleLane) - 1
             i = i + 1
     return -1
 
-def loadBundleImport(row: i32, directory: i32, root: i32) returns i32:
+def loadBundleImport(moduleId: i32, row: i32) returns i32:
     local first = cell(row, importStartLane)
     local last = first + (cell(row, importCountLane) - 1) * 2
-    local mutable path = directory
+    local bundle = cell(moduleId, moduleBundleLane) - 1
+    local mutable path = cell(bundle, bundlePathLane)
     local mutable name = first
     while name <= last:
         path = relativeToken(path, name)
         name = name + 2
     path = bootFile(4, path, 0, 0)
-    local previous = loadedModule(path)
-    if previous >= 0:
-        return previous
-    if bootFile(1, path, 0, 0) < 0:
+    if bootFile(16, path, 0, 0) == 0:
         local start = cell(first, startLane)
         local end = cell(last, startLane) + cell(last, lengthLane)
         local diagnostic = bootFile(14, path, start, end - start)
-    return discoverModule(path, -1, cell(root, modulePackageLane) - 1, last, visibilityPublic, cell(root, moduleLibraryLane) != 0, root)
+    return discoverModule(path, -1, bundle, last, visibilityPublic, cell(moduleId, moduleLibraryLane) != 0, cell(moduleId, moduleRootLane))
 
 def bindImports() returns unit:
-    local root = state(bundleRootKey)
-    local directory = bootFile(2, cell(root, modulePathLane), 0, 0)
     local mutable moduleId = 0
     while moduleId < state(modulesKey):
         local mutable index = 0
@@ -1030,7 +1078,7 @@ def bindImports() returns unit:
             set(posKey, first)
             local bundle = count > 1 and moduleQualifier(moduleId, first) < 0
             if bundle:
-                put(row, importBundleLane, loadBundleImport(row, directory, root) + 1)
+                put(row, importBundleLane, loadBundleImport(moduleId, row) + 1)
             if not hasAlias and (bundle or count == 1):
                 if cell(row, importVisibilityLane) != 0:
                     fail("an exported or internal module import needs an alias")
@@ -1049,10 +1097,12 @@ def validateImportBinding(moduleId: i32, row: i32):
     if name < 0:
         return
     if childModule(moduleId, name) >= 0 or atWord(name, "root") or atWord(name, "self") or atWord(name, "parent") or moduleQualifier(moduleId, name) >= 0:
-        fail("import alias conflicts with a module or package name")
+        fail("import alias conflicts with a module or bundle name")
     local previous = importRow(moduleId, name)
     if previous != row:
-        if cell(row, importBundleLane) == 0 or cell(row, importBundleLane) != cell(previous, importBundleLane):
+        local target = cell(row, importBundleLane)
+        local priorTarget = cell(previous, importBundleLane)
+        if target != 0 and priorTarget != 0 and target != priorTarget:
             fail("duplicate import alias")
         if cell(previous, importVisibilityLane) != cell(row, importVisibilityLane):
             fail("conflicting visibility for import alias")
@@ -1115,7 +1165,7 @@ def resolveImport(moduleId: i32, row: i32, kind: i32) returns i32:
             fail("cannot widen the visibility of an imported module")
         return owner
     if owner < 0:
-        fail("unknown module root or package alias in import")
+        fail("unknown module root or bundle alias in import")
     local mutable i = 1
     while i + 1 < count:
         owner = resolveSymbol(moduleId, owner, first + i * 2, symbolModule)
@@ -1150,6 +1200,15 @@ def validateImports() returns unit:
             set(posKey, cell(row, importStartLane))
             if resolveImport(moduleId, row, symbolType) < 0 and resolveImport(moduleId, row, symbolFunction) < 0 and resolveImport(moduleId, row, symbolConstant) < 0 and resolveImport(moduleId, row, symbolModule) < 0:
                 fail("import does not resolve to a declaration")
+            local name = cell(row, importNameLane)
+            if name >= 0:
+                local previous = importRow(moduleId, name)
+                if previous != row:
+                    local mutable kind = symbolFunction
+                    while kind <= symbolModule:
+                        if resolveImport(moduleId, row, kind) != resolveImport(moduleId, previous, kind):
+                            fail("duplicate import alias")
+                        kind = kind + 1
             index = index + 1
         moduleId = moduleId + 1
 

@@ -51,7 +51,9 @@ $examples = [ordered]@{
     arena = 'bootstrap/examples/arena.dahl'
     workers = 'bootstrap/examples/workers.dahl'
     tasks = 'bootstrap/examples/tasks.dahl'
-    cavern = 'examples/packages/cavern'
+    cavern = 'examples/shared-bundles/cavern'
+    'cavern-file' = 'examples/shared-bundles/cavern/src/main.dahl'
+    bundles = 'examples/bundles'
     'loops-tuples' = 'bootstrap/examples/loops-tuples.dahl'
     comments = 'bootstrap/examples/comments.dahl'
     'formatted-strings' = 'bootstrap/examples/formatted-strings.dahl'
@@ -98,7 +100,7 @@ def main():
 '@ 'type mismatch'
 
 $archive = Join-Path $build 'gameMath.a'
-$null = Invoke-Checked $compilerPath @('build', (Join-Path $root 'examples/packages/gameMath'), '--library', '-o', $archive)
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root 'examples/shared-bundles/gameMath'), '-o', $archive)
 $members = @(Invoke-Checked $objdump @('-a', $archive) | Where-Object { $_ -match '^\S+:\s+file format pe-x86-64$' })
 if ($members.Count -ne 1) { throw "Expected one object in gameMath.a, got $($members.Count)" }
 Write-Output 'Built and listed gameMath.a'
@@ -121,21 +123,21 @@ foreach ($case in $historic) {
 }
 Write-Output "Rejected all $($historic.Count) historical invalid Dahl source fixtures"
 
-$packages = (New-Item -Force -ItemType Directory -Path (Join-Path $build 'bad-packages')).FullName
-Copy-Item (Join-Path $root 'examples/packages/*') $packages -Recurse -Force
-$cavern = Join-Path $packages 'cavern'
+$bundles = (New-Item -Force -ItemType Directory -Path (Join-Path $build 'bad-bundles')).FullName
+Copy-Item (Join-Path $root 'examples/shared-bundles/*') $bundles -Recurse -Force
+$cavern = Join-Path $bundles 'cavern'
 $cavernSource = Join-Path $cavern 'src/main.dahl'
-$manifest = Join-Path $packages 'gameMath/package.toml'
+$manifest = Join-Path $bundles 'gameMath/bundle.toml'
 $privateImport = (Get-Content -Raw $cavernSource).Replace('import math.vec2', 'import math.vector.vec2')
 Set-Content $cavernSource $privateImport -Encoding ascii
-$errorFile = Join-Path $build 'package.stderr'
-& $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-package.ll') 2> $errorFile
+$errorFile = Join-Path $build 'bundle.stderr'
+& $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch 'private|internal') { throw (Get-Content -Raw $errorFile) }
-Write-Output 'Rejected private package access'
+Write-Output 'Rejected private bundle access'
 Add-Content $manifest "`n[dependencies]`ncavern = { path = `"../cavern`" }" -Encoding ascii
-& $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-package.ll') 2> $errorFile
+& $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch 'dependency cycle') { throw (Get-Content -Raw $errorFile) }
-Write-Output 'Rejected the package dependency cycle'
+Write-Output 'Rejected the bundle dependency cycle'
 
 $audit = (New-Item -ItemType Directory -Path (Join-Path $build ('audit-' + [guid]::NewGuid().ToString('N')))).FullName
 $auditCompiler = Join-Path $audit 'dahlc-native.exe'

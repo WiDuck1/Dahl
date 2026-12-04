@@ -102,12 +102,12 @@ try {
     dahl build $edit -o $clean
     Assert ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $linked).Hash -eq (Get-FileHash -LiteralPath $clean).Hash) 'The incremental and clean builds differ.'
     $env:DAHL_CACHE = '1'
-    $package = Join-Path $install 'examples\packages\cavern'
-    dahl build $package --target cavern -o (Join-Path $work 'cavern.exe')
-    Assert ($LASTEXITCODE -eq 0) 'The portable compiler could not build a package executable.'
-    $library = Join-Path $install 'examples\packages\gameMath'
+    $bundle = Join-Path $install 'examples\shared-bundles\cavern'
+    dahl build $bundle --target cavern -o (Join-Path $work 'cavern.exe')
+    Assert ($LASTEXITCODE -eq 0) 'The portable compiler could not build a bundle executable.'
+    $library = Join-Path $install 'examples\shared-bundles\gameMath'
     dahl build $library --library -o (Join-Path $work 'gameMath.a')
-    Assert ($LASTEXITCODE -eq 0) 'The portable compiler could not archive a package library.'
+    Assert ($LASTEXITCODE -eq 0) 'The portable compiler could not archive a bundle library.'
 
     $latest = $original
     $assets = $release

@@ -4,11 +4,11 @@ The portable ZIP includes Dahl, its runtime, and the Zig executable for LLVM cod
 
 If Windows marks the downloaded ZIP, use `Unblock-File .\dahl-windows-x64.zip` before extracting it. If PowerShell blocks local scripts, `Set-ExecutionPolicy -Scope Process RemoteSigned` permits them in the current window where local policy allows it.
 
-From the source checkout, package the compiler and runtime in `bin` for a release such as `v0.27.0`.
+From the source checkout, package the compiler and runtime in `bin` for a release such as `v0.29.0`.
 
 ```powershell
-.\release\package-windows.ps1 -Version 0.27.0 -OutputDir build\v0.27.0
-.\release\test-windows.ps1 -ReleaseDir build\v0.27.0
+.\release\package-windows.ps1 -Version 0.29.0 -OutputDir build\v0.29.0
+.\release\test-windows.ps1 -ReleaseDir build\v0.29.0
 ```
 
 The first pack downloads the pinned Zig ZIP from Zig and verifies its SHA-256. Later packs reuse the toolchain ZIP from `build\release-cache`. Increase the toolchain revision when changing the contents of the bundled toolchain. `-ZigDirectory` accepts a trusted, already extracted copy of the pinned Zig version for offline builds. The separate toolchain asset preserves the two import archives checked by the 0.26 updater so existing installations can upgrade. The native linker generates its import table from declarations built into Dahl.
@@ -26,6 +26,6 @@ Attach all six files to each GitHub Release, using a tag of the form `vMAJOR.MIN
 Use the GitHub CLI to publish the release after pushing `dev`.
 
 ```powershell
-$assets = (Get-ChildItem .\build\v0.27.0 -File -Filter 'dahl-*').FullName
-gh release create v0.27.0 --target dev --title "Dahl 0.27.0" --generate-notes @assets
+$assets = (Get-ChildItem .\build\v0.29.0 -File -Filter 'dahl-*').FullName
+gh release create v0.29.0 --target dev --title "Dahl 0.29.0" --generate-notes @assets
 ```
