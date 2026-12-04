@@ -8,8 +8,6 @@ $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $null = New-Item -ItemType Directory -Path $WorkDir -Force
 $build = (Resolve-Path -LiteralPath $WorkDir).Path
-$archiver = $env:DAHL_AR
-if (-not $archiver) { $archiver = (Get-Command gcc-ar -ErrorAction Stop).Source }
 $objdump = $env:DAHL_OBJDUMP
 if (-not $objdump) { $objdump = (Get-Command objdump -ErrorAction Stop).Source }
 
@@ -101,7 +99,7 @@ def main():
 
 $archive = Join-Path $build 'gameMath.a'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root 'examples/packages/gameMath'), '--library', '-o', $archive)
-$members = @(Invoke-Checked $archiver @('t', $archive))
+$members = @(Invoke-Checked $objdump @('-a', $archive) | Where-Object { $_ -match '^\S+:\s+file format pe-x86-64$' })
 if ($members.Count -ne 1) { throw "Expected one object in gameMath.a, got $($members.Count)" }
 Write-Output 'Built and listed gameMath.a'
 
@@ -154,7 +152,7 @@ foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'form
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii
     $null = Invoke-Checked $compilerPath @('build', $auditSource, '--platform-source', '--emit', 'object', '-o', $auditObject)
-    $null = Invoke-Checked $archiver @('rcs', $auditArchive, $auditObject, $auditStartup)
+    $null = Invoke-Checked $compilerPath @('archive', '-o', $auditArchive, $auditObject, $auditStartup)
     foreach ($optimization in 0, 2) {
         $path = Join-Path $audit "$example-O$optimization.exe"
         $null = Invoke-Checked $auditCompiler @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)

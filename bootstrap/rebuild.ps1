@@ -13,53 +13,36 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
 $seedCompiler = (Resolve-Path -LiteralPath $Seed).Path
 $null = New-Item -ItemType Directory -Path $WorkDir -Force
 $build = (Resolve-Path -LiteralPath $WorkDir).Path
-$compilerSource = Join-Path $PSScriptRoot 'compiler.dahl'
-$hostSource = Join-Path $PSScriptRoot 'host.c'
-$runtimeSource = Join-Path $PSScriptRoot 'runtime.dahl'
-$startupSource = Join-Path $PSScriptRoot 'startup.dahl'
-$linker = $env:DAHL_LD
-if (-not $linker) { $linker = (Get-Command gcc -ErrorAction Stop).Source }
-
-$hostObject = Join-Path $build 'host.o'
-Invoke-Checked $linker @('-std=c11', '-O2', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-c', $hostSource, '-o', $hostObject)
-$runtimeObject = Join-Path $build 'runtime.o'
-$startupObject = Join-Path $build 'startup.o'
-$runtime = Join-Path $build 'dahl-runtime.a'
-$archiver = $env:DAHL_AR
-if (-not $archiver) { $archiver = (Get-Command gcc-ar -ErrorAction Stop).Source }
-Invoke-Checked $seedCompiler @('build', $runtimeSource, '--platform-source', '--emit', 'object', '-o', $runtimeObject)
-Invoke-Checked $seedCompiler @('build', $startupSource, '--platform-source', '--emit', 'object', '-o', $startupObject)
-Invoke-Checked $archiver @('rcs', $runtime, $runtimeObject, $startupObject)
-
+$sources = 'driver', 'runtime', 'startup', 'compiler', 'linker'
 $previous = $seedCompiler
-$previousHash = $null
+$hashes = @{}
 foreach ($stage in 1..3) {
-    $module = Join-Path $build "stage$stage.ll"
-    Invoke-Checked $previous @('build', $compilerSource, '--compiler-source', '--emit', 'llvm', '-o', $module)
-    $hash = (Get-FileHash -LiteralPath $module -Algorithm SHA256).Hash
-    if ($stage -gt 2 -and $hash -ne $previousHash) { throw "Stage $stage emitted different LLVM IR" }
-    if ($stage -ge 2) { $previousHash = $hash }
-    if ($stage -lt 3) {
-        $object = Join-Path $build "stage$stage.o"
-        $nativeCompiler = Join-Path $build "stage$stage.exe"
-        Invoke-Checked $previous @('build', $compilerSource, '--compiler-source', '--emit', 'object', '-o', $object)
-        Invoke-Checked $linker @('-nostdlib', '-Wl,--entry,dahl_compiler_start', '-Wl,--subsystem,console',
-            $object, $hostObject, $runtimeObject, '-lshell32', '-lkernel32', '-lgcc', '-o', $nativeCompiler)
-        $previous = $nativeCompiler
+    $stageDir = Join-Path $build "stage$stage"
+    $null = New-Item -ItemType Directory -Path $stageDir -Force
+    foreach ($name in $sources) {
+        $source = Join-Path $PSScriptRoot "$name.dahl"
+        $mode = if ($name -eq 'compiler') { '--compiler-source' } else { '--platform-source' }
+        $ir = Join-Path $stageDir "$name.ll"
+        Invoke-Checked $previous @('build', $source, $mode, '--emit', 'llvm', '-o', $ir)
+        $hash = (Get-FileHash -LiteralPath $ir -Algorithm SHA256).Hash
+        if ($stage -eq 3 -and $hash -ne $hashes[$name]) {
+            throw "Compiler generations disagree on $name LLVM IR."
+        }
+        $hashes[$name] = $hash
+        if ($stage -lt 3) {
+            Invoke-Checked $previous @('build', $source, $mode, '--emit', 'object', '-o', (Join-Path $stageDir "$name.o"))
+        }
     }
-    Write-Output "Stage $stage LLVM IR SHA-256 $hash"
+    if ($stage -lt 3) {
+        $native = Join-Path $stageDir 'dahlc-native.exe'
+        $arguments = @('link', '-o', $native, '--entry', 'dahl_compiler_start')
+        $arguments += 'driver', 'compiler', 'runtime', 'linker' | ForEach-Object { Join-Path $stageDir "$_.o" }
+        Invoke-Checked $previous $arguments
+        Invoke-Checked $native @('archive', '-o', (Join-Path $stageDir 'dahl-runtime.a'),
+            (Join-Path $stageDir 'runtime.o'), (Join-Path $stageDir 'startup.o'))
+        $previous = $native
+    }
 }
-
-$delivery = Join-Path $build 'dahlc-native.exe'
-$firstRuntime = Join-Path $build 'runtime-first.ll'
-$rebuiltRuntime = Join-Path $build 'runtime-rebuilt.ll'
-Invoke-Checked (Join-Path $build 'stage1.exe') @('build', $runtimeSource, '--platform-source', '--emit', 'llvm', '-o', $firstRuntime)
-Invoke-Checked $previous @('build', $runtimeSource, '--platform-source', '--emit', 'llvm', '-o', $rebuiltRuntime)
-if ((Get-FileHash $firstRuntime).Hash -ne (Get-FileHash $rebuiltRuntime).Hash) { throw 'The rebuilt compiler emitted different runtime IR' }
-Invoke-Checked $previous @('build', $runtimeSource, '--platform-source', '--emit', 'object', '-o', $runtimeObject)
-Invoke-Checked $previous @('build', $startupSource, '--platform-source', '--emit', 'object', '-o', $startupObject)
-Invoke-Checked $archiver @('rcs', $runtime, $runtimeObject, $startupObject)
-Invoke-Checked $linker @('-nostdlib', '-Wl,--entry,dahl_compiler_start', '-Wl,--subsystem,console',
-    (Join-Path $build 'stage2.o'), $hostObject, $runtimeObject, '-lshell32', '-lkernel32', '-lgcc', '-o', $delivery)
-Write-Output "Dahl runtime LLVM IR SHA-256 $((Get-FileHash $rebuiltRuntime).Hash)"
-Write-Output "Native generations 2 and 3 agreed. Rebuilt compiler at $delivery"
+foreach ($name in $sources) { Write-Output "$name LLVM IR SHA-256 $($hashes[$name])" }
+Copy-Item -LiteralPath $previous, (Join-Path (Split-Path -Parent $previous) 'dahl-runtime.a') -Destination $build -Force
+Write-Output "Generations 2 and 3 agreed. Rebuilt compiler at $(Join-Path $build 'dahlc-native.exe')"

@@ -1,0 +1,938 @@
+# Windows x64 compiler entry point, bootstrap services, and build commands.
+external def GetProcessHeap() returns pointer
+external def HeapAlloc(heap: pointer, flags: u32, size: usize) returns pointer
+external def HeapReAlloc(heap: pointer, flags: u32, memory: pointer, size: usize) returns pointer
+external def HeapFree(heap: pointer, flags: u32, memory: pointer) returns i32
+external def ExitProcess(status: u32)
+external def GetStdHandle(kind: u32) returns pointer
+external def WriteFile(handle: pointer, data: pointer, size: u32, written: pointer, overlap: pointer) returns i32
+external def ReadFile(handle: pointer, data: pointer, size: u32, received: pointer, overlap: pointer) returns i32
+external def CloseHandle(handle: pointer) returns i32
+external def CreateFileA(name: pointer, access: u32, sharing: u32, security: pointer, creation: u32, attributes: u32, templateFile: pointer) returns pointer
+external def GetFileSizeEx(handle: pointer, size: pointer) returns i32
+external def GetFullPathNameA(name: pointer, capacity: u32, path: pointer, filename: pointer) returns u32
+external def GetTempFileNameA(directory: pointer, prefix: pointer, number: u32, filename: pointer) returns u32
+external def DeleteFileA(path: pointer) returns i32
+external def GetFileAttributesA(path: pointer) returns u32
+external def GetFileAttributesExA(path: pointer, level: i32, info: pointer) returns i32
+external def GetModuleFileNameA(moduleValue: pointer, filename: pointer, size: u32) returns u32
+external def MoveFileExA(source: pointer, destination: pointer, flags: u32) returns i32
+external def GetEnvironmentVariableA(name: pointer, value: pointer, size: u32) returns u32
+external def GetCommandLineW() returns pointer
+external def CommandLineToArgvW(command: pointer, count: pointer) returns pointer
+external def WideCharToMultiByte(codePage: u32, flags: u32, input: pointer, length: i32, output: pointer, capacity: i32, fallback: pointer, used: pointer) returns i32
+external def LocalFree(memory: pointer) returns pointer
+external def CreateProcessA(app: pointer, command: pointer, procSecurity: pointer, threadSecurity: pointer, inherit: i32, flags: u32, environment: pointer, directory: pointer, startup: pointer, result: pointer) returns i32
+external def WaitForSingleObject(handle: pointer, timeout: u32) returns u32
+external def GetExitCodeProcess(handle: pointer, status: pointer) returns i32
+external def memcpy(dest: pointer, src: pointer, bytes: usize) returns pointer
+external def memset(dest: pointer, byte: i32, bytes: usize) returns pointer
+external def memcmp(a: pointer, b: pointer, bytes: usize) returns i32
+external def dahl_parse_float(source: pointer, length: usize, flags: i32, output: pointer) returns bool
+external def dahl_m0_bootstrapCompile() returns i32
+external def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryName: pointer, previous: pointer, previousSize: usize, cache: bool, report: pointer) returns pointer
+external def dahl_link_archive(inputs: pointer, sizes: pointer, count: usize, report: pointer) returns pointer
+
+constant maxPath: usize = 260
+constant pathStride: usize = 268
+constant maxPaths: usize = 4096
+constant maxSource: usize = 33554432
+constant outputCapacity: usize = 65536
+constant sourcePtr: usize = 0
+constant sourceSize: usize = 8
+constant sourceName: usize = 16
+constant targetName: usize = 24
+constant packageInput: usize = 32
+constant libraryTarget: usize = 40
+constant inputPath: usize = 48
+constant scratchPtr: usize = 56
+constant scratchSize: usize = 64
+constant outputFile: usize = 72
+constant outputMemory: usize = 80
+constant outputPending: usize = 88
+constant irTemporary: usize = 96
+constant objectTemporary: usize = 104
+constant imageTemporary: usize = 112
+constant compilerMode: usize = 120
+constant paths: usize = 128
+constant pathCount: usize = 136
+constant stateSize: usize = 144
+constant objectCacheMagic: usize = 3624079239631915076
+constant cacheLimit: usize = 33554432
+
+pure def nil() returns pointer:
+    return rawFromAddress(0usize)
+
+pure def at(p: pointer, offset: usize) returns pointer:
+    return rawOffset(p, offset)
+
+pure def ptr(p: pointer, offset: usize) returns pointer:
+    return rawPointer(at(p, offset))
+
+pure def setPtr(p: pointer, offset: usize, value: pointer):
+    rawStore(at(p, offset), value)
+
+pure def number(p: pointer, offset: usize) returns usize:
+    return rawSize(at(p, offset))
+
+pure def setNumber(p: pointer, offset: usize, value: usize):
+    rawStore(at(p, offset), value)
+
+pure def state() returns pointer:
+    return rawPointer(rawCounterBank())
+
+pure def invalidHandle() returns pointer:
+    return rawFromAddress(18446744073709551615usize)
+
+pure def z(value: text) returns pointer:
+    return rawTextPointer(value)
+
+pure def length(input: pointer) returns usize:
+    local mutable count: usize = 0
+    while rawByte(at(input, count)) != 0u8:
+        count = count + 1
+    return count
+
+pure def last(input: pointer, needle: u8) returns pointer:
+    local mutable found = nil()
+    for i in (0usize, length(input)):
+        if rawByte(at(input, i)) == needle:
+            found = at(input, i)
+    return found
+
+pure def lower(byte: u8) returns u8:
+    if byte >= 65u8 and byte <= 90u8:
+        return byte + 32u8
+    return byte
+
+pure def sameBytesFolded(a: pointer, b: pointer, size: usize) returns bool:
+    for i in (0usize, size):
+        if lower(rawByte(at(a, i))) != lower(rawByte(at(b, i))):
+            return false
+    return true
+
+def equals(a: pointer, b: text) returns bool:
+    return a != nil() and length(a) == b.byteLen() and memcmp(a, z(b), b.byteLen()) == 0
+
+def send(handle: pointer, bytes: pointer, lengthValue: usize) returns bool:
+    local written = rawStack(4)
+    local mutable cursor: usize = 0
+    while cursor < lengthValue:
+        local mutable count = lengthValue - cursor
+        if count > 1048576:
+            count = 1048576
+        if WriteFile(handle, at(bytes, cursor), rawU32(count), written, nil()) == 0 or rawWord(written) == 0u32:
+            return false
+        cursor = cursor + rawUsize(rawWord(written))
+    return true
+
+def message(handle: pointer, value: text):
+    local written = send(handle, z(value), value.byteLen())
+
+def cleanup():
+    local context = state()
+    if context == nil():
+        return
+    local output = ptr(context, outputFile)
+    if output != nil():
+        local closed = CloseHandle(output)
+    for offset in (irTemporary, imageTemporary + 1, 8usize):
+        local name = ptr(context, offset)
+        if name != nil() and rawByte(name) != 0u8:
+            local deleted = DeleteFileA(name)
+
+def fatal(reason: text):
+    local errors = GetStdHandle(4294967284u32)
+    message(errors, "dahlc-native: ")
+    message(errors, reason)
+    message(errors, "\n")
+    cleanup()
+    ExitProcess(1u32)
+
+export def dahl_link_abort():
+    cleanup()
+    ExitProcess(1u32)
+
+def allocate(size: usize) returns pointer:
+    local result = HeapAlloc(GetProcessHeap(), 8u32, size)
+    if result == nil():
+        fatal("out of compiler scratch memory")
+    return result
+
+def resize(old: pointer, size: usize) returns pointer:
+    if old == nil():
+        return allocate(size)
+    local result = HeapReAlloc(GetProcessHeap(), 8u32, old, size)
+    if result == nil():
+        fatal("out of compiler scratch memory")
+    return result
+
+def release(memory: pointer):
+    if memory != nil():
+        local freed = HeapFree(GetProcessHeap(), 0u32, memory)
+
+def integerBytes(buffer: pointer, value: i32) returns usize:
+    local mutable cursor: usize = 12
+    local mutable magnitude = rawU32(value)
+    if value < 0:
+        magnitude = wrappingSub(0u32, magnitude)
+    while true:
+        cursor = cursor - 1
+        rawStore(at(buffer, cursor), rawU8(48u32 + magnitude - (magnitude / 10u32) * 10u32))
+        magnitude = magnitude / 10u32
+        if magnitude == 0u32:
+            break
+    if value < 0:
+        cursor = cursor - 1
+        rawStore(at(buffer, cursor), 45u8)
+    return cursor
+
+def sendNumber(handle: pointer, value: i32):
+    local buffer = rawStack(12)
+    local start = integerBytes(buffer, value)
+    local sent = send(handle, at(buffer, start), 12 - start)
+
+pure def validSpan(start: i32, size: i32) returns bool:
+    local available = rawI32(number(state(), sourceSize))
+    return start >= 0 and size >= 0 and start <= available and size <= available - start
+
+export def dahl_boot_byte(index: i32) returns i32:
+    if not validSpan(index, 1):
+        return -1
+    local byte = rawByte(at(ptr(state(), sourcePtr), rawUsize(index)))
+    if byte == 255u8:
+        return -1
+    return rawI32(byte)
+
+export def dahl_boot_equal(start: i32, size: i32, needle: pointer, count: usize) returns bool:
+    return validSpan(start, size) and rawUsize(size) == count and memcmp(at(ptr(state(), sourcePtr), rawUsize(start)), needle, count) == 0
+
+export def dahl_boot_same(a: i32, b: i32, size: i32) returns bool:
+    local source = ptr(state(), sourcePtr)
+    return validSpan(a, size) and validSpan(b, size) and memcmp(at(source, rawUsize(a)), at(source, rawUsize(b)), rawUsize(size)) == 0
+
+def flush():
+    local context = state()
+    if not send(ptr(context, outputFile), ptr(context, outputMemory), number(context, outputPending)):
+        fatal("could not write LLVM IR")
+    setNumber(context, outputPending, 0)
+
+export def dahl_boot_write(bytes: pointer, size: usize) returns u8:
+    local context = state()
+    if size > outputCapacity - number(context, outputPending):
+        flush()
+    if size > outputCapacity:
+        if not send(ptr(context, outputFile), bytes, size):
+            fatal("could not write LLVM IR")
+    else:
+        local cursor = number(context, outputPending)
+        local copied = memcpy(at(ptr(context, outputMemory), cursor), bytes, size)
+        setNumber(context, outputPending, cursor + size)
+    return 0u8
+
+export def dahl_boot_number(value: i32) returns u8:
+    local buffer = rawStack(12)
+    local start = integerBytes(buffer, value)
+    return dahl_boot_write(at(buffer, start), 12 - start)
+
+export def dahl_boot_span(start: i32, size: i32) returns u8:
+    if not validSpan(start, size):
+        fatal("source span is out of range")
+    return dahl_boot_write(at(ptr(state(), sourcePtr), rawUsize(start)), rawUsize(size))
+
+def path(id: i32) returns pointer:
+    if id <= 0 or rawUsize(id) > number(state(), pathCount):
+        fatal("invalid source path handle")
+    return at(ptr(state(), paths), rawUsize(id) * pathStride)
+
+export def dahl_boot_fail(position: i32, description: pointer, size: usize) returns u8:
+    local context = state()
+    local mutable origin = 0
+    local mutable name = ptr(context, sourceName)
+    for id in (1, rawI32(number(context, pathCount)) + 1):
+        local row = path(id)
+        local start = rawI32(rawWord(at(row, maxPath)))
+        if start >= 0 and position >= start and position - start <= rawI32(rawWord(at(row, maxPath + 4))):
+            name = row
+            origin = start
+            break
+    local mutable line = 1
+    local mutable column = 1
+    for cursor in (origin, position):
+        if dahl_boot_byte(cursor) == 10:
+            line = line + 1
+            column = 1
+        else:
+            column = column + 1
+    local errors = GetStdHandle(4294967284u32)
+    local shown = send(errors, name, length(name))
+    message(errors, ":")
+    sendNumber(errors, line)
+    message(errors, ":")
+    sendNumber(errors, column)
+    message(errors, ": error: ")
+    local details = send(errors, description, size)
+    message(errors, "\n")
+    cleanup()
+    ExitProcess(1u32)
+    return 0u8
+
+export def dahl_boot_float(start: i32, size: i32, flags: i32) returns u8:
+    if not validSpan(start, size):
+        fatal("floating literal span is out of range")
+    local result = rawStack(8)
+    if not dahl_parse_float(at(ptr(state(), sourcePtr), rawUsize(start)), rawUsize(size), flags, result):
+        local diagnostic = "invalid or out-of-range floating literal"
+        return dahl_boot_fail(start, z(diagnostic), diagnostic.byteLen())
+    local mutable bits = rawSize(result)
+    local out = rawStack(18)
+    rawStore(out, 48u8)
+    rawStore(at(out, 1), 120u8)
+    for i in (17, 1, -1):
+        rawStore(at(out, rawUsize(i)), rawByte(at(z("0123456789ABCDEF"), rawAnd(bits, 15usize))))
+        bits = rawShiftRight(bits, 4)
+    return dahl_boot_write(out, 18)
+
+export def dahl_boot_get(index: i32) returns i32:
+    if index < 0:
+        fatal("scratch address is negative")
+    local context = state()
+    if rawUsize(index) >= number(context, scratchSize):
+        return 0
+    return rawI32(rawWord(at(ptr(context, scratchPtr), rawUsize(index) * 4)))
+
+export def dahl_boot_set(index: i32, value: i32) returns u8:
+    if index < 0:
+        fatal("scratch address is negative")
+    local context = state()
+    if rawUsize(index) >= number(context, scratchSize):
+        local mutable capacity = number(context, scratchSize)
+        if capacity == 0:
+            capacity = 4096
+        while rawUsize(index) >= capacity:
+            capacity = capacity * 2
+        setPtr(context, scratchPtr, resize(ptr(context, scratchPtr), capacity * 4))
+        setNumber(context, scratchSize, capacity)
+    rawStore(at(ptr(context, scratchPtr), rawUsize(index) * 4), rawU32(value))
+    return 0u8
+
+export def dahl_boot_mode() returns i32:
+    return rawI32(number(state(), compilerMode))
+
+def canonical(name: pointer, buffer: pointer, filename: pointer) returns usize:
+    local size = rawUsize(GetFullPathNameA(name, rawU32(maxPath), buffer, filename))
+    if size == 0 or size >= maxPath:
+        fatal("invalid or overlong path")
+    return size
+
+def intern(name: pointer) returns i32:
+    local context = state()
+    local absolute = rawStack(260)
+    local size = canonical(name, absolute, nil())
+    local count = number(context, pathCount)
+    for id in (1usize, count + 1):
+        local existing = path(rawI32(id))
+        if length(existing) == size and sameBytesFolded(existing, absolute, size):
+            return rawI32(id)
+    if count == maxPaths:
+        fatal("too many source paths")
+    if ptr(context, paths) == nil():
+        setPtr(context, paths, allocate((maxPaths + 1) * pathStride))
+    setNumber(context, pathCount, count + 1)
+    local row = path(rawI32(count + 1))
+    local copied = memcpy(row, absolute, size + 1)
+    rawStore(at(row, maxPath), 4294967295u32)
+    return rawI32(count + 1)
+
+def openRead(name: pointer) returns pointer:
+    return CreateFileA(name, 2147483648u32, 7u32, nil(), 3u32, 128u32, nil())
+
+def fileSize(file: pointer, maximum: usize) returns usize:
+    local size = rawStack(8)
+    if GetFileSizeEx(file, size) == 0 or rawSize(size) > maximum:
+        fatal("could not determine file size or input is too large")
+    return rawSize(size)
+
+def readBytes(file: pointer, buffer: pointer, size: usize):
+    local received = rawStack(4)
+    local mutable cursor: usize = 0
+    while cursor < size:
+        if ReadFile(file, at(buffer, cursor), rawU32(size - cursor), received, nil()) == 0 or rawWord(received) == 0u32:
+            fatal("could not read input file")
+        cursor = cursor + rawUsize(rawWord(received))
+
+def load(name: pointer, sizeSlot: pointer) returns pointer:
+    local file = openRead(name)
+    if file == invalidHandle():
+        return nil()
+    local size = fileSize(file, 268435456)
+    local bytes = allocate(size + 1)
+    readBytes(file, bytes, size)
+    local closed = CloseHandle(file)
+    rawStore(sizeSlot, size)
+    return bytes
+
+def readSource(id: i32) returns i32:
+    local row = path(id)
+    local previous = rawI32(rawWord(at(row, maxPath)))
+    if previous >= 0:
+        return previous
+    local file = openRead(row)
+    if file == invalidHandle():
+        return -1
+    local context = state()
+    local start = number(context, sourceSize)
+    local size = fileSize(file, maxSource - start - 1)
+    local next = start + size + 1
+    local bytes = resize(ptr(context, sourcePtr), next)
+    setPtr(context, sourcePtr, bytes)
+    setNumber(context, sourceSize, next)
+    readBytes(file, at(bytes, start), size)
+    for i in (start, next - 1):
+        if rawByte(at(bytes, i)) == 255u8:
+            fatal("invalid byte in UTF-8 source")
+    rawStore(at(bytes, next - 1), 255u8)
+    rawStore(at(row, maxPath), rawU32(start))
+    rawStore(at(row, maxPath + 4), rawU32(size))
+    local closed = CloseHandle(file)
+    return rawI32(start)
+
+def joinPath(id: i32, suffix: pointer, size: usize, separated: bool) returns i32:
+    local base = path(id)
+    local mutable prefix = length(base)
+    if size == 0 or prefix + size + 2 > maxPath:
+        fatal("invalid or overlong relative path")
+    local combined = rawStack(260)
+    local copied = memcpy(combined, base, prefix)
+    if separated:
+        local first = rawByte(suffix)
+        if first == 92u8 or first == 47u8:
+            fatal("expected a relative source path")
+        for i in (0usize, size):
+            local byte = rawByte(at(suffix, i))
+            if byte == 58u8 or byte == 0u8:
+                fatal("expected a relative source path")
+        if rawByte(at(combined, prefix - 1)) != 92u8:
+            rawStore(at(combined, prefix), 92u8)
+            prefix = prefix + 1
+    local added = memcpy(at(combined, prefix), suffix, size)
+    rawStore(at(combined, prefix + size), 0u8)
+    return intern(combined)
+
+export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
+    local context = state()
+    if operation == 0:
+        if number(context, packageInput) != 0:
+            return rawI32(number(context, inputPath))
+        return 0
+    if operation == 1:
+        return readSource(a)
+    if operation == 2 or operation == 6:
+        local value = rawStack(260)
+        local name = path(a)
+        local copied = memcpy(value, name, length(name) + 1)
+        local slash = last(value, 92u8)
+        if slash == nil():
+            fatal("source path has no parent")
+        if operation == 2:
+            local mutable end = slash
+            if slash == at(value, 2):
+                end = at(slash, 1)
+            rawStore(end, 0u8)
+        else:
+            local ext = last(slash, 46u8)
+            if ext != nil():
+                rawStore(ext, 0u8)
+        return intern(value)
+    if operation == 3:
+        if not validSpan(b, c):
+            fatal("path span is out of range")
+        return joinPath(a, at(ptr(context, sourcePtr), rawUsize(b)), rawUsize(c), true)
+    if operation == 4:
+        return joinPath(a, z(".dahl"), 5, false)
+    if operation == 5:
+        return joinPath(a, z("package.toml"), 12, true)
+    if operation == 7:
+        local directory = path(a)
+        local file = path(b)
+        local size = length(directory)
+        return rawI32(length(file) >= size and sameBytesFolded(directory, file, size) and (rawByte(at(directory, size - 1)) == 92u8 or rawByte(at(file, size)) == 92u8))
+    if operation == 8:
+        local target = ptr(context, targetName)
+        return rawI32(target == nil() or (validSpan(a, b) and length(target) == rawUsize(b) and memcmp(at(ptr(context, sourcePtr), rawUsize(a)), target, rawUsize(b)) == 0))
+    if operation == 9:
+        return rawI32(number(context, libraryTarget))
+    if operation == 10:
+        return rawI32(number(context, inputPath))
+    if operation == 11:
+        return rawI32(ptr(context, targetName) != nil())
+    if operation == 12:
+        return rawI32(equals(last(path(a), 46u8), ".dahl"))
+    if operation == 13:
+        setNumber(context, libraryTarget, rawUsize(a != 0))
+        return 0
+    fatal("unknown filesystem primitive")
+    return -1
+
+def tempNextTo(dest: pointer, slot: usize) returns pointer:
+    local absolute = rawStack(260)
+    local filename = rawStack(8)
+    local size = canonical(dest, absolute, filename)
+    local head = rawPointer(filename)
+    if head == nil():
+        fatal("invalid output filename")
+    rawStore(head, 0u8)
+    local temporary = allocate(maxPath)
+    setPtr(state(), slot, temporary)
+    if GetTempFileNameA(absolute, z("dhc"), 0u32, temporary) == 0u32:
+        fatal("could not create an output temporary")
+    return temporary
+
+def openWrite(name: pointer) returns pointer:
+    local file = CreateFileA(name, 1073741824u32, 0u32, nil(), 2u32, 128u32, nil())
+    if file == invalidHandle():
+        fatal("could not open output")
+    return file
+
+def publish(temporary: pointer, output: pointer):
+    if MoveFileExA(temporary, output, 9u32) == 0:
+        fatal("could not publish output")
+
+def sibling(output: pointer, suffix: text):
+    local lengthValue = rawUsize(GetModuleFileNameA(nil(), output, rawU32(maxPath)))
+    if lengthValue == 0 or lengthValue >= maxPath:
+        fatal("could not locate the compiler directory")
+    local slash = last(output, 92u8)
+    if slash == nil() or rawUsize(slash) - rawUsize(output) + suffix.byteLen() + 2 > maxPath:
+        fatal("compiler path is too long")
+    local copied = memcpy(at(slash, 1), z(suffix), suffix.byteLen() + 1)
+
+def emitCommand(args: pointer, count: usize) returns pointer:
+    local mutable bytes: usize = 1
+    for i in (0usize, count):
+        bytes = bytes + length(ptr(args, i * 8)) * 2 + 3
+    local result = allocate(bytes)
+    local mutable offset: usize = 0
+    for i in (0usize, count):
+        if i != 0:
+            rawStore(at(result, offset), 32u8)
+            offset = offset + 1
+        rawStore(at(result, offset), 34u8)
+        offset = offset + 1
+        local name = ptr(args, i * 8)
+        local mutable cursor: usize = 0
+        while rawByte(at(name, cursor)) != 0u8:
+            local mutable slashes: usize = 0
+            while rawByte(at(name, cursor)) == 92u8:
+                slashes = slashes + 1
+                cursor = cursor + 1
+            local byte = rawByte(at(name, cursor))
+            if byte == 34u8 or byte == 0u8:
+                slashes = slashes * 2
+            for slash in (0usize, slashes):
+                rawStore(at(result, offset), 92u8)
+                offset = offset + 1
+            if byte == 34u8:
+                rawStore(at(result, offset), 92u8)
+                offset = offset + 1
+            if byte != 0u8:
+                rawStore(at(result, offset), byte)
+                offset = offset + 1
+                cursor = cursor + 1
+        rawStore(at(result, offset), 34u8)
+        offset = offset + 1
+    return result
+
+def runBackend(args: pointer, count: usize):
+    local command = emitCommand(args, count)
+    local startup = rawStack(104)
+    local process = rawStack(24)
+    local zeroed = memset(startup, 0, 104)
+    rawStore(startup, 104u32)
+    local started = CreateProcessA(nil(), command, nil(), nil(), 1, 0u32, nil(), nil(), startup, process)
+    release(command)
+    if started == 0:
+        fatal("could not start LLVM code generation")
+    local status = rawStack(4)
+    local handle = rawPointer(process)
+    local finished = WaitForSingleObject(handle, 4294967295u32) == 0u32 and GetExitCodeProcess(handle, status) != 0
+    local closedThread = CloseHandle(ptr(process, 8))
+    local closedProcess = CloseHandle(handle)
+    if not finished or rawWord(status) != 0u32:
+        fatal("LLVM code generation failed")
+
+def backendPath(buffer: pointer) returns pointer:
+    local size = rawUsize(GetEnvironmentVariableA(z("DAHL_CC"), buffer, rawU32(maxPath)))
+    if size >= maxPath:
+        fatal("DAHL_CC path is too long")
+    if size != 0:
+        return buffer
+    sibling(buffer, "zig.exe")
+    if GetFileAttributesA(buffer) != 4294967295u32:
+        return buffer
+    return z("clang")
+
+def isZig(command: pointer) returns bool:
+    local mutable name = command
+    for i in (0usize, length(command)):
+        local byte = rawByte(at(command, i))
+        if byte == 47u8 or byte == 92u8:
+            name = at(command, i + 1)
+    return (length(name) == 7 and sameBytesFolded(name, z("zig.exe"), 7)) or (length(name) == 3 and sameBytesFolded(name, z("zig"), 3))
+
+def llvm(input: pointer, output: pointer, mode: pointer, optimize: u8):
+    local buffer = rawStack(260)
+    local tool = backendPath(buffer)
+    local optimization = rawStack(4)
+    local copied = memcpy(optimization, z("-O2"), 4)
+    rawStore(at(optimization, 2), optimize)
+    local args = rawStack(144)
+    setPtr(args, 0, tool)
+    if isZig(tool):
+        local mutable action = z("-emit-obj")
+        if equals(mode, "asm"):
+            action = z("-S")
+        elseif equals(mode, "optimized-llvm"):
+            action = z("-emit-llvm")
+        setPtr(args, 8, z("-cc1"))
+        setPtr(args, 16, z("-triple"))
+        setPtr(args, 24, z("x86_64-unknown-windows-gnu"))
+        setPtr(args, 32, z("-target-cpu"))
+        setPtr(args, 40, z("x86-64"))
+        setPtr(args, 48, z("-x"))
+        setPtr(args, 56, z("ir"))
+        setPtr(args, 64, optimization)
+        setPtr(args, 72, action)
+        setPtr(args, 80, input)
+        setPtr(args, 88, z("-o"))
+        setPtr(args, 96, output)
+        if optimize >= 50u8:
+            setPtr(args, 104, z("-vectorize-loops"))
+            setPtr(args, 112, z("-vectorize-slp"))
+            runBackend(args, 15)
+        else:
+            runBackend(args, 13)
+    else:
+        local mutable action = z("-c")
+        if equals(mode, "asm") or equals(mode, "optimized-llvm"):
+            action = z("-S")
+        setPtr(args, 8, z("-target"))
+        setPtr(args, 16, z("x86_64-unknown-windows-gnu"))
+        setPtr(args, 24, z("-march=x86-64"))
+        setPtr(args, 32, z("-x"))
+        setPtr(args, 40, z("ir"))
+        setPtr(args, 48, optimization)
+        setPtr(args, 56, action)
+        setPtr(args, 64, input)
+        setPtr(args, 72, z("-o"))
+        setPtr(args, 80, output)
+        if equals(mode, "optimized-llvm"):
+            setPtr(args, 88, z("-emit-llvm"))
+            runBackend(args, 12)
+        else:
+            runBackend(args, 11)
+
+def loadRequired(name: pointer, size: pointer) returns pointer:
+    local bytes = load(name, size)
+    if bytes == nil():
+        fatal("could not open object or archive input")
+    return bytes
+
+def writeArtifact(output: pointer, bytes: pointer, size: usize):
+    local temporary = tempNextTo(output, imageTemporary)
+    local file = openWrite(temporary)
+    setPtr(state(), outputFile, file)
+    local ok = send(file, bytes, size)
+    local closed = CloseHandle(file)
+    setPtr(state(), outputFile, nil())
+    if not ok or closed == 0:
+        fatal("could not write output")
+    publish(temporary, output)
+
+def cacheEnabled() returns bool:
+    local value = rawStack(8)
+    return GetEnvironmentVariableA(z("DAHL_CACHE"), value, 8u32) != 1u32 or rawByte(value) != 48u8
+
+def cachePath(output: pointer, suffix: text) returns pointer:
+    local size = length(output)
+    local path = allocate(size + suffix.byteLen() + 1)
+    local name = memcpy(path, output, size)
+    local extension = memcpy(at(path, size), z(suffix), suffix.byteLen() + 1)
+    return path
+
+def loadCache(name: pointer, sizeSlot: pointer) returns pointer:
+    rawStore(sizeSlot, 0usize)
+    local file = openRead(name)
+    if file == invalidHandle():
+        return nil()
+    local size = rawStack(8)
+    if GetFileSizeEx(file, size) == 0 or rawSize(size) > cacheLimit or rawSize(size) == 0:
+        local closed = CloseHandle(file)
+        return nil()
+    local count = rawSize(size)
+    local bytes = allocate(count)
+    local received = rawStack(4)
+    local ok = ReadFile(file, bytes, rawU32(count), received, nil()) != 0 and rawUsize(rawWord(received)) == count
+    local closed = CloseHandle(file)
+    if not ok:
+        release(bytes)
+        return nil()
+    rawStore(sizeSlot, count)
+    return bytes
+
+def saveCache(path: pointer, bytes: pointer, size: usize):
+    local temporary = tempNextTo(path, imageTemporary)
+    local file = CreateFileA(temporary, 1073741824u32, 0u32, nil(), 2u32, 128u32, nil())
+    if file == invalidHandle():
+        local removed = DeleteFileA(temporary)
+        return
+    local ok = send(file, bytes, size)
+    local closed = CloseHandle(file)
+    if ok and closed != 0:
+        local moved = MoveFileExA(temporary, path, 1u32)
+    local removed = DeleteFileA(temporary)
+
+def traceLink(report: pointer):
+    local enabled = rawStack(8)
+    if GetEnvironmentVariableA(z("DAHL_LINK_TRACE"), enabled, 8u32) != 1u32 or rawByte(enabled) != 49u8:
+        return
+    local errors = GetStdHandle(4294967284u32)
+    message(errors, "dahl linker reused ")
+    sendNumber(errors, rawI32(number(report, 24)))
+    message(errors, "/")
+    sendNumber(errors, rawI32(number(report, 32)))
+    message(errors, " objects\n")
+
+def assembleLoaded(output: pointer, inputs: pointer, sizes: pointer, count: usize, entry: pointer):
+    local report = rawStack(40)
+    local zeroed = memset(report, 0, 40)
+    if entry == nil():
+        local library = dahl_link_archive(inputs, sizes, count, report)
+        writeArtifact(output, library, rawSize(report))
+        return
+    local cacheBytes = rawStack(8)
+    rawStore(cacheBytes, 0usize)
+    local mutable previous = nil()
+    local mutable path = nil()
+    if cacheEnabled() and length(output) + 12 < maxPath:
+        path = cachePath(output, ".dahl-link")
+        previous = loadCache(path, cacheBytes)
+    local image = dahl_link_image(inputs, sizes, count, entry, previous, rawSize(cacheBytes), path != nil(), report)
+    writeArtifact(output, image, rawSize(report))
+    if path != nil() and ptr(report, 8) != nil():
+        saveCache(path, ptr(report, 8), number(report, 16))
+    traceLink(report)
+
+def assemble(output: pointer, inputFiles: pointer, count: usize, entry: pointer):
+    local inputs = allocate(count * 8)
+    local sizes = allocate(count * 8)
+    for i in (0usize, count):
+        setPtr(inputs, i * 8, loadRequired(ptr(inputFiles, i * 8), at(sizes, i * 8)))
+    assembleLoaded(output, inputs, sizes, count, entry)
+
+pure def objectDigest(bytes: pointer, size: usize) returns usize:
+    local mutable hash: usize = 14695981039346656037
+    for i in (0usize, size):
+        hash = wrappingMul(wrappingAdd(hash, rawUsize(rawByte(at(bytes, i)))), 1099511628211usize)
+    return hash
+
+def emitNative(ir: pointer, destination: pointer, optimization: u8):
+    local inputs = rawStack(16)
+    local sizes = rawStack(16)
+    local cacheInfo = rawStack(36)
+    local pathBuffer = rawStack(260)
+    local backend = backendPath(pathBuffer)
+    local objectSize = at(sizes, 8)
+    local mutable object = nil()
+    local mutable key = nil()
+    local mutable cache = nil()
+    local mutable createCache = false
+    local mutable keySize: usize = 0
+    if cacheEnabled() and length(destination) + 14 < maxPath and GetFileAttributesExA(backend, 0, cacheInfo) != 0:
+        cache = cachePath(destination, ".dahl-object")
+        local irSize = rawStack(8)
+        local source = loadRequired(ir, irSize)
+        local toolSize = length(backend)
+        keySize = 48 + toolSize + rawSize(irSize)
+        if keySize <= cacheLimit:
+            key = allocate(keySize)
+            rawStore(key, objectCacheMagic)
+            setNumber(key, 8, rawUsize(optimization))
+            setNumber(key, 16, number(cacheInfo, 20))
+            setNumber(key, 24, number(cacheInfo, 28))
+            setNumber(key, 32, toolSize)
+            setNumber(key, 40, rawSize(irSize))
+            local copiedTool = memcpy(at(key, 48), backend, toolSize)
+            local copiedIR = memcpy(at(key, 48 + toolSize), source, rawSize(irSize))
+            local bytes = rawStack(8)
+            local previous = loadCache(cache, bytes)
+            if previous != nil() and rawSize(bytes) >= keySize + 16 and memcmp(key, previous, keySize) == 0:
+                local count = number(previous, keySize)
+                local payload = at(previous, keySize + 16)
+                if count == rawSize(bytes) - keySize - 16 and number(previous, keySize + 8) == objectDigest(payload, count):
+                    object = payload
+                    rawStore(objectSize, count)
+            createCache = object == nil()
+    if object == nil():
+        local objectFile = tempNextTo(destination, objectTemporary)
+        llvm(ir, objectFile, z("object"), optimization)
+        object = loadRequired(objectFile, objectSize)
+    if number(state(), libraryTarget) != 0:
+        setPtr(inputs, 0, object)
+        setNumber(sizes, 0, rawSize(objectSize))
+        assembleLoaded(destination, inputs, sizes, 1, nil())
+    else:
+        local runtime = rawStack(260)
+        sibling(runtime, "dahl-runtime.a")
+        setPtr(inputs, 0, loadRequired(runtime, sizes))
+        setPtr(inputs, 8, object)
+        assembleLoaded(destination, inputs, sizes, 2, z("dahl_program_start"))
+    if createCache and keySize + 16 + rawSize(objectSize) <= cacheLimit:
+        local count = rawSize(objectSize)
+        local bytes = allocate(keySize + 16 + count)
+        local copiedKey = memcpy(bytes, key, keySize)
+        setNumber(bytes, keySize, count)
+        setNumber(bytes, keySize + 8, objectDigest(object, count))
+        local copiedObject = memcpy(at(bytes, keySize + 16), object, count)
+        saveCache(cache, bytes, keySize + 16 + count)
+
+def usage(handle: pointer):
+    message(handle, "usage: dahlc-native build SOURCE.dahl|PACKAGE -o FILE [--target NAME|--library] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
+    message(handle, "       dahlc-native link -o FILE --entry SYMBOL OBJECT|ARCHIVE ...\n")
+    message(handle, "       dahlc-native archive -o FILE OBJECT ...\n")
+
+def linkCommand(argc: usize, args: pointer, library: bool) returns i32:
+    local files = allocate(argc * 8)
+    local mutable count: usize = 0
+    local mutable output = nil()
+    local mutable entry = nil()
+    local mutable i: usize = 2
+    while i < argc:
+        local argument = ptr(args, i * 8)
+        if equals(argument, "-o") and i + 1 < argc:
+            i = i + 1
+            output = ptr(args, i * 8)
+        elseif not library and equals(argument, "--entry") and i + 1 < argc:
+            i = i + 1
+            entry = ptr(args, i * 8)
+        else:
+            setPtr(files, count * 8, argument)
+            count = count + 1
+        i = i + 1
+    if count == 0 or output == nil() or (not library and entry == nil()):
+        usage(GetStdHandle(4294967284u32))
+        return 1
+    assemble(output, files, count, entry)
+    return 0
+
+def build(argc: usize, args: pointer) returns i32:
+    local context = state()
+    local source = ptr(args, 16)
+    setPtr(context, sourceName, source)
+    local suffix = last(source, 46u8)
+    local attributes = GetFileAttributesA(source)
+    local directory = attributes != 4294967295u32 and rawAnd(rawUsize(attributes), 16usize) != 0
+    local package = directory or equals(suffix, ".toml")
+    setNumber(context, packageInput, rawUsize(package))
+    if not package and not equals(suffix, ".dahl"):
+        fatal("expected a .dahl source file or package")
+    local mutable destination = nil()
+    local mutable mode = z("native")
+    local mutable optimization = 50u8
+    local mutable i: usize = 3
+    while i < argc:
+        local argument = ptr(args, i * 8)
+        if equals(argument, "--compiler-source"):
+            setNumber(context, compilerMode, 1)
+        elseif equals(argument, "--platform-source"):
+            setNumber(context, compilerMode, 2)
+        elseif equals(argument, "--library"):
+            setNumber(context, libraryTarget, 1)
+        elseif equals(argument, "--target") and i + 1 < argc:
+            i = i + 1
+            setPtr(context, targetName, ptr(args, i * 8))
+        elseif equals(argument, "-o") and i + 1 < argc:
+            i = i + 1
+            destination = ptr(args, i * 8)
+        elseif equals(argument, "--emit") and i + 1 < argc:
+            i = i + 1
+            mode = ptr(args, i * 8)
+        elseif equals(argument, "--opt") and i + 1 < argc:
+            i = i + 1
+            local flag = ptr(args, i * 8)
+            optimization = rawByte(flag)
+            if length(flag) != 1 or optimization < 48u8 or optimization > 51u8:
+                fatal("expected an optimization level from 0 to 3")
+        else:
+            usage(GetStdHandle(4294967284u32))
+            return 1
+        i = i + 1
+    local direct = equals(mode, "llvm")
+    local native = equals(mode, "native")
+    if destination == nil() or (not direct and not native and not equals(mode, "object") and not equals(mode, "asm") and not equals(mode, "optimized-llvm")):
+        fatal("expected an output file and a valid emission mode")
+    if number(context, compilerMode) != 0 and native:
+        fatal("compile platform or compiler source to an object")
+    if ptr(context, targetName) != nil() and (not package or number(context, libraryTarget) != 0):
+        fatal("select a package executable or library")
+    local mutable sourceId = intern(source)
+    if directory:
+        sourceId = dahl_boot_file(5, sourceId, 0, 0)
+    setNumber(context, inputPath, rawUsize(sourceId))
+    if readSource(sourceId) < 0:
+        fatal("could not open input")
+    local ir = tempNextTo(destination, irTemporary)
+    local file = openWrite(ir)
+    setPtr(context, outputFile, file)
+    local status = dahl_m0_bootstrapCompile()
+    flush()
+    local closed = CloseHandle(file)
+    setPtr(context, outputFile, nil())
+    if status != 0 or closed == 0:
+        return 1
+    if direct:
+        publish(ir, destination)
+    elseif native:
+        emitNative(ir, destination, optimization)
+    else:
+        local binary = tempNextTo(destination, imageTemporary)
+        llvm(ir, binary, mode, optimization)
+        publish(binary, destination)
+    return 0
+
+export def dahl_compiler_start():
+    local context = allocate(stateSize)
+    rawStore(rawCounterBank(), context)
+    setPtr(context, outputMemory, allocate(outputCapacity))
+    local count = rawStack(4)
+    local wide = CommandLineToArgvW(GetCommandLineW(), count)
+    if wide == nil():
+        fatal("could not read command line")
+    local argc = rawUsize(rawWord(count))
+    local args = allocate(argc * 8)
+    for i in (0usize, argc):
+        local arg = ptr(wide, i * 8)
+        local size = WideCharToMultiByte(0u32, 0u32, arg, -1, nil(), 0, nil(), nil())
+        if size <= 0:
+            fatal("could not decode command line")
+        local decoded = allocate(rawUsize(size))
+        if WideCharToMultiByte(0u32, 0u32, arg, -1, decoded, size, nil(), nil()) != size:
+            fatal("could not decode command line")
+        setPtr(args, i * 8, decoded)
+    local released = LocalFree(wide)
+    local mutable status = 1
+    if argc >= 2:
+        local command = ptr(args, 8)
+        if equals(command, "--help") and argc == 2:
+            usage(GetStdHandle(4294967285u32))
+            status = 0
+        elseif equals(command, "build") and argc >= 5:
+            status = build(argc, args)
+        elseif equals(command, "link") or equals(command, "archive"):
+            status = linkCommand(argc, args, equals(command, "archive"))
+        else:
+            usage(GetStdHandle(4294967284u32))
+    else:
+        usage(GetStdHandle(4294967284u32))
+    cleanup()
+    ExitProcess(rawU32(status))

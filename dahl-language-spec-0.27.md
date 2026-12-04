@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.26**
+**Draft specification 0.27**
 
 ## 1. Purpose and scope
 
@@ -582,12 +582,18 @@ An implementation may generate machine code directly or use a native backend suc
 
 ### Windows x64 distribution
 
-The Windows x64 release provides a portable ZIP with the compiler, Dahl runtime, LLVM tools, Windows import archives, and PowerShell launch and update commands. The launcher uses the bundled toolchain to turn the compiler's IR into native programs and library archives. A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` from PowerShell or add its `bin` directory to `PATH`.
+The Windows x64 release provides a portable ZIP with the compiler, Dahl runtime, an LLVM code generator, and PowerShell launch and update commands. The compiler, Windows driver, startup, runtime, and linker are written in Dahl. LLVM lowers IR to Windows x64 COFF objects. Dahl's in-process linker resolves those objects against the Dahl runtime and emits a PE32+ executable or a static archive. It constructs Windows DLL imports from built-in declarations. Linking requires no installed linker, Windows SDK, or C runtime.
+
+The incremental linker may reuse relocated sections from an earlier build when the input bytes, section addresses, and resolved external addresses match. A build may also reuse a compiled object when its generated IR, optimization level, and LLVM backend identity match. Cache reuse and cache invalidation must produce the same executable bytes as a clean link from the same objects. Changes to other source in an executable's package may still require LLVM to regenerate that package's object.
+
+A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` from PowerShell or add its `bin` directory to `PATH`.
 
 `updatedahl.ps1` checks the latest published release and verifies the SHA-256 of each downloaded ZIP before extraction. It reuses a complete local cache for the toolchain ID recorded in the new release and downloads a toolchain only when that ID is absent or incomplete. It builds and runs a sample before switching the active release. The installation path, `PATH` entry, and project files remain in place.
 
 | Case | Required outcome |
 |---|---|
+| Build a Windows x64 executable with the portable distribution on a path containing only Windows system tools | Dahl emits COFF with the bundled code generator and produces a runnable PE32+ executable with its own linker. |
+| Change a function body while reusing a previously linked runtime | A cached build and a clean build produce identical executable bytes from the same objects. |
 | Build `cavern` against the `gameMath` example | Its public imports resolve, and `main` returns `0`. |
 | Let executable `main` reach the end of its body with or without an explicit `returns i32` | Normal cleanup runs, and the process exits with status `0`. |
 | Execute `return 0` or `return 1` in `main` | The process exits with the specified status after normal cleanup. |

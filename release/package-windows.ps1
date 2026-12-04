@@ -111,6 +111,8 @@ try {
     $null = [IO.Directory]::CreateDirectory($versionDir)
     $null = [IO.Directory]::CreateDirectory($launchers)
     [IO.Compression.ZipFile]::ExtractToDirectory($toolchainZip, $bundledToolchain)
+    # The separate archive retains these two files for the 0.26 updater.
+    Remove-Item -LiteralPath (Join-Path $bundledToolchain 'kernel32.lib'), (Join-Path $bundledToolchain 'kernelbase.lib')
     Copy-Item -Path (Join-Path $app '*') -Destination $versionDir
     Copy-Item -LiteralPath (Join-Path $scripts 'dahl.ps1') -Destination $launchers
     Copy-Item -LiteralPath (Join-Path $scripts 'updatedahl.ps1'), (Join-Path $scripts 'README.txt') -Destination $full

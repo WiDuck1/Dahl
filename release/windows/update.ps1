@@ -27,9 +27,7 @@ function Receive-Archive($Release, [string]$Name, [string]$Stage) {
 function Test-Toolchain([string]$Directory, [string]$Id) {
     $marker = Join-Path $Directory 'toolchain.txt'
     return ([IO.File]::Exists($marker) -and [IO.File]::ReadAllText($marker).Trim() -ceq $Id -and
-        [IO.File]::Exists((Join-Path $Directory 'zig.exe')) -and
-        [IO.File]::Exists((Join-Path $Directory 'kernel32.lib')) -and
-        [IO.File]::Exists((Join-Path $Directory 'kernelbase.lib')))
+        [IO.File]::Exists((Join-Path $Directory 'zig.exe')))
 }
 
 function Read-Manifest([string]$Directory, [string]$Version) {

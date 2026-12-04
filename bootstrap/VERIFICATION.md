@@ -2,17 +2,30 @@
 
 ## Windows runtime and executable dependencies
 
-`runtime.dahl` supplies memory operations, allocation, UTF-8 processing, numeric formatting and parsing, arena reservations, threading, locking, worker queues, and cooperative task scheduling. `startup.dahl` provides the Windows executable entry point. The build links with `-nostdlib` and selects the PE entry point explicitly. The compiler's command-line and file driver remains freestanding C. [Runtime source](runtime.dahl) · [Startup source](startup.dahl) · [Compiler driver](host.c)
+`runtime.dahl` supplies memory operations, allocation, UTF-8 processing, numeric formatting and parsing, arena reservations, threading, locking, worker queues, and cooperative task scheduling. `startup.dahl` provides the Windows executable entry point. The driver and linker run inside the compiler, which creates PE import tables from built-in Windows API declarations. [Runtime source](runtime.dahl) · [Startup source](startup.dahl) · [Compiler driver](driver.dahl) · [Linker](linker.dahl)
 
 GNU `objdump` showed only `KERNEL32.dll` and `SHELL32.dll` in the compiler's PE import table. The 28 example builds, the two builds of the stock API harness, and the audited executables imported only `KERNEL32.dll`. No build in that set imported a CRT DLL or an `api-ms-win-crt-*` contract. [PE import checks](evidence/migration.txt)
 
 ## Self-hosting
 
-Three compiler generations emitted 1,449,005 identical bytes of LLVM IR for `compiler.dahl`. The SHA-256 was `3c3d62df10a58405a57ba500bdc64954a71e8a70dd0a96526eca960bbeee7cf3`. Successive compilers also emitted identical runtime IR with SHA-256 `6c3eb50f3e492bd91e7b256e3dc16340929d63ae05b44ccabee636d356896c5c`. The shipped executable uses the stage 2 compiler object. [Bootstrap log](evidence/bootstrap.txt)
+The 0.27 bootstrap used the in-process linker to produce two successive compiler executables. They matched byte-for-byte. The last two generations emitted byte-identical LLVM IR for the front end, driver, linker, runtime, and startup. This ran with only Windows system directories on `PATH` and `DAHL_CC` pointing to the LLVM code generator.
 
 ```powershell
 .\bootstrap\rebuild.ps1 -WorkDir build\native-bootstrap
 ```
+
+## Incremental linking
+
+A clean build of a small printing program linked three objects. Rebuilding it to the same path reused all three. Changing the printed integer reused two objects, and the result matched a cache-disabled build byte-for-byte. Replacing both cache files with invalid data recovered the same executable. A separate object containing a global function pointer produced a `DIR64` base relocation and ran successfully. A malformed COFF input was rejected before replacing the previous executable.
+
+On the Windows x64 development machine, the following elapsed times are medians of 17 builds per case through the portable PowerShell launcher, using Zig 0.15.2 for LLVM. The changed fixture replaced one three-digit print argument on each build. Each measurement includes compilation and linking. The unchanged fixture followed an initial warm-up build.
+
+| Build of the same small program | Dahl 0.26 | Dahl 0.27 |
+| --- | ---: | ---: |
+| One integer changed | 337.9 ms | 165.7 ms |
+| Generated IR unchanged | 307.6 ms | 62.1 ms |
+
+The portable package test checks that a changed build executes the new code and produces the same bytes with caching enabled or disabled. [Portable package test](../release/test-windows.ps1)
 
 ## Language features migrated to Dahl
 

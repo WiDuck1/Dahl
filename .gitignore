@@ -4,5 +4,7 @@
 *.exe
 *.a
 *.zip
+*.dahl-link
+*.dahl-object
 !/bin/dahlc-native.exe
 !/bin/dahl-runtime.a

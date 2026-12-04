@@ -64,10 +64,12 @@ function Invoke-RejectedUpdate {
 
 $oldPath = $env:PATH
 $oldCC = $env:DAHL_CC
+$oldCache = $env:DAHL_CACHE
 try {
     [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $release 'dahl-windows-x64.zip'), $install)
     $env:PATH = "$(Join-Path $install 'bin');$env:SystemRoot\System32;$env:SystemRoot"
     $env:DAHL_CC = 'does-not-exist.exe'
+    $env:DAHL_CACHE = '1'
     $original = [IO.File]::ReadAllText((Join-Path $install '.dahl\active.txt')).Trim()
     $parts = [version]$original
     $first = "$($parts.Major).$($parts.Minor).$($parts.Build + 1)"
@@ -87,6 +89,19 @@ try {
         Assert ($LASTEXITCODE -eq 0) "Building with --emit $mode failed."
     }
     Assert ((& $exe) -ceq 'Health: 70') 'The portable Hello World gave unexpected output.'
+    $edit = Join-Path $work 'incremental.dahl'
+    $linked = Join-Path $work 'incremental.exe'
+    $clean = Join-Path $work 'clean.exe'
+    Copy-Item -LiteralPath $sample -Destination $edit
+    dahl build $edit -o $linked
+    Assert ($LASTEXITCODE -eq 0) 'The initial incremental fixture failed.'
+    [IO.File]::WriteAllText($edit, [IO.File]::ReadAllText($edit).Replace('Health:', 'Points:'))
+    dahl build $edit -o $linked
+    Assert ($LASTEXITCODE -eq 0 -and (& $linked) -ceq 'Points: 70') 'The incremental build used stale code.'
+    $env:DAHL_CACHE = '0'
+    dahl build $edit -o $clean
+    Assert ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $linked).Hash -eq (Get-FileHash -LiteralPath $clean).Hash) 'The incremental and clean builds differ.'
+    $env:DAHL_CACHE = '1'
     $package = Join-Path $install 'examples\packages\cavern'
     dahl build $package --target cavern -o (Join-Path $work 'cavern.exe')
     Assert ($LASTEXITCODE -eq 0) 'The portable compiler could not build a package executable.'
@@ -141,4 +156,5 @@ try {
 } finally {
     $env:PATH = $oldPath
     $env:DAHL_CC = $oldCC
+    $env:DAHL_CACHE = $oldCache
 }
