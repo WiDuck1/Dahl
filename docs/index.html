@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.23 language book. Learn the syntax, loops, tuples, ownership, concurrency, and native toolchain.">
+  <meta name="description" content="The Dahl 0.24 language book. Learn the syntax, formatted strings, numeric literals, ownership, concurrency, and native toolchain.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.23</title>
+  <title>The Dahl book — Documentation for draft 0.24</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -23,7 +23,7 @@
   <main class="shell">
     <header class="doc-masthead">
       <div>
-        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.23 draft</a>
+        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.24 draft</a>
         <h1>The Dahl book</h1>
         <p>A guide to writing Dahl and understanding how its native compiler checks and builds your code.</p>
       </div>
@@ -90,7 +90,7 @@ pure def bonus(score: u32) returns u32:
     This adjustment applies to every score.
     ##
     return score + ## fixed bonus ## 5</code></pre></div>
-          <p>Comment-only lines do not affect indentation. Code can resume after a closing <code>##</code> on the same line, and newlines still follow normal statement rules. When updating older Dahl source, replace <code>--</code> comments with <code>#</code>.</p>
+          <p>Comment-only lines do not affect indentation. Code can resume after a closing <code>##</code> on the same line, and newlines still follow normal statement rules.</p>
           <h3 id="for-loops"><a href="#for-loops">For loops</a></h3>
           <p><code>for index in start..stop:</code> visits integers from <code>start</code> up to, and excluding, <code>stop</code>. Dahl evaluates the bounds once from left to right. An empty or reversed range runs zero times. The iteration binding is immutable and local to the body.</p>
           <div class="code-block"><div class="code-header"><span>loops.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="loops">pure def total(first: u32, stop: u32) returns u32:
@@ -112,7 +112,7 @@ pure def totalSlice(values: slice&lt;u32&gt;) returns u32:
           <div class="table-wrap">
             <table><thead><tr><th scope="col">Type</th><th scope="col">Use</th></tr></thead><tbody>
               <tr><td><code>bool</code>, <code>unit</code></td><td>Conditions and functions without a result value.</td></tr>
-              <tr><td><code>i32</code>, <code>u8</code>, <code>u32</code>, <code>usize</code></td><td>Fixed-width integers and an unsigned index type with the target’s pointer width.</td></tr>
+              <tr><td><code>i8</code>, <code>i32</code>, <code>u8</code>, <code>u32</code>, <code>usize</code></td><td>Fixed-width integers and an unsigned index type with the target’s pointer width.</td></tr>
               <tr><td><code>f32</code>, <code>f64</code></td><td>IEEE 754 single-precision and double-precision numbers.</td></tr>
               <tr><td><code>record</code>, <code>enum</code></td><td>Named fields and tagged alternatives with optional payloads.</td></tr>
               <tr><td><code>(u32, bool)</code></td><td>A tuple with two ordered elements.</td></tr>
@@ -121,8 +121,15 @@ pure def totalSlice(values: slice&lt;u32&gt;) returns u32:
             </tbody></table>
           </div>
           <h3 id="inference"><a href="#inference">Inference and arithmetic</a></h3>
-          <p>Parameter and result types can be omitted when the body determines them. Outside the executable entry point, a function returning a value must return one on every path that exits normally. An unconstrained integer literal defaults to <code>i32</code>, and a decimal defaults to <code>f64</code>. Use suffixes such as <code>10u32</code> or <code>0.5f32</code> to fix a literal’s type. A recursive group whose signatures cannot be resolved needs annotations.</p>
+          <p>Parameter and result types can be omitted when the body determines them. Outside the executable entry point, a function returning a value must return one on every path that exits normally. An unconstrained integer literal defaults to <code>i32</code>, and a decimal defaults to <code>f64</code>. A recursive group whose signatures cannot be resolved needs annotations.</p>
           <p>Ordinary integer arithmetic traps on overflow or division by zero. Use <code>wrappingAdd</code>, <code>wrappingSub</code>, or <code>wrappingMul</code> when wraparound is intentional. Indexing also checks bounds.</p>
+          <h3 id="numeric-literals"><a href="#numeric-literals">Typed numeric literals</a></h3>
+          <p><code>10: u32</code>, <code>10:u32</code>, and <code>10u32</code> all produce the same value and type. The annotation applies to the literal on its left. It works with arithmetic, range endpoints, and negative literals such as <code>-128: i8</code>.</p>
+          <div class="code-block"><div class="code-header"><span>literals.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="numeric-literals">pure def offset(count: u32) returns u32:
+    if count == 10: u32:
+        return count + 2: u32
+    return 0u32</code></pre></div>
+          <p>In the <code>if</code> header, the first colon types the literal and the second opens the block. Use parentheses such as <code>(10: u32)</code> to mark the annotation explicitly.</p>
           <h3 id="tuples"><a href="#tuples">Tuples</a></h3>
           <p>A tuple groups one to eight values with a fixed layout. Write <code>(x, y)</code> to construct a pair, <code>(x,)</code> for one element, and <code>position.0</code> to select the first element. Tuple elements evaluate left to right. A <code>local (x, y)</code> declaration binds its elements in order.</p>
           <div class="code-block"><div class="code-header"><span>tuples.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="tuples">pure def spawnPoint() returns (f32, f32):
@@ -161,6 +168,17 @@ pure def remaining(resultValue: hitResult) returns u32:
             <li><code>bytes()</code> returns a shared <code>slice&lt;u8&gt;</code>. <code>sliceBytes(start, stop)</code> returns an <code>option&lt;text&gt;</code> and rejects offsets inside a UTF-8 sequence or outside the view.</li>
             <li><code>string.tryCopy(heap, source)</code>, <code>string.tryConcat(heap, left, right)</code>, and <code>string.tryFromUtf8(heap, bytes)</code> allocate owned strings and report failure through <code>result</code>. UTF-8 validation precedes the allocation.</li>
           </ul>
+          <h3 id="formatted-strings"><a href="#formatted-strings">Formatted strings</a></h3>
+          <p><code>f"..."</code> builds an owned <code>string</code>. Each <code>{expression}</code> is evaluated once, in order, using the same text representation as <code>print</code>. Use <code>.Nf</code> for a fixed number of decimal places. It rounds ties to even, pads with zeros, and writes no decimal point for <code>.0f</code>. Use <code>{{</code> and <code>}}</code> to put literal braces in the output.</p>
+          <div class="code-block"><div class="code-header"><span>formatting.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="formatted-strings">def describe(number: f64) returns string uses heap:
+    return f"Value: {number:.2f}"
+
+def showValue():
+    local message = describe(3.14159: f64)
+    print(message)                         # Value: 3.14
+    print(f"{{{(3.14159: f64):.2f}}}")      # {3.14}
+    print(f"{(10: u32)}")                   # 10</code></pre></div>
+          <p>The outermost colon in a replacement field starts the format. Use <code>{(10: u32)}</code> to type a literal inside the field. Formatted strings use <code>heap</code> to build their result.</p>
           <h3 id="printing"><a href="#printing">Printing</a></h3>
           <p><code>print</code> writes text, strings, Booleans, and numbers separated by ASCII spaces and followed by a line feed. It uses <code>io</code> and <code>blocking</code>. The print primitive performs no heap allocation or free.</p>
         </section>
@@ -280,14 +298,14 @@ math = { path = "../gameMath" }</code></pre></div>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahlc-native.exe build bootstrap\examples\kernels.dahl --emit llvm -o kernels.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler can rebuild the Dahl front end, runtime, and startup. The bootstrap uses the existing compiler as a seed and checks that successive generations emit identical IR. The benchmark report compares native code with C, C++, and Rust, including range iteration, slice iteration, and tuple destructuring.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/c16b56cd2e7d0ed4873560bb62a4e30b0b6e8595/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/c16b56cd2e7d0ed4873560bb62a4e30b0b6e8595/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/c16b56cd2e7d0ed4873560bb62a4e30b0b6e8595/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.23.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/dahl-language-spec-0.23.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.24.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/c16b56cd2e7d0ed4873560bb62a4e30b0b6e8595/dahl-language-spec-0.24.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>

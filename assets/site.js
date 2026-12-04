@@ -1,8 +1,8 @@
 "use strict";
 
 const keywords = new Set("and as async await borrow break case constant continue def else elseif enum export false for if import in internal lambda local match module move mutable not or pass pure record ref return returns scope true uses while with".split(" "));
-const types = new Set("array bool f32 f64 i32 mutableSlice option result slice string text u32 u8 unit usize".split(" "));
-const dahlToken = /##[\s\S]*?(?:##|$)|#[^\r\n]*|"(?:[^"\\]|\\.)*"|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:usize|u32|i32|u8|f32|f64)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b/g;
+const types = new Set("array bool f32 f64 i8 i32 mutableSlice option result slice string text u32 u8 unit usize".split(" "));
+const dahlToken = /##[\s\S]*?(?:##|$)|#[^\r\n]*|(?:\bf)?"(?:[^"\\]|\\.)*"|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:usize|u32|i32|i8|u8|f32|f64)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b/g;
 
 for (const code of document.querySelectorAll(".language-dahl")) {
   const source = code.textContent;
@@ -13,7 +13,7 @@ for (const code of document.querySelectorAll(".language-dahl")) {
     const value = token[0];
     let kind = "";
     if (value.startsWith("#")) kind = "comment";
-    else if (value.startsWith('"')) kind = "string";
+    else if (value.startsWith('"') || value.startsWith('f"')) kind = "string";
     else if (/^\d/.test(value)) kind = "number";
     else if (keywords.has(value)) kind = "keyword";
     else if (types.has(value)) kind = "type";
