@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.22 language book. Learn the syntax, loops, tuples, ownership, concurrency, and native toolchain.">
+  <meta name="description" content="The Dahl 0.23 language book. Learn the syntax, loops, tuples, ownership, concurrency, and native toolchain.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.22</title>
+  <title>The Dahl book — Documentation for draft 0.23</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -23,7 +23,7 @@
   <main class="shell">
     <header class="doc-masthead">
       <div>
-        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.22 draft</a>
+        <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.23 draft</a>
         <h1>The Dahl book</h1>
         <p>A guide to writing Dahl and understanding how its native compiler checks and builds your code.</p>
       </div>
@@ -74,7 +74,7 @@
 
         <section class="doc-section" id="syntax">
           <h2><a href="#syntax">Syntax and control flow</a></h2>
-          <p>Dahl source is UTF-8 with a <code>.dahl</code> extension. Use spaces for indentation. A block header ends in a colon, and <code>--</code> starts a line comment. A line break inside parentheses, brackets, or braces is whitespace.</p>
+          <p>Dahl source is UTF-8 with a <code>.dahl</code> extension. Use spaces for indentation. A block header ends in a colon. A line break inside parentheses, brackets, or braces is whitespace.</p>
           <p>A <code>local</code> binding is immutable unless declared <code>local mutable</code>. Use <code>if</code>, <code>elseif</code>, and <code>else</code> for branches. A <code>while</code> loop requires a Boolean condition. Both kinds of loop support <code>break</code> and <code>continue</code>.</p>
           <div class="code-block"><div class="code-header"><span>control.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="control">pure def countDown(start: u32) returns u32:
     local mutable left = start
@@ -82,6 +82,15 @@
         left = left - 1
     return left</code></pre></div>
           <p>Arguments and record fields evaluate from left to right. <code>and</code> and <code>or</code> short-circuit. <code>scope:</code> introduces a nested lifetime, and <code>pass</code> fills an intentionally empty block.</p>
+          <h3 id="comments"><a href="#comments">Comments</a></h3>
+          <p>Use <code>#</code> for a comment through the end of the line. Use <code>##</code> to open and close a block comment. Blocks can span several lines, and the next <code>##</code> closes the block. Hashes inside quoted text are part of the text.</p>
+          <div class="code-block"><div class="code-header"><span>comments.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comments"># Grant a fixed bonus to this score.
+pure def bonus(score: u32) returns u32:
+    ##
+    This adjustment applies to every score.
+    ##
+    return score + ## fixed bonus ## 5</code></pre></div>
+          <p>Comment-only lines do not affect indentation. Code can resume after a closing <code>##</code> on the same line, and newlines still follow normal statement rules. When updating older Dahl source, replace <code>--</code> comments with <code>#</code>.</p>
           <h3 id="for-loops"><a href="#for-loops">For loops</a></h3>
           <p><code>for index in start..stop:</code> visits integers from <code>start</code> up to, and excluding, <code>stop</code>. Dahl evaluates the bounds once from left to right. An empty or reversed range runs zero times. The iteration binding is immutable and local to the body.</p>
           <div class="code-block"><div class="code-header"><span>loops.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="loops">pure def total(first: u32, stop: u32) returns u32:
@@ -271,14 +280,14 @@ math = { path = "../gameMath" }</code></pre></div>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahlc-native.exe build bootstrap\examples\kernels.dahl --emit llvm -o kernels.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler can rebuild the Dahl front end, runtime, and startup. The bootstrap uses the existing compiler as a seed and checks that successive generations emit identical IR. The benchmark report compares native code with C, C++, and Rust, including range iteration, slice iteration, and tuple destructuring.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/4acc19261151af718abd85dab7e82d64b4a295c5/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/4acc19261151af718abd85dab7e82d64b4a295c5/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/4acc19261151af718abd85dab7e82d64b4a295c5/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.22.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/4acc19261151af718abd85dab7e82d64b4a295c5/dahl-language-spec-0.22.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The package reader handles the local manifest forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.23.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/82cf830308881291daadf819518319d39e7a9263/dahl-language-spec-0.23.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
