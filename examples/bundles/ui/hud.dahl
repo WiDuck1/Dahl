@@ -1,0 +1,2 @@
+export def draw():
+    print("HUD")

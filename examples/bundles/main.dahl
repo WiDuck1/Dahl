@@ -1,0 +1,9 @@
+import ui.menu as menu
+import debug.menu as debug_menu
+import ui.hud
+
+def main() returns i32:
+    menu.show()
+    debug_menu.show()
+    ui.hud.draw()
+    return 0

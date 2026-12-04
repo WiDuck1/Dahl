@@ -1,0 +1,2 @@
+export def show():
+    print("Main menu")

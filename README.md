@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.27.md">Dahl 0.27 language specification</a>
+  <a href="dahl-language-spec-0.28.md">Dahl 0.28 language specification</a>
 </p>
 
 # Dahl compiler
@@ -41,6 +41,7 @@ New-Item -ItemType Directory -Force build
 .\bin\dahlc-native.exe build examples\hello.dahl -o build\hello.exe
 .\build\hello.exe
 .\bin\dahlc-native.exe build examples\gameplay.dahl -o build\gameplay.exe
+.\bin\dahlc-native.exe build examples\bundles\main.dahl -o build\bundles.exe
 .\bin\dahlc-native.exe build examples\packages\cavern --target cavern -o build\cavern.exe
 .\bin\dahlc-native.exe build examples\packages\gameMath --library -o build\gameMath.a
 .\bin\dahlc-native.exe build examples\simulation.dahl --library -o build\simulation.a
@@ -57,7 +58,9 @@ Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Val
 
 Native builds cache LLVM objects and relocated sections beside the requested output. Set `$env:DAHL_LINK_TRACE = '1'` to see how many input objects a build reused, or set `$env:DAHL_CACHE = '0'` to compare against a clean build.
 
-The Dahl implementation covers local packages and imports, inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
+Bundle imports group local modules under directories. Use `import ui.menu as menu` to load `ui/menu.dahl` relative to the build's entry file and call `menu.show()`. Use `import ui.hud` to qualify its members with `ui.hud`. [Bundle example](examples/bundles/main.dahl)
+
+The Dahl implementation covers local packages, inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
 
 ## Rebuild and test the compiler
 

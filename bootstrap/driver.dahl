@@ -419,6 +419,23 @@ def joinPath(id: i32, suffix: pointer, size: usize, separated: bool) returns i32
     rawStore(at(combined, prefix + size), 0u8)
     return intern(combined)
 
+def missingBundle(id: i32, start: i32, count: i32) returns i32:
+    if not validSpan(start, count):
+        fatal("invalid bundle import span")
+    local name = path(id)
+    local prefix = "cannot find bundle import '"
+    local separator = "' at '"
+    local written = rawUsize(count)
+    local offset = prefix.byteLen() + written + separator.byteLen()
+    local size = offset + length(name) + 1
+    local diagnostic = allocate(size)
+    local intro = memcpy(diagnostic, z(prefix), prefix.byteLen())
+    local importPath = memcpy(at(diagnostic, prefix.byteLen()), at(ptr(state(), sourcePtr), rawUsize(start)), written)
+    local middle = memcpy(at(diagnostic, prefix.byteLen() + written), z(separator), separator.byteLen())
+    local attempted = memcpy(at(diagnostic, offset), name, length(name))
+    rawStore(at(diagnostic, size - 1), 39u8)
+    return rawI32(dahl_boot_fail(start, diagnostic, size))
+
 export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
     local context = state()
     if operation == 0:
@@ -471,6 +488,8 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
     if operation == 13:
         setNumber(context, libraryTarget, rawUsize(a != 0))
         return 0
+    if operation == 14:
+        return missingBundle(a, b, c)
     fatal("unknown filesystem primitive")
     return -1
 

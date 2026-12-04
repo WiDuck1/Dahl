@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.27**
+**Draft specification 0.28**
 
 ## 1. Purpose and scope
 
@@ -93,7 +93,7 @@ A dependency key such as `math` is the name used in source. Its `path` points to
 
 ### Module files and imports
 
-A root file is itself a module. A declaration such as `module vector` loads `vector.dahl` from that module's directory. A root module's directory is the directory containing its root file. A child module named `vector` uses the subdirectory `vector/` to find its own children. For example, `module units` declared in `src/vector.dahl` loads `src/vector/units.dahl`. The compiler reports a missing module file at its declaration. Files enter compilation through a target root or a module declaration.
+A root file is itself a module. A declaration such as `module vector` loads `vector.dahl` from that module's directory. A root module's directory is the directory containing its root file. A child module named `vector` uses the subdirectory `vector/` to find its own children. For example, `module units` declared in `src/vector.dahl` loads `src/vector/units.dahl`. The compiler reports a missing declared module file at its declaration. Files enter compilation through a target root, module declaration, or bundle import.
 
 A module may contain modules, imports, named functions, records, enums, and constants. Names can refer to declarations elsewhere in the same module regardless of source order. Constants have the form `constant name: valueType = value`. Their initializers are literals or tuple, record, or enum constructions composed of literals, so module loading has no runtime initialization order.
 
@@ -104,8 +104,32 @@ A module may contain modules, imports, named functions, records, enums, and cons
 | `import root.combat.applyDamage` | Start the path at the current library or executable root. |
 | `import parent.types.direction` | Start the path at the enclosing module. `self` starts at the current module. |
 | `export import root.vector.vec2` | Make an existing exported declaration available through this module's public interface. |
+| `import ui.hud` | Load `ui/hud.dahl` and qualify its members with `ui.hud`. |
+| `import ui.menu as menu` | Load `ui/menu.dahl` and qualify its members with `menu`. |
 
-Paths use dots for qualification. The first name of an import path must be `root`, `self`, `parent`, a direct dependency alias, or the package's own library alias from an executable. Later components select declarations. `parent` is available only in child modules. Imports introduce names in the declaring module. Duplicate names in that module are errors, including collisions with visible root aliases. Each import must resolve to a declaration. A cycle of aliases or re-exports is a static error. Local bindings may shadow module names inside a function.
+Paths beginning with `root`, `self`, `parent`, a direct dependency alias, or the package's own library alias use ordinary module and package lookup. Later components select declarations. `parent` is available in declared child modules. A single-name import such as `import menu` looks up a module already in scope. `import menu as controls` gives such a module another local name.
+
+### Bundles and import aliases
+
+A **bundle** is a named directory containing Dahl source modules. In a bundle import, each component before the last names a directory and the last names a file with `.dahl` appended. For example, `import ui.widgets.button` resolves to `ui/widgets/button.dahl` relative to the directory containing the build's entry file. When building through a manifest, the selected executable or library root is the entry file. The same base directory applies to bundle imports in other files reached during that build.
+
+Use the full path to qualify members after an unaliased bundle import, as in `ui.hud.draw()`. Append `as alias` to use a shorter name in the importing file. Different files can use different names for the same module. Two distinct targets bound to the same alias in a file are a compile-time conflict, as are collisions with declared module names or reserved roots. An `export` or `internal` bundle or single-name module import requires an alias and follows the ordinary visibility rules. Local bindings may shadow import names inside a function.
+
+The compiler resolves bundle imports and checks references at compile time. Imports of the same canonical source path share a module within the build. A missing bundle file diagnostic includes the written import path and the filesystem path tried. Ordinary member visibility applies inside each imported module. A cycle of aliases or re-exports is a static error.
+
+For a project with `main.dahl`, `ui/menu.dahl`, `debug/menu.dahl`, and `ui/hud.dahl`, the entry file can use both menu modules.
+
+```dahl
+import ui.menu as menu
+import debug.menu as debug_menu
+import ui.hud
+
+def main() returns i32:
+    menu.show()
+    debug_menu.show()
+    ui.hud.draw()
+    return 0
+```
 
 ### Visibility and a two-package example
 
@@ -595,6 +619,9 @@ A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` f
 | Build a Windows x64 executable with the portable distribution on a path containing only Windows system tools | Dahl emits COFF with the bundled code generator and produces a runnable PE32+ executable with its own linker. |
 | Change a function body while reusing a previously linked runtime | A cached build and a clean build produce identical executable bytes from the same objects. |
 | Build `cavern` against the `gameMath` example | Its public imports resolve, and `main` returns `0`. |
+| Import the same bundle file under two aliases and pass a record from one alias to a function expecting the other | The record has one type identity within the build. |
+| Import two distinct bundle modules under the same alias in one file | The compiler reports an alias conflict. |
+| Import a missing bundle file | The diagnostic reports the written import path and the filesystem path tried. |
 | Let executable `main` reach the end of its body with or without an explicit `returns i32` | Normal cleanup runs, and the process exits with status `0`. |
 | Execute `return 0` or `return 1` in `main` | The process exits with the specified status after normal cleanup. |
 | Use a bare `return` in `main` or let an ordinary non-unit function fall through | Static type error. |
