@@ -152,7 +152,10 @@ foreach ($optimization in 0, 2) {
         $null = Invoke-Checked $compilerPath @('build', $source, '--opt', "$optimization", '-o', $executable)
         Assert-Trap $executable @()
     }
-    Write-Output "Verified bounds, integer overflow, and signed division traps at -O$optimization"
+    $propagationTrap = Join-Path $build "result-trap-O$optimization.exe"
+    $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'result-trap.dahl'), '--opt', "$optimization", '-o', $propagationTrap)
+    Assert-Trap $propagationTrap @()
+    Write-Output "Verified bounds, integer overflow, signed division, and propagation-operand traps at -O$optimization"
 }
 $samples = @(Invoke-Checked $binary @('bench'))
 $samples | Set-Content (Join-Path $build 'timings.txt') -Encoding utf8

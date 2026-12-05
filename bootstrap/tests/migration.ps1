@@ -57,6 +57,7 @@ $examples = [ordered]@{
     'loops-tuples' = 'bootstrap/examples/loops-tuples.dahl'
     comments = 'bootstrap/examples/comments.dahl'
     'formatted-strings' = 'bootstrap/examples/formatted-strings.dahl'
+    'error-handling' = 'examples/error-handling.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {
@@ -64,9 +65,23 @@ foreach ($optimization in 0, 2) {
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
         if ($example -eq 'hello' -and $output -cne 'Health: 70') { throw "Unexpected hello output. $output" }
+        if ($example -eq 'error-handling' -and ($output -join '|') -cne 'Doubled port: 16160|Invalid port') { throw "Unexpected error handling example output. $output" }
         $imports = Assert-WindowsImports $path @('KERNEL32.DLL')
         Write-Output "Ran $example at -O$optimization with PE imports $imports"
     }
+
+    $warningOutput = Join-Path $build "result-warnings-O$optimization.stderr"
+    $warningIR = Join-Path $build "result-warnings-O$optimization.ll"
+    & $compilerPath build (Join-Path $PSScriptRoot 'result-warnings.dahl') --opt $optimization --emit llvm -o $warningIR 2> $warningOutput
+    if ($LASTEXITCODE -ne 0) { throw (Get-Content -Raw $warningOutput) }
+    $warnings = Get-Content $warningOutput
+    if (@($warnings).Count -ne 3) { throw "Expected three unused result warnings. $warnings" }
+    foreach ($line in 8, 10, 12) {
+        if (!($warnings -match "result-warnings\.dahl:${line}:5: warning: unused result.*discard")) {
+            throw "Missing unused result warning on line $line"
+        }
+    }
+    Write-Output "Verified discarded-result warning locations at -O$optimization"
 }
 
 $entryCases = [ordered]@{
@@ -97,7 +112,7 @@ def helper() returns i32:
 Reject 'bare-entry-return' @'
 def main():
     return
-'@ 'type mismatch'
+'@ 'main must return an i32 exit status'
 
 $archive = Join-Path $build 'gameMath.a'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root 'examples/shared-bundles/gameMath'), '-o', $archive)
@@ -121,7 +136,7 @@ $historic = Get-Content -Raw (Join-Path $PSScriptRoot 'rejections.json') | Conve
 foreach ($case in $historic) {
     Reject "spec-$($case.name)" $case.source $case.diagnostic
 }
-Write-Output "Rejected all $($historic.Count) historical invalid Dahl source fixtures"
+Write-Output "Rejected all $($historic.Count) invalid Dahl source fixtures"
 
 $bundles = (New-Item -Force -ItemType Directory -Path (Join-Path $build 'bad-bundles')).FullName
 Copy-Item (Join-Path $root 'examples/shared-bundles/*') $bundles -Recurse -Force
@@ -149,15 +164,17 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii
     $null = Invoke-Checked $compilerPath @('build', $auditSource, '--platform-source', '--emit', 'object', '-o', $auditObject)
     $null = Invoke-Checked $compilerPath @('archive', '-o', $auditArchive, $auditObject, $auditStartup)
+    $source = $examples[$example]
+    if ($example -eq 'result-cleanup') { $source = 'bootstrap/tests/error-handling.dahl' }
     foreach ($optimization in 0, 2) {
         $path = Join-Path $audit "$example-O$optimization.exe"
-        $null = Invoke-Checked $auditCompiler @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
+        $null = Invoke-Checked $auditCompiler @('build', (Join-Path $root $source), '--opt', $optimization, '-o', $path)
         $null = Invoke-Checked $path @()
         $null = Assert-WindowsImports $path @('KERNEL32.DLL')
         Write-Output "Passed Dahl allocation and concurrency audit for $example at -O$optimization"

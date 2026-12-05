@@ -1,0 +1,8 @@
+pure def checkedDivision(divisor: u32) returns result<u32, bool>:
+    return result.ok(10 / divisor)
+
+pure def checkedValue(divisor: u32) returns result<u32, bool>:
+    return result.ok(checkedDivision(divisor)?)
+
+def main():
+    discard(checkedValue(0))

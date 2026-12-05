@@ -190,6 +190,13 @@ constant importExplicitAliasLane: i32 = 148
 constant importBundleLane: i32 = 149
 constant bundleSectionLane: i32 = 150
 constant bundleManifestLane: i32 = 151
+constant pendingValueLane: i32 = 152
+constant pendingBuilderLane: i32 = 153
+constant warnedResultLane: i32 = 154
+constant fnResultHintsLane: i32 = 155
+constant resultHintSiteLane: i32 = 156
+constant resultHintTypeLane: i32 = 157
+constant resultHintNextLane: i32 = 158
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -241,6 +248,13 @@ constant workerLoansKey: i32 = 48
 constant lockKey: i32 = 49
 constant timerKey: i32 = 50
 constant sequenceLoopsKey: i32 = 51
+constant pendingKey: i32 = 52
+constant lambdaReturnKey: i32 = 53
+constant lambdaExitKey: i32 = 54
+constant lambdaSlotKey: i32 = 55
+constant lambdaLocalKey: i32 = 56
+constant lambdaPendingKey: i32 = 57
+constant resultHintsKey: i32 = 58
 constant kindRecord: i32 = 1
 constant kindEnum: i32 = 2
 constant nominalBase: i32 = 1000
@@ -1426,6 +1440,19 @@ def applyDomain(input: i32, domain: i32) returns unit:
         return
     fail("numeric type requirements do not match")
 
+def containsResultVariable(input: i32, variableType: i32) returns bool:
+    local typ = resolveType(input)
+    if typ == variableType:
+        return true
+    return isResult(typ) and (containsResultVariable(typeArgument(typ, 0), variableType) or containsResultVariable(typeArgument(typ, 1), variableType))
+
+def linkVariable(variableType: i32, target: i32) returns unit:
+    if containsResultVariable(target, variableType):
+        fail("recursive result type has no finite layout; add a concrete returns annotation")
+    local row = variableType - variableBase
+    applyDomain(target, cell(row, variableDomainLane))
+    put(row, variableLinkLane, target)
+
 def unify(first: i32, second: i32) returns unit:
     local a = resolveType(first)
     local b = resolveType(second)
@@ -1434,14 +1461,16 @@ def unify(first: i32, second: i32) returns unit:
     if scopedIndexType(a) or scopedIndexType(b):
         fail("validated indices and views must stay within their indexed block")
     if isVariable(a):
-        applyDomain(b, cell(a - variableBase, variableDomainLane))
-        put(a - variableBase, variableLinkLane, b)
+        linkVariable(a, b)
         return
     if isVariable(b):
-        applyDomain(a, cell(b - variableBase, variableDomainLane))
-        put(b - variableBase, variableLinkLane, a)
+        linkVariable(b, a)
         return
-    fail("type mismatch")
+    if isResult(a) and isResult(b) and (unresolvedType(a) or unresolvedType(b)):
+        unify(typeArgument(a, 0), typeArgument(b, 0))
+        unify(typeArgument(a, 1), typeArgument(b, 1))
+        return
+    typeDiagnostic(position(), "type mismatch: ", a, " and ", b)
 
 def templateOf(fn: i32) returns i32:
     local marker = cell(fn, fnTemplateLane)
@@ -1606,6 +1635,15 @@ def builtinInstance(typ: i32, first: i32, second: i32) returns i32:
     put(frame, typeScratchLane, first)
     put(frame + 1, typeScratchLane, second)
     return internType(typ, frame)
+
+def isResult(typ: i32) returns bool:
+    return isNominal(typ) and typeBase(typ) == state(resultKey) and typ != state(resultKey)
+
+def resolvedResult(input: i32) returns i32:
+    local typ = resolveType(input)
+    if isResult(typ):
+        return builtinInstance(state(resultKey), resolvedResult(typeArgument(typ, 0)), resolvedResult(typeArgument(typ, 1)))
+    return typ
 
 def builtinName(typ: i32, name: i32) returns bool:
     local base = typeBase(typ)
@@ -2227,6 +2265,163 @@ def span(row: i32, size: i32) returns unit:
 
 def nameOf(row: i32) returns unit:
     span(row, cell(row, lengthLane))
+
+def scalarName(typ: i32) returns text:
+    if typ == tyUnit:
+        return "unit"
+    if typ == tyBool:
+        return "bool"
+    if typ == tyI32:
+        return "i32"
+    if typ == tyU32:
+        return "u32"
+    if typ == tyUsize:
+        return "usize"
+    if typ == tyU8:
+        return "u8"
+    if typ == tyI8:
+        return "i8"
+    if typ == tyF32:
+        return "f32"
+    if typ == tyF64:
+        return "f64"
+    if typ == tyText:
+        return "text"
+    if typ == tyString:
+        return "string"
+    if typ == tyAllocError:
+        return "allocError"
+    if typ == tyArena:
+        return "arena"
+    if typ == tyPool:
+        return "pool"
+    if typ == tyPtr:
+        return "pointer"
+    return ""
+
+def describeNamedType(typ: i32) returns unit:
+    local row = typ - nominalBase
+    local name = cell(row, typeNameLane)
+    local owner = cell(row, typeModuleLane)
+    nameOf(name)
+    local mutable other = 0
+    while other < state(typesKey):
+        local candidate = cell(other, typeNameLane)
+        if candidate != 0 and cell(other, typeModuleLane) != owner and same(candidate, name):
+            write(" (declared in ")
+            local shown = bootFile(22, cell(owner, modulePathLane), 0, 0)
+            write(")")
+            return
+        other = other + 1
+
+def describeCallable(typ: i32) returns unit:
+    local row = typ - callableBase
+    write("def(")
+    local mutable i = 0
+    while i < cell(row, callableArgsLane):
+        if i != 0:
+            write(", ")
+        describeType(cell(row * 32 + i, callableTypeLane))
+        i = i + 1
+    write(") returns ")
+    describeType(cell(row, callableResultLane))
+    local effects = cell(row, callableEffectLane)
+    if effects < 0:
+        write(" with inferred effects")
+    elseif effects != 0:
+        write(" uses ")
+        writeEffects(effects, 0)
+
+def describeType(input: i32) returns unit:
+    local typ = resolveType(input)
+    local scalar = scalarName(typ)
+    if scalar != "":
+        write(scalar)
+    elseif isVariable(typ):
+        write("an inferred type")
+    elseif isParameter(typ):
+        nameOf(param(templateOf(state(fnKey)), typ - genericBase, genericNameLane))
+    elseif isArray(typ):
+        write("array<")
+        describeType(element(typ))
+        write(">")
+    elseif isRef(typ):
+        if viewKind(typ) == viewMutRef:
+            write("ref mutable ")
+        else:
+            write("ref ")
+        describeType(element(typ))
+    elseif isSlice(typ) or isMutex(typ):
+        if isMutex(typ):
+            write("mutex<")
+            describeType(typ - mutexBase)
+        else:
+            if isMutableSlice(typ):
+                write("mutableSlice<")
+            else:
+                write("slice<")
+            describeType(element(typ))
+        write(">")
+    elseif isNominal(typ):
+        local base = typeBase(typ)
+        if base == state(optionKey):
+            write("option")
+        elseif base == state(resultKey):
+            write("result")
+        elseif base == state(textErrorKey):
+            write("textError")
+        elseif not isTuple(typ):
+            describeNamedType(base)
+        if base != typ:
+            if isTuple(typ):
+                write("(")
+            else:
+                write("<")
+            local mutable i = 0
+            while i < typeGenerics(typ):
+                if i != 0:
+                    write(", ")
+                describeType(typeArgument(typ, i))
+                i = i + 1
+            if isTuple(typ):
+                if i == 1:
+                    write(",")
+                write(")")
+            else:
+                write(">")
+    elseif isCallable(typ):
+        describeCallable(typ)
+    elseif scopedIndexType(typ):
+        write("an indexed view or validated index")
+    elseif cannotStore(typ):
+        write("a compiler-scoped resource")
+    else:
+        write("an unknown type")
+
+def diagnosticStart(row: i32, severity: i32) returns unit:
+    local started = bootFile(20, cell(row, startLane), severity, 0)
+    set(outputKey, 1)
+
+def diagnosticEnd() returns unit:
+    local finished = bootFile(21, 0, 0, 0)
+
+def typeDiagnostic(row: i32, message: text, first: i32, separator: text, second: i32) returns unit:
+    diagnosticStart(row, 1)
+    write(message)
+    describeType(first)
+    if second != 0:
+        write(separator)
+        describeType(second)
+    diagnosticEnd()
+
+def unknownName(row: i32, kind: text) returns unit:
+    diagnosticStart(row, 1)
+    write("unknown ")
+    write(kind)
+    write(" '")
+    nameOf(row)
+    write("'")
+    diagnosticEnd()
 
 def descriptor(typ: i32) returns bool:
     return isSlice(typ) or typ == tyText or typ == tyString or isArray(typ) or isIndexed(typ) or typ == tyFrame
@@ -3234,12 +3429,13 @@ def loadPointer(address: i32, typ: i32) returns i32:
     return result
 
 def constructorContext(typ: i32, hint: i32, frame: i32) returns unit:
-    local usable = typeBase(hint) == typ and hint != typ
+    local expected = resolveType(hint)
+    local usable = typeBase(expected) == typ and expected != typ
     local mutable i = 0
     while i < typeGenerics(typ):
         local mutable value = 0
         if usable:
-            value = typeArgument(hint, i)
+            value = resolveType(typeArgument(expected, i))
         put(frame + i, callTypeLane, value)
         put(frame + i, callCopyLane, cell((typ - nominalBase) * 8 + i, typeCopyLane))
         i = i + 1
@@ -3302,8 +3498,13 @@ def constructedType(typ: i32, frame: i32) returns i32:
     local scratch = depth * 8
     local mutable i = 0
     while i < count:
-        local arg = defaultType(cell(frame + i, callTypeLane))
-        if arg == 0 or isVariable(arg):
+        local mutable arg = cell(frame + i, callTypeLane)
+        if typ == state(resultKey) and state(inferenceKey) != 0:
+            if arg == 0:
+                arg = variable()
+        else:
+            arg = defaultType(arg)
+        if arg == 0 or (isVariable(arg) and (typ != state(resultKey) or state(inferenceKey) == 0)):
             fail("cannot infer nominal type arguments; add a type annotation")
         put(scratch + i, typeScratchLane, arg)
         i = i + 1
@@ -3313,6 +3514,8 @@ def constructRecord(typ: i32, hint: i32) returns i32:
     local depth = state(callKey)
     local frame = depth * 32
     set(callKey, depth + 1)
+    local pending = state(pendingKey)
+    local loans = state(loansKey)
     constructorContext(typ, hint, frame)
     local mutable index = 0
     while index < typeCount(typ):
@@ -3338,8 +3541,10 @@ def constructRecord(typ: i32, hint: i32) returns i32:
             fail("a compiler-scoped value cannot be stored in a record")
         constrainFormal(field, valType(argument), frame)
         transfer(argument)
+        stagePending(argument, false)
         source = combineOrigins(source, origin(argument))
         loan = combineLoans(loan, loanOf(argument))
+        protectBorrow(loanOf(argument))
         put(frame + count, initializerValueLane, argument)
         put(frame + count, initializerFieldLane, index)
         count = count + 1
@@ -3355,16 +3560,42 @@ def constructRecord(typ: i32, hint: i32) returns i32:
         value = insertMember(concrete, value, cell(frame + index, initializerFieldLane), cell(frame + index, initializerValueLane))
         index = index + 1
     set(callKey, depth)
+    set(pendingKey, pending)
+    set(loansKey, loans)
+    protectBorrow(loan)
     return fromBorrow(value, source, loan)
 
+def resultLiteralHint(site: i32) returns i32:
+    local mutable hint = cell(state(fnKey), fnResultHintsLane)
+    while hint != 0:
+        if cell(hint - 1, resultHintSiteLane) == site:
+            return resolvedResult(cell(hint - 1, resultHintTypeLane))
+        hint = cell(hint - 1, resultHintNextLane)
+    return 0
+
+def saveResultLiteralHint(site: i32, typ: i32) returns unit:
+    local row = state(resultHintsKey)
+    local fn = state(fnKey)
+    put(row, resultHintSiteLane, site)
+    put(row, resultHintTypeLane, typ)
+    put(row, resultHintNextLane, cell(fn, fnResultHintsLane))
+    put(fn, fnResultHintsLane, row + 1)
+    set(resultHintsKey, row + 1)
+
 def constructVariant(typ: i32, hint: i32) returns i32:
+    local site = position()
     local variant = variantNumber(typ, readName())
     if variant < 0:
         fail("unknown enum variant")
     local depth = state(callKey)
     local frame = depth * 32
     set(callKey, depth + 1)
-    constructorContext(typ, hint, frame)
+    local mutable expected = resolveType(hint)
+    if typ == state(resultKey) and not isResult(expected) and state(inferenceKey) == 0 and state(constantKey) == 0:
+        expected = resultLiteralHint(site)
+    constructorContext(typ, expected, frame)
+    local pending = state(pendingKey)
+    local loans = state(loansKey)
     local count = payloadCount(typ, variant)
     local mutable source = 0
     local mutable loan = 0
@@ -3385,32 +3616,38 @@ def constructVariant(typ: i32, hint: i32) returns i32:
             else:
                 constrainFormal(field, valType(argument), frame)
             transfer(argument)
+            stagePending(argument, false)
             source = combineOrigins(source, origin(argument))
             loan = combineLoans(loan, loanOf(argument))
+            protectBorrow(loanOf(argument))
             put(frame + i, initializerValueLane, argument)
             i = i + 1
         expect(41, "wrong number of enum payload arguments")
     elseif count != 0:
         fail("enum constructor requires payload values")
     local concrete = constructedType(typ, frame)
-    local slot = allocateSlot(concrete)
-    write("  store ")
-    irType(concrete)
-    write(" zeroinitializer, ptr ")
-    storage(slot)
-    write("\n")
-    local tag = fieldPointer(slot, concrete, 0)
-    write("  store i32 ")
-    number(variant)
-    write(", ")
-    typed(tag)
-    write("\n")
+    if typ == state(resultKey) and state(inferenceKey) != 0:
+        saveResultLiteralHint(site, concrete)
+    local slot = variantSlot(concrete, variant)
     local mutable i = 0
     while i < count:
         storePointer(cell(frame + i, initializerValueLane), payloadPointer(slot, concrete, variant, i))
         i = i + 1
     set(callKey, depth)
+    set(pendingKey, pending)
+    set(loansKey, loans)
+    protectBorrow(loan)
     return fromBorrow(loadSlot(slot, concrete), source, loan)
+
+def variantSlot(typ: i32, variant: i32) returns i32:
+    local slot = allocateSlot(typ)
+    write("  store ")
+    irType(typ)
+    write(" zeroinitializer, ptr ")
+    storage(slot)
+    write("\n")
+    storeTag(slot, typ, variant)
+    return slot
 
 def storeTag(slot: i32, typ: i32, tag: i32) returns unit:
     local pointer = fieldPointer(slot, typ, 0)
@@ -3584,6 +3821,25 @@ def cleanupLocals(mark: i32) returns unit:
         row = row - 1
         dropBinding(row)
 
+def stagePending(value: i32, builder: bool) returns unit:
+    if builder or needsDrop(valType(value)):
+        local pending = state(pendingKey)
+        put(pending, pendingValueLane, value)
+        put(pending, pendingBuilderLane, 0)
+        if builder:
+            put(pending, pendingBuilderLane, 1)
+        set(pendingKey, pending + 1)
+
+def cleanupPending(mark: i32) returns unit:
+    local mutable row = state(pendingKey)
+    while row > mark:
+        row = row - 1
+        local value = cell(row, pendingValueLane)
+        if cell(row, pendingBuilderLane) != 0:
+            resourceCall("dahl_native_free", loadPointer(value, tyPtr))
+        else:
+            dropValue(value)
+
 def captureFlow(frame: i32, limit: i32, lane: i32) returns unit:
     local mutable i = 0
     while i < limit:
@@ -3628,12 +3884,36 @@ def fillOrMap(arrayType: i32, data: i32, length: i32, initial: i32, parameter: i
     local mutable value = initial
     if parameter >= 0:
         local mark = state(localCountKey)
+        local loans = state(loansKey)
+        local previousReturn = state(lambdaReturnKey)
+        local previousExit = state(lambdaExitKey)
+        local previousSlot = state(lambdaSlotKey)
+        local previousLocal = state(lambdaLocalKey)
+        local previousPending = state(lambdaPendingKey)
+        set(lambdaReturnKey, item)
+        set(lambdaExitKey, 0)
+        set(lambdaLocalKey, mark)
+        set(lambdaPendingKey, state(pendingKey))
         saveAt(loadPointer(address, item), localSlot(parameter, item, false))
         set(lambdaKey, state(lambdaKey) + 1)
         value = expression(1, item)
         requireType(value, item)
+        cleanTemporaries(mark)
+        if state(lambdaExitKey) != 0:
+            local slot = state(lambdaSlotKey)
+            local join = state(lambdaExitKey)
+            saveAt(value, slot)
+            branch(join)
+            openBlock(join)
+            value = loadSlot(slot, item)
         set(lambdaKey, state(lambdaKey) - 1)
+        set(lambdaReturnKey, previousReturn)
+        set(lambdaExitKey, previousExit)
+        set(lambdaSlotKey, previousSlot)
+        set(lambdaLocalKey, previousLocal)
+        set(lambdaPendingKey, previousPending)
         set(localCountKey, mark)
+        set(loansKey, loans)
     elseif parameter == -2:
         local argument = loadPointer(address, item)
         value = valueOf(item)
@@ -3728,6 +4008,8 @@ def arrayOperation(hint: i32) returns i32:
             fail("mapInPlace requires an owned array")
         transfer(array)
         expect(44, "expected mapInPlace transform")
+        local pending = state(pendingKey)
+        stagePending(array, false)
         if eat("lambda"):
             local parameter = readName()
             expect(58, "expected : after lambda parameter")
@@ -3741,12 +4023,23 @@ def arrayOperation(hint: i32) returns i32:
             requireType(transform, expected)
             fillOrMap(typ, extract(array, 0), extract(array, 1), transform, -2)
         expect(41, "expected end of mapInPlace")
+        set(pendingKey, pending)
         return array
     fail("unknown array operation")
     return 0
 
 def requireType(value: i32, expected: i32) returns unit:
-    unify(valType(value), expected)
+    local actual = valType(value)
+    local wanted = resolveType(expected)
+    if actual != wanted and not unresolvedType(actual) and not unresolvedType(wanted) and not scopedIndexType(actual) and not scopedIndexType(wanted):
+        typeDiagnostic(position(), "type mismatch: expected ", wanted, ", found ", actual)
+    unify(actual, wanted)
+
+def requireTypeAt(value: i32, expected: i32, site: i32) returns unit:
+    local resume = position()
+    set(posKey, site)
+    requireType(value, expected)
+    set(posKey, resume)
 
 def emitBinary(op: text, a: i32, b: i32, typ: i32) returns i32:
     local result = valueOf(typ)
@@ -4472,6 +4765,18 @@ def printCall() returns i32:
     write("add i8 0, 0\n")
     return result
 
+def discardResult(site: i32) returns i32:
+    if current() == 41:
+        bootFail(cell(site, startLane), "discard() expects one result argument")
+    local value = expression(1, 0)
+    local typ = defaultType(valType(value))
+    if not isResult(typ):
+        typeDiagnostic(site, "discard() expects a result<T, E>, found ", typ, "", 0)
+    transfer(value)
+    expect(41, "discard() expects one result argument and a closing parenthesis")
+    dropValue(value)
+    return integerConstant(tyUnit, "0")
+
 def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
     local requester = state(moduleKey)
     if owner == requester and findFn(name) < 0:
@@ -4483,6 +4788,8 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
             return printCall()
         if not awaiting and atWord(name, "run"):
             return runAsync()
+        if not awaiting and atWord(name, "discard"):
+            return discardResult(name)
     local mutable operation = 0
     if atWord(name, "wrappingAdd"):
         operation = 43
@@ -4503,7 +4810,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
     if fn < 0 and state(modeKey) != 0 and owner == requester:
         host = hostId(name)
     if fn < 0 and host == 0:
-        fail("unknown function")
+        unknownName(name, "function")
     if (awaiting and (fn < 0 or cell(fn, fnAsyncLane) == 0)) or (not awaiting and fn >= 0 and cell(fn, fnAsyncLane) != 0):
         fail("async functions require run, await, or a task group")
     local mutable count = 0
@@ -4518,6 +4825,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
     local depth = state(callKey)
     local frame = depth * 32
     set(callKey, depth + 1)
+    local pending = state(pendingKey)
     if host == 0:
         local mutable generic = 0
         while generic < cell(fn, fnGenericLane):
@@ -4543,6 +4851,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
         if cannotStore(valType(value)):
             fail("compiler-scoped values cannot cross a user-defined call")
         transfer(value)
+        stagePending(value, false)
         if origin(value) != 0:
             source = origin(value)
             loan = loanOf(value)
@@ -4561,6 +4870,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
         argument = argument + 1
     expect(41, "wrong number of arguments or missing closing parenthesis")
     set(callKey, depth)
+    set(pendingKey, pending)
     if awaiting:
         checkSuspend(state(localCountKey))
     if host == 0:
@@ -4646,6 +4956,7 @@ def invokeCallable(functionValueId: i32) returns i32:
     local depth = state(callKey)
     local frame = depth * 32
     set(callKey, depth + 1)
+    local pending = state(pendingKey)
     local effects = cell(row, callableEffectLane)
     if effects < 0:
         registerCall(-effects - 1)
@@ -4666,6 +4977,7 @@ def invokeCallable(functionValueId: i32) returns i32:
             fail("compiler-scoped values cannot cross a user-defined call")
         requireType(value, expected)
         transfer(value)
+        stagePending(value, false)
         if borrowedView(resultType):
             source = combineOrigins(source, origin(value))
             loan = combineLoans(loan, loanOf(value))
@@ -4679,6 +4991,7 @@ def invokeCallable(functionValueId: i32) returns i32:
         i = i + 1
     expect(41, "wrong number of callable arguments")
     set(callKey, depth)
+    set(pendingKey, pending)
     local result = valueOf(resultType)
     lhs(result)
     write("call ")
@@ -4893,6 +5206,7 @@ def constructTuple(hint: i32) returns i32:
     local frame = depth * 32
     set(callKey, depth + 1)
     local loans = state(loansKey)
+    local pending = state(pendingKey)
     local mutable source = 0
     local mutable loan = 0
     local mutable count = 0
@@ -4912,6 +5226,7 @@ def constructTuple(hint: i32) returns i32:
         if cannotStore(typ):
             fail("a compiler-scoped value cannot be stored in a tuple")
         transfer(value)
+        stagePending(value, false)
         source = combineOrigins(source, origin(value))
         loan = combineLoans(loan, loanOf(value))
         protectBorrow(loanOf(value))
@@ -4931,6 +5246,7 @@ def constructTuple(hint: i32) returns i32:
         tuple = insertMember(typ, tuple, i, cell(frame + i, initializerValueLane))
         i = i + 1
     set(callKey, depth)
+    set(pendingKey, pending)
     set(loansKey, loans)
     protectBorrow(loan)
     return fromBorrow(tuple, source, loan)
@@ -4981,6 +5297,8 @@ def formattedString() returns i32:
     write("  call void @dahl_format_begin(")
     typed(builder)
     write(")\n")
+    local pending = state(pendingKey)
+    stagePending(builder, true)
     while current() != tkFormatEnd:
         if current() == tkFormatText:
             appendFormat(builder, textValue(take()), 0)
@@ -5000,11 +5318,97 @@ def formattedString() returns i32:
             set(localCountKey, mark)
             set(loansKey, loans)
     skip()
+    set(pendingKey, pending)
     local data = loadPointer(builder, tyPtr)
     local length = loadPointer(itemAddress(tyUsize, builder, integerNumber(tyUsize, 1)), tyUsize)
     return bufferDescriptor(tyString, data, length)
 
+def projectedPayload(value: i32, slot: i32, variant: i32) returns i32:
+    local typ = valType(value)
+    local payload = loadPointer(payloadPointer(slot, typ, variant, 0), payloadType(typ, variant, 0))
+    if borrowedView(valType(payload)):
+        return fromBorrow(payload, origin(value), loanOf(value))
+    return payload
+
+def propagationType(operand: i32, site: i32, hint: i32, enclosing: i32) returns i32:
+    local mutable actual = defaultType(valType(operand))
+    if isVariable(actual):
+        local mutable success = hint
+        if success == 0 or success == tyUnit:
+            success = variable()
+        local mutable error = variable()
+        if isResult(enclosing):
+            error = typeArgument(enclosing, 1)
+        unify(actual, builtinInstance(state(resultKey), success, error))
+        actual = valType(operand)
+    if not isResult(actual):
+        typeDiagnostic(site, "'?' expects a result<T, E>, found ", actual, "", 0)
+    local error = resolvedResult(typeArgument(actual, 1))
+    local mutable target = defaultType(enclosing)
+    if isVariable(target):
+        unify(target, builtinInstance(state(resultKey), variable(), error))
+        target = resolveType(target)
+    if not isResult(target):
+        typeDiagnostic(site, "'?' requires an enclosing result<U, E> return type, found ", target, "", 0)
+    local expected = resolvedResult(typeArgument(target, 1))
+    if expected != error:
+        if isVariable(expected) or isVariable(error):
+            unify(expected, error)
+        else:
+            typeDiagnostic(site, "'?' error type mismatch: operand uses ", error, ", enclosing result uses ", expected)
+    return resolvedResult(target)
+
+def propagateResult(value: i32, site: i32, hint: i32) returns i32:
+    local inLambda = state(lambdaKey) != 0
+    local mutable enclosing = state(returnTypeKey)
+    if inLambda:
+        enclosing = state(lambdaReturnKey)
+    local target = propagationType(value, site, hint, enclosing)
+    if owns(valType(value)) and cell(value, valueOwnerLane) != 0:
+        bootFail(cell(site, startLane), "'?' consumes an owned result; use (move name)? for a named owner")
+    if state(inferenceKey) != 0:
+        local success = valueOf(resolveType(typeArgument(valType(value), 0)))
+        if borrowedView(valType(success)):
+            return fromBorrow(success, origin(value), loanOf(value))
+        return success
+    local typ = valType(value)
+    local source = allocateSlot(typ)
+    saveAt(value, source)
+    local tag = valueOf(tyI32)
+    lhs(tag)
+    write("extractvalue ")
+    typed(value)
+    write(", 0\n")
+    local success = fresh()
+    local failure = fresh()
+    when(isEqual(tag, "0"), success, failure)
+    openBlock(failure)
+    local error = projectedPayload(value, source, 1)
+    local slot = variantSlot(target, 1)
+    storePointer(error, payloadPointer(slot, target, 1, 0))
+    local result = fromBorrow(loadSlot(slot, target), origin(error), loanOf(error))
+    if inLambda:
+        if state(lambdaExitKey) == 0:
+            set(lambdaExitKey, fresh())
+            set(lambdaSlotKey, allocateSlot(target))
+        cleanupPending(state(lambdaPendingKey))
+        cleanupLocals(state(lambdaLocalKey))
+        saveAt(result, state(lambdaSlotKey))
+        branch(state(lambdaExitKey))
+    else:
+        if origin(result) > 0:
+            bootFail(cell(site, startLane), "'?' would return an error that borrows from a local owner")
+        if cannotStore(valType(error)):
+            bootFail(cell(site, startLane), "'?' cannot return a compiler-scoped error")
+        returnValue(result)
+    openBlock(success)
+    local payload = projectedPayload(value, source, 0)
+    protectBorrow(loanOf(payload))
+    return payload
+
 def prefix(hint: i32) returns i32:
+    if current() == 63:
+        fail("'?' is postfix; place it after a result expression")
     if accept(tkFormatStart):
         return formattedString()
     if eat("await"):
@@ -5105,7 +5509,7 @@ def prefix(hint: i32) returns i32:
         local fn = resolveSymbol(requester, owner, name, symbolFunction)
         if fn >= 0:
             return functionValue(fn, hint)
-        fail("unknown value")
+        unknownName(name, "value")
     return loadLocal(row)
 
 def precedence() returns i32:
@@ -5167,8 +5571,15 @@ def expression(minimum: i32, hint: i32) returns i32:
         return left
     local mutable postfix = true
     while postfix:
-        if accept(91):
+        if current() == 63:
+            local site = take()
+            left = propagateResult(left, site, hint)
+        elseif accept(40):
+            left = invokeCallable(left)
+        elseif accept(91):
             left = readReferent(left)
+            if isArray(valType(left)) and cell(left, valueOwnerLane) == 0:
+                local retained = retainTemporary(left)
             local address = subscript(left)
             local value = valueOf(element(valType(left)))
             lhs(value)
@@ -5213,7 +5624,7 @@ def expression(minimum: i32, hint: i32) returns i32:
                 if (not isSlice(typ) and not isArray(typ)) or not eat("len"):
                     fail("expected a record field or slice len()")
                 if isArray(typ) and cell(left, valueOwnerLane) == 0:
-                    fail("bind an owned array before accessing its length")
+                    local retained = retainTemporary(left)
                 expect(40, "expected (")
                 expect(41, "expected )")
                 left = extract(left, 1)
@@ -5417,6 +5828,7 @@ def stageWorker(fn: i32, group: i32, commaFirst: bool, heapStorage: bool, hasRes
     local depth = state(callKey)
     local frame = depth * 32
     set(callKey, depth + 1)
+    local pending = state(pendingKey)
     local count = cell(fn, fnParamsLane)
     local mutable i = 0
     while i < count:
@@ -5424,10 +5836,12 @@ def stageWorker(fn: i32, group: i32, commaFirst: bool, heapStorage: bool, hasRes
             expect(44, "expected a worker argument")
         local arg = argumentOf(param(fn, i, argTypeLane))
         workerArgument(arg, group)
+        stagePending(arg, false)
         put(frame + i, callValueLane, arg)
         i = i + 1
     expect(41, "expected end of worker arguments")
     set(callKey, depth)
+    set(pendingKey, pending)
     local mutable flag = 2
     if hasResult:
         flag = 1
@@ -5837,6 +6251,12 @@ def entrySetup(fn: i32) returns unit:
     set(workerLoansKey, 0)
     set(lockKey, 0)
     set(lambdaKey, 0)
+    set(lambdaReturnKey, 0)
+    set(lambdaExitKey, 0)
+    set(lambdaSlotKey, 0)
+    set(lambdaLocalKey, 0)
+    set(lambdaPendingKey, 0)
+    set(pendingKey, 0)
     set(callKey, 0)
     set(effectKey, 0)
     put(0, scopeLane, 0)
@@ -6359,9 +6779,23 @@ def forLoop() returns unit:
     countedLoop(names, count, start, stop, 0, data, item)
     set(sequenceLoopsKey, state(sequenceLoopsKey) - 1)
 
+def returnValue(result: i32) returns unit:
+    cleanupPending(0)
+    cleanupLocals(0)
+    if returnsVoid(state(fnKey)):
+        write("  ret void\n")
+    else:
+        write("  ret ")
+        typed(result)
+        write("\n")
+    set(closedKey, 1)
+
 def resultStatement() returns unit:
     local typ = state(returnTypeKey)
+    local site = position() - 1
     if accept(tkLine):
+        if isEntry(state(fnKey)):
+            bootFail(cell(site, startLane), "main must return an i32 exit status; write return 0 or return 1")
         unify(typ, tyUnit)
         cleanupLocals(0)
         if returnsVoid(state(fnKey)):
@@ -6369,6 +6803,7 @@ def resultStatement() returns unit:
         else:
             write("  ret i8 0\n")
     else:
+        local valueSite = position()
         local result = expression(1, typ)
         if cannotStore(valType(result)):
             if scopedIndexType(valType(result)):
@@ -6376,16 +6811,10 @@ def resultStatement() returns unit:
             fail("compiler-scoped resources cannot be returned")
         if origin(result) > 0:
             fail("borrowed result would escape the lifetime of a local owner")
-        requireType(result, typ)
+        requireTypeAt(result, typ, valueSite)
         transfer(result)
         expect(tkLine, "expected end of return")
-        cleanupLocals(0)
-        if returnsVoid(state(fnKey)):
-            write("  ret void\n")
-        else:
-            write("  ret ")
-            typed(result)
-            write("\n")
+        returnValue(result)
     set(closedKey, 1)
 
 def bindLocal(name: i32, value: i32, writable: bool) returns unit:
@@ -6444,10 +6873,11 @@ def declareLocal() returns unit:
     if accept(58):
         hint = readType()
     expect(61, "expected an initializer")
+    local site = position()
     local value = expression(1, hint)
     transfer(value)
     if hint != 0:
-        requireType(value, hint)
+        requireTypeAt(value, hint, site)
     expect(tkLine, "expected end of local declaration")
     bindLocal(name, value, writable)
 
@@ -6539,7 +6969,10 @@ def storeElement() returns unit:
     local after = position()
     set(posKey, start)
     requireNoBorrow(row)
+    local pending = state(pendingKey)
+    stagePending(value, false)
     local address = subscript(readReferent(loadLocal(row)))
+    set(pendingKey, pending)
     set(posKey, after)
     if needsDrop(typ):
         dropValue(loadPointer(address, typ))
@@ -6728,6 +7161,28 @@ def forPatternAhead() returns bool:
         at = at + 1
     return cell(at, kindLane) == 41 and atWord(at + 1, "in")
 
+def indexedAssignment() returns bool:
+    local mutable row = position() + 2
+    local mutable depth = 1
+    while depth > 0:
+        local kind = cell(row, kindLane)
+        if kind == 0 or kind == tkLine:
+            return false
+        if kind == 91:
+            depth = depth + 1
+        elseif kind == 93:
+            depth = depth - 1
+        row = row + 1
+    return cell(row, kindLane) == 61
+
+def unusedResult(site: i32) returns unit:
+    if state(outputKey) == 0 and state(inferenceKey) == 0 and cell(site, warnedResultLane) == 0:
+        put(site, warnedResultLane, 1)
+        diagnosticStart(site, 2)
+        write("unused result; handle it with match, propagate it with '?', or explicitly discard it with discard(...)")
+        diagnosticEnd()
+        set(outputKey, 0)
+
 def statement() returns unit:
     if eat("return"):
         resultStatement()
@@ -6764,14 +7219,21 @@ def statement() returns unit:
         expect(tkLine, "expected end of loop control")
     elseif current() == tkName and cell(position() + 1, kindLane) == 61:
         assignment()
-    elseif current() == tkName and cell(position() + 1, kindLane) == 91:
+    elseif current() == tkName and cell(position() + 1, kindLane) == 91 and indexedAssignment():
         storeElement()
     elseif current() == tkName and cell(position() + 1, kindLane) == 46 and cell(position() + 3, kindLane) == 61:
         storeField()
     else:
-        local value = expression(1, tyUnit)
-        requireType(value, tyUnit)
-        expect(tkLine, "expected end of statement")
+        local site = position()
+        local value = expression(1, 0)
+        if isResult(valType(value)):
+            expect(tkLine, "expected end of statement")
+            unusedResult(site)
+            if cell(value, valueOwnerLane) == 0:
+                dropValue(value)
+        else:
+            requireType(value, tyUnit)
+            expect(tkLine, "expected end of statement")
 
 def planFunction(fn: i32) returns unit:
     if fn + 1 == state(timerKey) or cell(fn, fnExternalLane) != 0:
@@ -6851,16 +7313,19 @@ def inferBody(fn: i32) returns unit:
         i = i + 1
     i = 0
     while i < cell(fn, fnParamsLane):
-        local typ = defaultType(param(fn, i, argTypeLane))
-        if isVariable(typ):
+        local typ = resolvedResult(defaultType(param(fn, i, argTypeLane)))
+        if isVariable(typ) or (isResult(typ) and (isVariable(typeArgument(typ, 0)) or isVariable(typeArgument(typ, 1)))):
             set(posKey, param(fn, i, argNameLane))
             fail("cannot infer parameter type; add a type annotation")
         put(fn * 32 + i, argTypeLane, typ)
         i = i + 1
-    local result = defaultType(cell(fn, fnResultLane))
+    local result = resolvedResult(defaultType(cell(fn, fnResultLane)))
     if isVariable(result):
         set(posKey, cell(fn, fnNameLane))
         fail("cannot infer result type; add a returns annotation")
+    if isResult(result) and (isVariable(typeArgument(result, 0)) or isVariable(typeArgument(result, 1))):
+        set(posKey, cell(fn, fnNameLane))
+        fail("cannot infer both result type arguments; add a returns result<T, E> annotation")
     put(fn, fnResultLane, result)
     put(fn, fnInferredLane, 1)
     set(inferenceKey, 0)
@@ -6901,6 +7366,42 @@ def effective(fn: i32) returns i32:
         return allowed
     return cell(fn, fnActualLane)
 
+def effectName(effect: i32) returns text:
+    if effect == effMutation:
+        return "mutation"
+    if effect == effHost:
+        return "host"
+    if effect == effIo:
+        return "io"
+    if effect == effBlocking:
+        return "blocking"
+    if effect == effHeap:
+        return "heap"
+    if effect == effScratch:
+        return "scratch"
+    if effect == effThreads:
+        return "threads"
+    if effect == effSync:
+        return "sync"
+    return "schedule"
+
+def writeEffects(actual: i32, allowed: i32) returns unit:
+    local mutable first = true
+    local mutable effect = 1
+    while effect <= effSchedule:
+        if hasEffect(actual, effect) and not hasEffect(allowed, effect):
+            if not first:
+                write(", ")
+            write(effectName(effect))
+            first = false
+        effect = effect * 2
+
+def effectDiagnostic(fn: i32, message: text, actual: i32, allowed: i32) returns unit:
+    diagnosticStart(cell(fn, fnNameLane), 1)
+    write(message)
+    writeEffects(actual, allowed)
+    diagnosticEnd()
+
 def effects() returns unit:
     local count = state(fnCountKey)
     local mutable changed = true
@@ -6922,8 +7423,7 @@ def effects() returns unit:
     while fn < count:
         local allowed = cell(fn, fnEffectsLane)
         if allowed >= 0 and orEffects(allowed, cell(fn, fnActualLane)) != allowed:
-            set(posKey, cell(fn, fnNameLane))
-            fail("body requires effects outside its declared bound")
+            effectDiagnostic(fn, "body requires effects outside its declared bound: ", cell(fn, fnActualLane), allowed)
         if cell(fn, fnAsyncLane) != 0:
             local asyncEffects = allEffects - effThreads - effSync - effBlocking
             if orEffects(effective(fn), asyncEffects) != asyncEffects:

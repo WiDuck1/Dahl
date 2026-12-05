@@ -1,0 +1,28 @@
+enum configError:
+    case invalidPort
+
+record config:
+    port: u32
+
+pure def parsePort(port: u32) returns result<u32, configError>:
+    if port == 0 or port > 65535:
+        return result.err(configError.invalidPort)
+    return result.ok(port)
+
+pure def loadConfig(port: u32):
+    return result.ok(config { port = parsePort(port)? })
+
+pure def doubledPort(port: u32) returns result<u32, configError>:
+    return result.ok(loadConfig(port)?.port * 2)
+
+def showConfig(port: u32):
+    match doubledPort(port):
+        case result.ok(value):
+            print("Doubled port:", value)
+        case result.err(error):
+            print("Invalid port")
+
+def main():
+    showConfig(8080)
+    showConfig(0)
+    discard(loadConfig(0))

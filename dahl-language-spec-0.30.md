@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.29**
+**Draft specification 0.30**
 
 ## 1. Purpose and scope
 
@@ -26,7 +26,7 @@ The initial target is a native desktop game loop. This draft covers local bundle
 - In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` requires a `unit` result. Falling through the function body is allowed for `unit` functions and the executable entry point (§3). An expression of type `unit` can be a statement on its own.
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
 - `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
-- Values and call arguments are evaluated eagerly, left to right. `and` and `or` short-circuit and take boolean operands. In descending precedence, expressions bind by postfix calls, fields and indexing, then unary operators such as `not`, unary `-`, `move`, `borrow`, and `await`, then `*` and `/`, then `+` and `-`, then comparisons and equality, then `and`, then `or`. Arithmetic operators at the same precedence associate left to right. Assignment is a statement.
+- Values and call arguments are evaluated eagerly, left to right. `and` and `or` short-circuit and take boolean operands. In descending precedence, expressions bind by postfix calls, fields, indexing, and `?`, then unary operators such as `not`, unary `-`, `move`, `borrow`, and `await`, then `*` and `/`, then `+` and `-`, then comparisons and equality, then `and`, then `or`. Postfix operations chain from left to right. Arithmetic operators at the same precedence associate left to right. Assignment is a statement.
 
 ### Comments
 
@@ -275,6 +275,37 @@ def healthAfterHit(health, damage):
 ```
 
 Writing just `health: u32` in the header also works. The same constraints then make `damage` and the result `u32`. The example in §1 explicitly writes all three types.
+
+### Error handling
+
+Use `option<T>` for ordinary absence and `result<T, E>` when the caller needs a reason for a recoverable failure. For example, a cache miss can be `option.none` and a missing required configuration file can be `result.err(error)`. A checked runtime invariant, such as bounds, integer overflow, or integer division by zero, can trap. A trap on any thread terminates the process. Cleanup during a trap is unspecified.
+
+#### Propagate an error with `?`
+
+`expression?` evaluates its operand exactly once. The operand must have type `result<T, E>`. The innermost enclosing function or lambda must return `result<U, E>`. The error types must be equal under Dahl's ordinary type equality. The success types may differ. If the return type is inferred, `?` constrains its error type and the other return expressions or annotations must determine `U`. Use `match` or a function that converts the error explicitly when the error types differ.
+
+On `result.ok(value)`, the expression yields `value`. The following postfix operations apply to that value, as in `loadConfig(path)?.port`. On `result.err(error)`, the function returns `result.err(error)` immediately. The rest of the expression is skipped. Live owned locals and previously evaluated arguments or other temporaries that would have been consumed later are cleaned up. An owned payload moves on its active path. Write `(move pending)?` to consume a named move-only result. Lifetimes and effects apply to both paths, including cleanup on the error path. The compiler reports both error types when they differ. The operator itself uses the existing tagged union, a branch, and a return. Any heap effect comes from evaluating or cleaning up values.
+
+```dahl
+enum configError:
+    case invalidPort
+
+pure def parsePort(port: u32) returns result<u32, configError>:
+    if port == 0 or port > 65535:
+        return result.err(configError.invalidPort)
+    return result.ok(port)
+
+pure def doubledPort(port: u32) returns result<u32, configError>:
+    return result.ok(parsePort(port)? * 2)
+```
+
+The last function can also use `match parsePort(port)` to multiply the success payload or return the error from its selected arm. At an application boundary, use `match` to decide whether to retry, add context, report the error, or exit. For example, an executable's `main` can print a startup error and return exit status `1`.
+
+#### Discard a result deliberately
+
+An expression statement of type `result<T, E>` that leaves its result unused produces a warning. This includes calls, projections, and standalone value expressions. Assigning, matching, propagating, or returning the result counts as using it. Unused local bindings follow the ordinary rules for locals.
+
+`discard(expression)` evaluates its single result argument once, consumes it, and destroys any active owned payload using ordinary cleanup. It returns `unit`. Use `discard(move pending)` to consume a named move-only result. The compiler checks the effects of evaluating the operand and destroying its payload.
 
 ### Typed numeric literals
 
@@ -700,6 +731,12 @@ A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` f
 | Validate an out-of-range destination | Returns `option.none` without accessing an element or trapping. |
 | Reuse a validated index in an indexed view on each tick | Correct element is accessed without repeating the bounds check. The compiler rejects the index on a different view or after the original view closes. |
 | Run `wrappingAdd(255u8, 1)` and ordinary `255u8 + 1` | Wrapping addition returns `0u8`. Ordinary addition traps when evaluated. Both behaviors hold in debug and optimized builds. |
+| Apply `?` to a successful result in a call argument | The operand is evaluated once and later arguments run in source order. |
+| Apply `?` to an error after an earlier argument has moved an owner | Later arguments are skipped. The early return cleans up the moved argument and live locals and transfers the active error payload to the caller. |
+| Apply `?` to an option or use it in a function returning `i32` | A compile error at the operator explains the required result type. |
+| Apply `?` when the operand's error type differs from the enclosing result's error type | A compile error at the operator identifies both types. |
+| Use a result-valued statement or pass it to `discard` | The bare statement warns. Explicit discard acknowledges the unused result and performs normal cleanup. |
+| Divide by zero while evaluating the operand of `?` | The program traps. |
 | Join a worker that updates an owned particle buffer | The returned buffer keeps its original address, with the worker's writes visible to the caller. |
 | Start two workers on the disjoint slices of `splitAt` | Both can update their own range, and every update is visible after the groups close. |
 | Move the same mutable slice to two workers or pass a borrow whose lifetime ends inside the worker group | Static error at the second move or the short-lived borrow. |

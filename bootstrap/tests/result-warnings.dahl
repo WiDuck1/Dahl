@@ -1,0 +1,14 @@
+record check:
+    status: result<u32, bool>
+
+pure def compute() returns result<u32, bool>:
+    return result.ok(7)
+
+def main():
+    compute()
+    local value = compute()
+    value
+    local inspection = check { status = compute() }
+    inspection.status
+    discard(compute())
+    discard(value)

@@ -1,0 +1,205 @@
+enum failure:
+    case declined
+
+record visits:
+    digits: u32
+
+record execution:
+    history: visits
+
+record pair:
+    first: string
+    second: u32
+
+pure def numberOrError(ok: bool) returns result<u32, failure>:
+    if ok:
+        return result.ok(6)
+    return result.err(failure.declined)
+
+def visit(log: ref mutable visits, digit: u32, ok: bool) returns result<u32, failure>:
+    log.digits = log.digits * 10 + digit
+    return numberOrError(ok)
+
+pure def add(first: u32, second: u32, third: u32) returns u32:
+    return first + second + third
+
+def runVisits(log: ref mutable execution, ok: bool):
+    return result.ok(add(visit(borrow mutable log.history, 1, true)?, visit(borrow mutable log.history, 2, ok)?, visit(borrow mutable log.history, 3, true)?))
+
+pure def resultOrZero(value: result<u32, failure>) returns u32:
+    match value:
+        case result.ok(number):
+            return number
+        case result.err(error):
+            return 0
+
+pure def nested(ok: bool) returns result<result<u32, failure>, failure>:
+    return result.ok(numberOrError(ok))
+
+pure def increment(value: u32) returns u32:
+    return value + 1
+
+pure def callback() returns result<def(u32) returns u32, failure>:
+    return result.ok(increment)
+
+pure def postfixAndBranches(ok: bool) returns result<u32, failure>:
+    if not false and (ok or numberOrError(false)? == 0):
+        return result.ok(callback()?(nested(true)??))
+    return result.ok(0)
+
+pure def explicitVariant() returns result<u32, failure>:
+    return result.ok(result.ok(8)?)
+
+pure def forward<Value, Error>(input: result<Value, Error>) returns result<Value, Error>:
+    return result.ok((move input)?)
+
+pure def inferredInput(input):
+    local value: u32 = input?
+    if value == 0:
+        return result.err(failure.declined)
+    return result.ok(value + 1)
+
+pure def inferViaOperand():
+    return inferredInput(numberOrError(true))
+
+def owned(ok: bool) returns result<string, string>:
+    if ok:
+        return result.ok(f"success")
+    return result.err(f"failure")
+
+def forwardOwner(ok: bool) returns result<usize, string>:
+    local guard = f"live local"
+    local input = owned(ok)
+    local value = (move input)?
+    return result.ok(value.byteLen())
+
+def ownerLength(input: string, number: u32) returns usize:
+    if number == 0:
+        return 0
+    return input.byteLen()
+
+def callInterrupted() returns result<usize, failure>:
+    local input = f"moved into pending argument"
+    return result.ok(ownerLength(move input, numberOrError(false)?))
+
+def tupleInterrupted() returns result<(string, u32), failure>:
+    return result.ok((f"tuple field", numberOrError(false)?))
+
+def recordInterrupted() returns result<pair, failure>:
+    return result.ok(pair { first = f"record field", second = numberOrError(false)? })
+
+def formatInterrupted() returns result<string, failure>:
+    return result.ok(f"partially written: {numberOrError(false)?}")
+
+def bufferIndex() returns result<u32, allocError>:
+    return result.ok(array.tryFilled(heap, 1, 41u32)?[0])
+
+def lambdaResult(ok: bool) returns result<u32, allocError>:
+    local item = numberOrError(ok)
+    local items = array.tryFilled(heap, 1, item)?
+    local mapped = array.mapInPlace(move items, lambda input: result.ok(input? + 1))
+    return result.ok(resultOrZero(mapped[0]))
+
+def useArena(storage: ref mutable arena) returns result<u32, allocError>:
+    with storage as frame:
+        local first = frame.tryFilled(1, 1u32)?
+        local second = frame.tryFilled(1, 2u32)?
+        return result.ok(first[0] + second[0])
+
+def verifyArena() returns result<bool, allocError>:
+    local mutable storage = arena.tryNew(heap, 4)?
+    discard(useArena(borrow mutable storage))
+    with storage as frame:
+        local values = frame.tryFilled(1, 9u32)?
+        return result.ok(values[0] == 9)
+
+def lockedFailure(lockValue: ref mutex<visits>) returns result<u32, failure>:
+    with lock lockValue as value:
+        return result.ok(value.digits + numberOrError(false)?)
+
+def verifyLock() returns bool:
+    local lockValue = mutex.new(heap, visits { digits = 1 })
+    discard(lockedFailure(borrow lockValue))
+    with lock lockValue as value:
+        return value.digits == 1
+
+def workerValue() returns string:
+    return f"uncollected worker"
+
+def leaveWorkers() returns result<u32, failure>:
+    with threads as group:
+        local worker = group.start(workerValue)
+        return result.ok(numberOrError(false)?)
+
+async def produce() returns result<u32, failure>:
+    await sleepMs(1)
+    return numberOrError(false)
+
+async def awaitError() returns result<u32, failure>:
+    with tasks as group:
+        local other = group.start(produce())
+        local value = (await produce())?
+        return result.ok(value)
+
+def testValues() returns bool:
+    local mutable log = execution { history = visits { digits = 0 } }
+    if resultOrZero(runVisits(borrow mutable log, true)) != 18 or log.history.digits != 123:
+        return false
+    log.history = visits { digits = 0 }
+    if resultOrZero(runVisits(borrow mutable log, false)) != 0 or log.history.digits != 12:
+        return false
+    return resultOrZero(postfixAndBranches(true)) == 7 and resultOrZero(postfixAndBranches(false)) == 0 and resultOrZero(explicitVariant()) == 8 and resultOrZero(inferViaOperand()) == 7
+
+def testOwners() returns bool:
+    match forwardOwner(true):
+        case result.ok(length):
+            if length != 7:
+                return false
+        case result.err(error):
+            return false
+    match forwardOwner(false):
+        case result.ok(length):
+            return false
+        case result.err(error):
+            if error != "failure":
+                return false
+    discard(owned(true))
+    discard(owned(false))
+    discard(callInterrupted())
+    discard(tupleInterrupted())
+    discard(recordInterrupted())
+    discard(formatInterrupted())
+    return true
+
+def main():
+    if not testValues() or not testOwners():
+        return 1
+    match bufferIndex():
+        case result.ok(value):
+            if value != 41:
+                return 2
+        case result.err(error):
+            return 2
+    match verifyArena():
+        case result.ok(restored):
+            if not restored:
+                return 3
+        case result.err(error):
+            return 3
+    if not verifyLock():
+        return 4
+    if resultOrZero(leaveWorkers()) != 0 or resultOrZero(run(awaitError())) != 0 or resultOrZero(forward(numberOrError(true))) != 6:
+        return 5
+    match lambdaResult(false):
+        case result.ok(value):
+            if value != 0:
+                return 6
+        case result.err(error):
+            return 6
+    match lambdaResult(true):
+        case result.ok(value):
+            if value != 7:
+                return 7
+        case result.err(error):
+            return 7
+    print("Error handling passed")

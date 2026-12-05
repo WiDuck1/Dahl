@@ -57,7 +57,8 @@ constant imageTemporary: usize = 112
 constant compilerMode: usize = 120
 constant paths: usize = 128
 constant pathCount: usize = 136
-constant stateSize: usize = 144
+constant diagnosticKind: usize = 144
+constant stateSize: usize = 152
 constant objectCacheMagic: usize = 3624079239631915076
 constant cacheLimit: usize = 33554432
 
@@ -220,6 +221,9 @@ def flush():
 
 export def dahl_boot_write(bytes: pointer, size: usize) returns u8:
     local context = state()
+    if number(context, diagnosticKind) != 0:
+        local shown = send(GetStdHandle(4294967284u32), bytes, size)
+        return 0u8
     if size > outputCapacity - number(context, outputPending):
         flush()
     if size > outputCapacity:
@@ -246,7 +250,7 @@ def path(id: i32) returns pointer:
         fatal("invalid source path handle")
     return at(ptr(state(), paths), rawUsize(id) * pathStride)
 
-export def dahl_boot_fail(position: i32, description: pointer, size: usize) returns u8:
+def beginDiagnostic(position: i32, severity: i32):
     local context = state()
     local mutable origin = 0
     local mutable name = ptr(context, sourceName)
@@ -260,10 +264,11 @@ export def dahl_boot_fail(position: i32, description: pointer, size: usize) retu
     local mutable line = 1
     local mutable column = 1
     for cursor in (origin, position):
-        if dahl_boot_byte(cursor) == 10:
+        local byte = dahl_boot_byte(cursor)
+        if byte == 10:
             line = line + 1
             column = 1
-        else:
+        elseif byte < 128 or byte >= 192:
             column = column + 1
     local errors = GetStdHandle(4294967284u32)
     local shown = send(errors, name, length(name))
@@ -271,11 +276,23 @@ export def dahl_boot_fail(position: i32, description: pointer, size: usize) retu
     sendNumber(errors, line)
     message(errors, ":")
     sendNumber(errors, column)
-    message(errors, ": error: ")
-    local details = send(errors, description, size)
-    message(errors, "\n")
-    cleanup()
-    ExitProcess(1u32)
+    if severity == 2:
+        message(errors, ": warning: ")
+    else:
+        message(errors, ": error: ")
+    setNumber(context, diagnosticKind, rawUsize(severity))
+
+def endDiagnostic():
+    message(GetStdHandle(4294967284u32), "\n")
+    if number(state(), diagnosticKind) == 1:
+        cleanup()
+        ExitProcess(1u32)
+    setNumber(state(), diagnosticKind, 0)
+
+export def dahl_boot_fail(position: i32, description: pointer, size: usize) returns u8:
+    beginDiagnostic(position, 1)
+    local details = dahl_boot_write(description, size)
+    endDiagnostic()
     return 0u8
 
 export def dahl_boot_float(start: i32, size: i32, flags: i32) returns u8:
@@ -538,6 +555,16 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         return joinPath(a, z("main.dahl"), 9, true)
     if operation == 19:
         return joinPath(a, z("lib.dahl"), 8, true)
+    if operation == 20:
+        beginDiagnostic(a, b)
+        return 0
+    if operation == 21:
+        endDiagnostic()
+        return 0
+    if operation == 22:
+        local name = path(a)
+        local written = dahl_boot_write(name, length(name))
+        return 0
     fatal("unknown filesystem primitive")
     return -1
 

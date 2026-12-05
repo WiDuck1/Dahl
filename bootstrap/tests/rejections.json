@@ -318,5 +318,95 @@
     "name": "signed_byte_literal_overflow",
     "source": "def main():\n    local value = -129: i8\n",
     "diagnostic": "integer literal out of range for i8"
+  },
+  {
+    "name": "question_option",
+    "source": "def example(value: option<u32>) returns result<u32, bool>:\n    return result.ok(value?)\n",
+    "diagnostic": "'?' expects a result<T, E>, found option<u32>"
+  },
+  {
+    "name": "question_scalar",
+    "source": "def example(value: u32) returns result<u32, bool>:\n    return result.ok(value?)\n",
+    "diagnostic": "'?' expects a result<T, E>, found u32"
+  },
+  {
+    "name": "question_integer_literal",
+    "source": "def main():\n    print(7?)\n",
+    "diagnostic": "'?' expects a result<T, E>, found i32"
+  },
+  {
+    "name": "question_main",
+    "source": "def run() returns result<u32, bool>:\n    return result.ok(1)\ndef main():\n    print(run()?)\n",
+    "diagnostic": "'?' requires an enclosing result<U, E> return type, found i32"
+  },
+  {
+    "name": "question_wrong_enclosing_type",
+    "source": "def example(value: result<u32, bool>) returns option<u32>:\n    return option.some(value?)\n",
+    "diagnostic": "'?' requires an enclosing result<U, E> return type, found option<u32>"
+  },
+  {
+    "name": "question_different_errors",
+    "source": "enum readError:\n    case missing\nenum startupError:\n    case invalid\ndef example(value: result<u32, readError>) returns result<u32, startupError>:\n    return result.ok(value?)\n",
+    "diagnostic": "'?' error type mismatch: operand uses readError, enclosing result uses startupError"
+  },
+  {
+    "name": "question_ambiguous_success",
+    "source": "def example(value: result<u32, bool>):\n    local old = value?\n    return result.err(false)\n",
+    "diagnostic": "cannot infer both result type arguments"
+  },
+  {
+    "name": "question_owned_place",
+    "source": "def example(value: result<string, bool>) returns result<string, bool>:\n    return result.ok(value?)\n",
+    "diagnostic": "'?' consumes an owned result; use (move name)?"
+  },
+  {
+    "name": "question_use_after_move",
+    "source": "def example(value: result<string, bool>) returns result<string, bool>:\n    local first = (move value)?\n    return result.ok((move value)?)\n",
+    "diagnostic": "owner may be uninitialized after a move"
+  },
+  {
+    "name": "question_escaping_error",
+    "source": "def makeError(input: ref u32) returns result<unit, ref u32>:\n    return result.err(input)\ndef example() returns result<u32, ref u32>:\n    local owner = 42u32\n    makeError(borrow owner)?\n    return result.ok(1)\n",
+    "diagnostic": "'?' would return an error that borrows from a local owner"
+  },
+  {
+    "name": "question_cleanup_effect",
+    "source": "pure def example(input: string, res: result<u32, bool>) returns result<string, bool>:\n    if res? == 0:\n        return result.ok(move input)\n    return result.ok(move input)\n",
+    "diagnostic": "body requires effects outside its declared bound: heap"
+  },
+  {
+    "name": "discard_wrong_operand",
+    "source": "def main():\n    discard(option.some(1))\n",
+    "diagnostic": "discard() expects a result<T, E>, found option<i32>"
+  },
+  {
+    "name": "discard_ownership",
+    "source": "def example(value: result<string, bool>):\n    discard(value)\n",
+    "diagnostic": "an owned binding must be transferred explicitly with move"
+  },
+  {
+    "name": "discard_effect",
+    "source": "pure def example(input: result<string, bool>):\n    discard(move input)\n",
+    "diagnostic": "body requires effects outside its declared bound: heap"
+  },
+  {
+    "name": "discard_arguments",
+    "source": "def ready() returns result<u32, bool>:\n    return result.ok(1)\ndef main():\n    discard(ready(), ready())\n",
+    "diagnostic": "discard() expects one result argument and a closing parenthesis"
+  },
+  {
+    "name": "diagnostic_unknown_function",
+    "source": "def main():\n    prnit(10)\n",
+    "diagnostic": "unknown function 'prnit'"
+  },
+  {
+    "name": "diagnostic_unknown_value",
+    "source": "def main():\n    print(missing)\n",
+    "diagnostic": "unknown value 'missing'"
+  },
+  {
+    "name": "diagnostic_expected_and_found",
+    "source": "def main():\n    local flag: bool = 42u32\n",
+    "diagnostic": "type mismatch: expected bool, found u32"
   }
 ]
