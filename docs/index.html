@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.29 language book. Learn the syntax, bundles, ownership, concurrency, and native compiler.">
+  <meta name="description" content="The Dahl 0.30 language book. Learn the syntax, error handling, bundles, ownership, concurrency, and native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.29</title>
+  <title>The Dahl book — Documentation for draft 0.30</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.29 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.30 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -44,6 +44,7 @@
                 <li><a href="#getting-started" aria-current="location">Getting started</a></li>
                 <li><a href="#syntax">Syntax and control flow</a></li>
                 <li><a href="#types">Types and values</a></li>
+                <li><a href="#error-handling">Error handling</a></li>
                 <li><a href="#text">Text and strings</a></li>
                 <li><a href="#ownership">Ownership and borrowing</a></li>
                 <li><a href="#effects">Effects</a></li>
@@ -169,6 +170,44 @@ pure def remaining(resultValue: hitResult) returns u32:
             return identity(health)
         case hitResult.dead:
             return 0</code></pre></div>
+        </section>
+
+        <section class="doc-section" id="error-handling">
+          <h2><a href="#error-handling">Error handling</a></h2>
+          <p>Use <code>option&lt;T&gt;</code> for ordinary absence and <code>result&lt;T, E&gt;</code> for a recoverable failure with a reason. A violated invariant, such as a bounds check or integer division by zero, traps and terminates the program.</p>
+          <h3 id="propagate-errors"><a href="#propagate-errors">Propagate an error with <code>?</code></a></h3>
+          <p>Use <code>operation()?</code> to evaluate a result once. A success yields its payload. An error returns immediately from the enclosing function and runs normal cleanup. Both results must use the same error type. Their success types can differ, and Dahl can infer the enclosing return type when the rest of the body determines it.</p>
+          <div class="code-block"><div class="code-header"><span>error-handling.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl">enum configError:
+    case invalidPort
+
+record config:
+    port: u32
+
+pure def parsePort(port: u32) returns result&lt;u32, configError&gt;:
+    if port == 0 or port &gt; 65535:
+        return result.err(configError.invalidPort)
+    return result.ok(port)
+
+pure def loadConfig(port: u32):
+    return result.ok(config { port = parsePort(port)? })
+
+pure def doubledPort(port: u32) returns result&lt;u32, configError&gt;:
+    return result.ok(loadConfig(port)?.port * 2)
+
+def showConfig(port: u32):
+    match doubledPort(port):
+        case result.ok(value):
+            print("Doubled port:", value)
+        case result.err(error):
+            print("Invalid port")
+
+def main():
+    showConfig(8080)
+    showConfig(0)
+    discard(loadConfig(0))</code></pre></div>
+          <p>Use <code>match</code> to recover locally or convert to a different error type. Postfix operations chain left to right, so <code>loadConfig(port)?.port</code> reads the field after success. Write <code>(move pending)?</code> to consume a named move-only result.</p>
+          <h3 id="discard-results"><a href="#discard-results">Discard a result deliberately</a></h3>
+          <p>A bare result-valued statement produces an <code>unused result</code> warning. Use <code>discard(operation())</code> to acknowledge deliberate disposal. Dahl evaluates the argument once and cleans up its active payload. Use <code>discard(move pending)</code> for a named move-only result.</p>
         </section>
 
         <section class="doc-section" id="text">
@@ -342,14 +381,14 @@ def main() returns i32:
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report also describes incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.29.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/57adb043d3970bbb7871aa39b1c5882369b420b2/dahl-language-spec-0.29.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.30.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/dahl-language-spec-0.30.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
