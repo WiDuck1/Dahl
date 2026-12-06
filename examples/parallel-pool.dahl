@@ -4,6 +4,15 @@ pure def triple(value: u32) returns u32:
 pure def increase(value: u32) returns u32:
     return wrappingAdd(value, 1)
 
+pure def difference(left: u32, right: u32) returns u32:
+    return wrappingSub(left, right)
+
+pure def between(value: u32) returns bool:
+    return (value > 3 and value < 10) or (value >= 20 and value < 33)
+
+pure def keepNone(value: u32) returns bool:
+    return value == 65535
+
 def checkPool() returns result<bool, allocError>:
     local mutable workers = pool.new(heap, 3, 3, 24)
     local input = array.tryFilled(heap, 35, 7u32)?
@@ -24,6 +33,44 @@ def checkPool() returns result<bool, allocError>:
             grain = grain + 1
     return result.ok(true)
 
+def checkCompaction() returns result<bool, allocError>:
+    local mutable workers = pool.new(heap, 3, 3, 40)
+    local mutable input = array.tryFilled(heap, 35, 0u32)?
+    local right = array.tryFilled(heap, 35, 2u32)?
+    local mutable output = array.tryFilled(heap, 35, 0u32)?
+    local mutable mask = array.tryFilled(heap, 35, 0u8)?
+    local mutable counts = array.tryFilled(heap, 3, 0usize)?
+    local empty = array.tryFilled(heap, 0, 0u32)?
+    local mutable next = 0u32
+    for i in (0usize, 35usize):
+        input[i] = next
+        next = next + 1
+    if par.filterIntoOn(borrow mutable workers, empty.asSlice(), output.asMutableSlice(), between, 1, mask.asMutableSlice(), counts.asMutableSlice()) != 0:
+        return result.ok(false)
+    for grain in (1usize, 41usize):
+        par.zipMapIntoOn(borrow mutable workers, input.asSlice(), right.asSlice(), output.asMutableSlice(), difference, grain)
+        for i in (0usize, 35usize):
+            if output[i] != wrappingSub(input[i], 2u32):
+                return result.ok(false)
+        local selected = par.filterIntoOn(borrow mutable workers, input.asSlice(), output.asMutableSlice(), between, grain, mask.asMutableSlice(), counts.asMutableSlice())
+        if selected != 19:
+            return result.ok(false)
+        local mutable index = 0usize
+        for value in input.asSlice():
+            if between(value):
+                if output[index] != value:
+                    return result.ok(false)
+                index = index + 1
+        if par.filterIntoOn(borrow mutable workers, input.asSlice(), output.asMutableSlice(), keepNone, grain, mask.asMutableSlice(), counts.asMutableSlice()) != 0:
+            return result.ok(false)
+        for i in (0usize, 19usize):
+            if not between(output[i]):
+                return result.ok(false)
+        for i in (19usize, 35usize):
+            if output[i] != input[i] - 2:
+                return result.ok(false)
+    return result.ok(true)
+
 def main():
     match checkPool():
         case result.ok(valid):
@@ -31,3 +78,9 @@ def main():
                 return 1
         case result.err(error):
             return 2
+    match checkCompaction():
+        case result.ok(valid):
+            if not valid:
+                return 3
+        case result.err(error):
+            return 4

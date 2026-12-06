@@ -1,5 +1,15 @@
 # Native Dahl compiler verification
 
+## Dahl 0.34 advanced language features
+
+The Windows x64 migration suite passed 126 invalid-source fixtures. The continuation, reflection, mode, and pooled-operation examples ran at all four optimization levels. The floating-point suite verified 297 IEEE round trips and special cases at both `-O0` and `-O2`. All 18 marked examples in the Dahl book compiled. [Regression driver](tests/migration.ps1) · [Draft 0.34 specification](../dahl-language-spec-0.34.md)
+
+The continuation suite checks two successive deep requests, independent shallow result types, implicit and explicit cancellation, named scalar calls, and multi-argument and unit operations. It also rejects reuse after consumption, including across a conditional join. Direct LLVM IR shows a native dispatch and stack storage for the local fixture. The runtime audit at `-O0` and `-O2` counted one allocation and release for the heap fixture and zero for all local cases. The larger native stack frames use Windows' `__chkstk` through `KERNELBASE.dll`. [Continuation example](../examples/continuations.dahl)
+
+Reflection tests cover indexed field, tuple, generic, and case payload types, canonical identity, and type checking an unevaluated operand. Locality tests exercise local and program-lifetime text and reject escape through a borrowed result. Pooled zip and stable filter tests vary the grain from 1 through 40, compare ordered outputs, and verify that empty selections and unused tails preserve their destination. The pool audit counted only the two pools' six setup threads and 15 setup allocations. [Reflection](../examples/derive.dahl) · [Modes](../examples/write-mode.dahl) · [Pool operations](../examples/parallel-pool.dahl)
+
+Successive self-hosted generations emitted identical LLVM IR for all six bootstrap components. Rebuilding with only the Windows directories on `PATH` reproduced the compiler and runtime archive byte-for-byte. The portable package passed the simulated updater, cache recovery, and build suite. The five existing kernel comparisons against C, C++, and Rust retained their instruction counts and matching outputs. Those comparisons cover the existing scalar and slice kernels. [Benchmark driver](tests/performance.ps1)
+
 ## Dahl 0.33 staged language features
 
 The native regression suite passed 117 invalid-source fixtures, including 20 new checks for compile-time execution, typed generation, const arguments, handler visibility, write-only mode, and totality restrictions. It ran the new examples at `-O0` through `-O3`. The existing floating-point suite verified 297 cases at both `-O0` and `-O2`, and the five existing C, C++, and Rust kernel comparisons retained their instruction counts and matched results. [Regression driver](tests/migration.ps1) · [Rejection cases](tests/rejections.json)
@@ -8,7 +18,7 @@ The scalar compile-time example checks recursion, loops, short-circuit evaluatio
 
 The handler fixtures cover several operations in one family, nested families, transformed return values, and aliases of the same exported family. The bulk fixtures check scatter preflight and unchanged destinations on failure, empty segments, and deterministic pairwise reduction. At `-O2`, the fused map emitted vector IR without an intermediate allocation. The pooled map ran 10,000 batches with varying grains. The runtime audit counted only the setup allocations and the three original worker threads. [Nested handlers](../examples/nested-handlers.dahl) · [Effect aliases](../examples/effect-aliases/main.dahl) · [Preflight](../examples/parallel-preflight.dahl) · [Fusion](../examples/parallel-fusion.dahl) · [Pool maps](../examples/parallel-pool.dahl)
 
-Two self-hosted generations agreed on LLVM IR. A rebuild from the checked-in seed reproduced both native binaries byte-for-byte using only Windows system directories on `PATH`. All 16 marked book examples compiled. The portable package passed the simulated updater checks and built and ran all eight new examples. General continuations, arbitrary typed code rewriting and build hooks, polymorphic modes, and the remaining pool-backed operators are outside these results. [Versioned specification](../dahl-language-spec-0.33.md)
+Two self-hosted generations agreed on LLVM IR. A rebuild from the checked-in seed reproduced both native binaries byte-for-byte using only Windows system directories on `PATH`. All 16 marked book examples compiled. The portable package passed the simulated updater checks and built and ran all eight new examples. General continuations, arbitrary typed code rewriting and build hooks, polymorphic modes, and the remaining pool-backed operators are outside these results. [Draft 0.33 specification](https://github.com/WiDuck1/Dahl/blob/5e8437c8808a359c4c2ce8f7ecc67e69b835c44b/dahl-language-spec-0.33.md)
 
 ## Dahl 0.32 advanced language features
 

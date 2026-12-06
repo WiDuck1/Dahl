@@ -66,6 +66,7 @@ $examples = [ordered]@{
     comptime = 'examples/comptime.dahl'
     derive = 'examples/derive.dahl'
     'nested-handlers' = 'examples/nested-handlers.dahl'
+    continuations = 'examples/continuations.dahl'
     'effect-aliases' = 'examples/effect-aliases'
     'write-mode' = 'examples/write-mode.dahl'
     'parallel-preflight' = 'examples/parallel-preflight.dahl'
@@ -79,7 +80,9 @@ foreach ($optimization in 0, 2) {
         $output = Invoke-Checked $path @()
         if ($example -eq 'hello' -and $output -cne 'Health: 70') { throw "Unexpected hello output. $output" }
         if ($example -eq 'error-handling' -and ($output -join '|') -cne 'Doubled port: 16160|Invalid port') { throw "Unexpected error handling example output. $output" }
-        $imports = Assert-WindowsImports $path @('KERNEL32.DLL')
+        $allowedImports = @('KERNEL32.DLL')
+        if ($example -eq 'continuations') { $allowedImports += 'KERNELBASE.DLL' }
+        $imports = Assert-WindowsImports $path $allowedImports
         Write-Output "Ran $example at -O$optimization with PE imports $imports"
     }
 
@@ -98,7 +101,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion') {
+    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -120,6 +123,19 @@ if (!$vector.Success -or $vector.Value -notmatch '<[0-9]+ x i32>' -or $vector.Va
     throw 'The bulk-map fixture must vectorize without allocation or thread calls'
 }
 Write-Output 'Verified once-callable erasure and vectorized bulk operations'
+
+$continuationIR = Join-Path $build 'continuations.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples.continuations), '--emit', 'llvm', '-o', $continuationIR)
+$continuations = Get-Content -Raw -LiteralPath $continuationIR
+$stackHandler = [regex]::Match($continuations, '(?m)^define[^\r\n]*@dahl_m0_throughCalls\([\s\S]*?^\}')
+$heapHandler = [regex]::Match($continuations, '(?m)^define[^\r\n]*@dahl_m0_repeated\([\s\S]*?^\}')
+if (!$stackHandler.Success -or $stackHandler.Value -notmatch 'switch i64' -or $stackHandler.Value -match '@dahl_native_(alloc|require|free)') {
+    throw 'The local handler must dispatch using native blocks and stack-only storage'
+}
+if (!$heapHandler.Success -or $heapHandler.Value -notmatch 'call ptr @dahl_native_require' -or $heapHandler.Value -notmatch 'call void @dahl_native_free') {
+    throw 'The heap handler must allocate and release its frame'
+}
+Write-Output 'Verified stack-only local continuations and heap frame release in direct LLVM IR'
 
 $fusedIR = Join-Path $build 'parallel-fusion.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-fusion']), '--emit', 'optimized-llvm', '-o', $fusedIR)
@@ -214,7 +230,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii
@@ -222,11 +238,13 @@ foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'form
     $null = Invoke-Checked $compilerPath @('archive', '-o', $auditArchive, $auditObject, $auditStartup)
     $source = $examples[$example]
     if ($example -eq 'result-cleanup') { $source = 'bootstrap/tests/error-handling.dahl' }
+    $allowedImports = @('KERNEL32.DLL')
+    if ($example -eq 'continuations') { $allowedImports += 'KERNELBASE.DLL' }
     foreach ($optimization in 0, 2) {
         $path = Join-Path $audit "$example-O$optimization.exe"
         $null = Invoke-Checked $auditCompiler @('build', (Join-Path $root $source), '--opt', $optimization, '-o', $path)
         $null = Invoke-Checked $path @()
-        $null = Assert-WindowsImports $path @('KERNEL32.DLL')
+        $null = Assert-WindowsImports $path $allowedImports
         Write-Output "Passed Dahl allocation and concurrency audit for $example at -O$optimization"
     }
 }

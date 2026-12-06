@@ -6,6 +6,30 @@ record Actor:
     id: u32
     active: bool
 
+record Pair<T>:
+    present: bool
+    value: T
+
+enum Decision:
+    case waiting
+    case ready(count: i32, active: bool)
+
+comptime def verifyMembers():
+    local fields = meta.type<Actor>()
+    local decision = meta.type<Decision>()
+    local pair = meta.type<Pair<u32>>()
+    local tuple = meta.type<(u32, bool)>()
+    meta.require(fields.fields().typeAt(0) == meta.type<u32>(), "Actor.id must be u32")
+    meta.require(fields.fields().typeAt(1) != fields.fields().typeAt(0), "Actor fields have distinct types")
+    meta.require(decision.cases().arityAt(0) == 0, "waiting has no payload")
+    meta.require(decision.cases().arityAt(1) == 2, "ready has two payload elements")
+    meta.require(decision.cases().payloadAt(1, 1) == meta.type<bool>(), "ready has a bool payload")
+    meta.require(pair.arguments().len() == 1 and pair.arguments().typeAt(0) == pair.fields().typeAt(1), "generic field type is concrete")
+    meta.require(tuple.elements().len() == 2 and tuple.elements().typeAt(1) == meta.type<bool>(), "tuple preserves item order")
+    meta.require(meta.typeOf(1 / 0) == meta.type<i32>(), "typeOf must not evaluate its operand")
+
+comptime(verifyMembers())
+
 emit meta.code.constant("ActorBytes", meta.type<Actor>().size())
 emit meta.code.constant("SignedConstant", -2147483648i32)
 emit meta.code.constant("UnsignedConstant", 18446744073709551615usize)

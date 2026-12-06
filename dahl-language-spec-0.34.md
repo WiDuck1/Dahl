@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.33**
+**Draft specification 0.34**
 
 ## 1. Purpose and scope
 
@@ -15,7 +15,7 @@ def healthAfterHit(health: u32, damage: u32) returns u32:
     return health - damage
 ```
 
-The initial target is a native desktop game loop. This draft covers local bundles, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry, compile-time metaprogramming, and a concrete foreign-function interface are future design topics.
+The initial target is a native desktop game loop. This draft covers local bundles, compile-time scalar evaluation and reflection, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry and a concrete foreign-function interface are future design topics.
 
 ## 2. Source syntax and evaluation
 
@@ -763,9 +763,9 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.33 draft
+## 11. Advanced language features in the 0.34 draft
 
-This section specifies the implemented surface in this draft. Work on the broader design continues, including general continuations, full typed program reflection, and polymorphic modes.
+This section specifies the implemented advanced features in this draft.
 
 ### Effect rows
 
@@ -780,26 +780,35 @@ def apply<T: copy, U: copy, effects E>(
 
 The compiler infers a row from the effects of a callback passed to the function. Callback types that share a parameter contribute to the same row. The bound of a call with an effect-free callback can be empty. A callback whose effects exceed an expected closed row is rejected. For a callback row with multiple unresolved tails, specify the effect arguments explicitly, as in `apply<i32, i32, effects {}>(21, twice)`. `where E within {io}` adds a closed upper bound. `where E excludes {blocking}` removes a set of permitted labels. Join constraints using `and`. Instantiation and effect checking add no runtime row representation.
 
-### Tail-resuming effect handlers
+### Effect handlers and one-shot continuations
 
-An effect family contains one to eight zero-argument operations returning numbers or `bool`. A synchronous, nongeneric function can declare multiple families in its unbraced `uses` list alongside built-in effects. Effects may use ordinary module visibility and imports. Two aliases for the same declaration refer to the same family. A function's visibility cannot exceed that of an effect in its signature. A `perform` or named call forwarding a family requires a matching enclosing handler or declaration. Entry points, worker entry functions, and callable values cannot expose these operation families. The compiler accepts at most 16 families in one build.
+An effect family contains one to eight operations. Operations accept at most eight typed payloads of integer, Boolean, or unit type. Operation results may be integers, Booleans, or unit. The tail-resume path also accepts argument-free floating-point operations. A synchronous, nongeneric function can declare multiple families in its unbraced `uses` list alongside built-in effects. Effects follow ordinary module visibility and imports. Two aliases for the same declaration refer to the same family. A function's visibility cannot exceed that of an effect in its signature. A `perform` or named call forwarding a family requires a matching enclosing handler or declaration. Entry points, worker entry functions, and callable values cannot expose these operation families. The compiler accepts at most 16 families in one build.
 
 ```dahl
 effect Reader:
-    op ask() returns i32
+    op ask(channel: i32) returns i32
 
-def readNumber() returns i32 uses Reader:
-    return perform Reader.ask()
+def readNumber(channel: i32) returns i32 uses Reader:
+    return perform Reader.ask(channel)
 
 pure def fixed() returns i32:
-    return handle local Reader in readNumber():
+    return handle local Reader in readNumber(2):
         case return(value):
-            return value
-        case ask(rest):
-            return resume(move rest, 21)
+            return value + 3
+        case ask(channel, rest):
+            local value = resume(move rest, 20 + channel)
+            return value * 2
 ```
 
-Each declared operation requires one clause. It must tail-resume using a scalar literal or a scalar `comptime(...)` value. The return clause evaluates one scalar expression and may transform the protected computation's result type. Clauses can be written in any order. A deep handler stays in effect through repeated operations and named calls. When its return expression runs, the matched handler has been removed and enclosing handlers remain active. The compiler lowers this subset to scalar arguments and ordinary calls. `handle local` allocates no continuation storage. `handle heap` exposes `heap` and uses the same lowering for this subset. The broader design still needs general operation payloads, resumed continuations that return to their operation clauses, explicit cancellation and cleanup, shallow resumption, and user-defined families in open effect rows.
+The example returns `50`. Write one clause per operation and one `case return(value):` in any order. Operation clauses bind the payload values in declaration order, then bind the continuation. Every reachable case exit must return the handler's answer type. The normal-return clause can change the protected result type.
+
+`resume(move rest, value)` consumes the continuation and continues the protected computation at the original request. For a unit operation, `resume(move rest)` supplies unit. A deep handler reinstalls itself for later requests. A deep `resume` expression yields the answer produced by the resumed computation and its selected clauses. `handle shallow local` and `handle shallow heap` instead yield the raw protected result after resumption. Their normal-return clause runs when the protected computation finishes without a request. The shallow path accepts at most one statically visible request site.
+
+`cancel(move rest)` consumes the continuation and yields unit. Returning before consuming it cancels it implicitly. The checker rejects use after consumption, including consumption in a branch that can reach a second use. A clause can consume its continuation in either of two mutually exclusive branches.
+
+The resumable path supports scalar captures by value, scalar clause bodies, and concrete, nonrecursive scalar calls in the protected expression. It accepts `if`, locals, and scalar arithmetic in those calls. Clauses can call concrete scalar functions with an empty effect row. The resumable path rejects loops in the protected call graph and outward operations in clauses. Active borrows, arena frames, locks, and unfinished worker and task groups prevent suspension. Owned and borrowed operation payloads, suspended owner cleanup, recursive resumable paths, and forwarding user-defined families through open effect rows remain outside this draft.
+
+The compiler emits native LLVM blocks and explicit saved program counters. `handle local` reserves bounded stack storage without heap allocation. `handle heap` accounts for `heap` and releases its frame after producing an answer. Deep, argument-free handlers with scalar literal or compile-time tail resumptions retain the existing ordinary-call lowering. This path passes scalar substitutions and allocates no continuation frame.
 
 ### Compile-time execution, generation, and metadata
 
@@ -807,7 +816,9 @@ Each declared operation requires one clause. It must tail-resume using a scalar 
 
 At module level, `comptime(expression)` must yield `unit`. `meta.require(condition, "message")` checks a compile-time assertion. In runtime function bodies, `comptime if condition:` selects an indented body before type checking it. An optional `else:` supplies the other body. The discarded block is skipped. Generic functions may declare explicitly supplied integer or Boolean parameters such as `const Limit: u32`. Place type parameters first, then constant parameters, then effect parameters. A const-generic function has a complete value signature. Its body is checked at specialization, and each const argument is a scalar literal or a compatible compile-time expression.
 
-`meta.sizeOf<T>()` and `meta.alignOf<T>()` report the Windows x64 target layout. `meta.fieldCount<T>()` counts visible record fields or tuple elements, and `meta.caseCount<T>()` counts enum cases. `meta.type<T>()` returns an opaque `meta.Type` handle that supports layout, kind, and collection length queries. These handles stay in the evaluator.
+`meta.sizeOf<T>()` and `meta.alignOf<T>()` report the Windows x64 target layout. `meta.fieldCount<T>()` counts visible record fields or tuple elements, and `meta.caseCount<T>()` counts enum cases. `meta.type<T>()` returns an opaque `meta.Type` handle. Use `==` and `!=` to compare canonical type identities. `meta.typeOf(expression)` type-checks a scalar evaluator expression without running it.
+
+On a type handle, `fields().typeAt(index)` returns the type of a visible field in declaration order. `cases().arityAt(index)` returns a case's payload count, and `cases().payloadAt(caseIndex, payloadIndex)` returns a payload type. `elements().typeAt(index)` queries tuples. `arguments().typeAt(index)` queries instantiated nominal type arguments. These collections have `len()`, use zero-based indices of type `usize`, and diagnose out-of-range access during compilation. Their handles stay in the evaluator.
 
 ```dahl
 comptime def actorFields(info: meta.Type) returns meta.Declarations:
@@ -827,7 +838,14 @@ Derives on concrete records and enums run in declaration order, then module-leve
 
 The form `Type @ mode mode` checks guarantees already implied by a value's type and Dahl ownership. For example, `slice<u32> @ local read` checks that a parameter is a borrowed read-only view. `mutableSlice<u32> @ local unique` checks that it is an exclusive borrowed view. Write `(def(u32) returns u32) @ once stateless` for a pure callable that can be called at most once. It participates in ownership checking. Invoking a once binding consumes it. Moving it to an ordinary reusable callable parameter is rejected.
 
-Available type-level assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. A type must imply the requested assertion. `mutableSlice<T> @ write` narrows a mutable slice over supported copyable elements. Writing and `len()` are permitted. Reading, iterating, and borrowing its elements are rejected. Passing a write-only view as an ordinary readable mutable slice is rejected. The write-only view has the ordinary slice ABI. Richer flow inference and mode parameters remain future work.
+Available type-level assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. A type must imply the requested assertion. `mutableSlice<T> @ write` narrows a mutable slice over supported copyable elements. Writing and `len()` are permitted. Reading, iterating, and borrowing its elements are rejected. Passing a write-only view as an ordinary readable mutable slice is rejected. The write-only view has the ordinary slice ABI.
+
+```dahl
+pure def forward<mode L: locality>(value: text @ L read) returns text @ L:
+    return value
+```
+
+One `mode L: locality` parameter can follow the other generic parameters in a synchronous function declaration. Bind it on one borrowed parameter. A borrowed result annotated with the same mode preserves the argument's lifetime. The same implementation accepts a local borrow or a program-lifetime value, and the origin checks still prevent a local borrow from escaping. The mode adds no runtime argument or wrapper. Other parameterized axes and richer mode-flow inference remain future work.
 
 ### Bulk slice operations
 
@@ -841,7 +859,9 @@ Map, zip and prefix fold require equal lengths. `filterInto` requires capacity f
 
 `par.scatterInto(values, indexes, move destination, move scratch)` returns `result<unit, parError>`. Scratch is a `u8` slice with space for one marker per destination element. The operation validates equal input lengths, scratch capacity, and valid distinct indexes before writing the destination. Errors are `parError.length`, `parError.scratch`, `parError.bounds`, or `parError.duplicate`. A failed operation preserves the destination. Scratch contents are temporary.
 
-`par.mapIntoOn(pool, input, move output, kernel, grain)` and `par.mapInPlaceOn(pool, move output, kernel, grain)` use an exclusive reference to a persistent worker pool. They check the grain, input/output shape, job count, and job payload size before submitting jobs. The scalar kernel must be provably total and have no effects. The operation waits for all disjoint ranges and contributes `threads` and `mutation`. It uses the pool's existing workers and slots. A nonempty batch requires at least 24 bytes per slot.
+`par.mapIntoOn(pool, input, move output, kernel, grain)`, `par.mapInPlaceOn(pool, move output, kernel, grain)`, and `par.zipMapIntoOn(pool, first, second, move output, kernel, grain)` use an exclusive reference to a persistent worker pool. They check the grain, input/output shape, job count, and job payload size before submitting jobs. The scalar kernel must be provably total and have no effects. The operation waits for all disjoint ranges and contributes `threads` and `mutation`. It uses the pool's existing workers and slots. Nonempty map and zip batches require 24 and 32 bytes per slot, respectively.
+
+`par.filterIntoOn(pool, input, move output, predicate, grain, move mask, move counts)` returns the number of elements retained. Output capacity must be at least the input length. Supply a mutable `u8` mask with one byte per input element and a mutable `usize` count slice with one entry per chunk. For nonempty input the chunk count is the smaller of the worker count and `max(1, input.len() / grain)`. A nonempty filter batch requires 40 bytes per job slot. It validates all capacities before starting. Workers evaluate the predicate once per element and count each chunk's matches. Ordered chunk offsets give the copy jobs disjoint output ranges. The result preserves input order and leaves the unused output tail intact. The operation uses existing workers and caller-provided scratch, with no per-batch allocation.
 
 Use `par.input`, `par.map`, and `par.zipMap` as inline plans inside `par.writeInto` or `par.reducePlan`. The compiler validates shapes before execution and evaluates the plan in a single traversal without intermediate arrays. Inline plans and pool maps currently certify named single-return scalar kernels using wrapping operations, comparisons, and Boolean logic. Richer plan storage, additional pool-backed operators, and a general totality proof remain future work.
 

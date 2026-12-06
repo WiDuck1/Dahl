@@ -2,12 +2,20 @@ def fill(output: mutableSlice<u32> @ local unique write) uses mutation:
     for i in (0usize, output.len()):
         output[i] = 27
 
+pure def forwardText<mode L: locality>(view: text @ L read) returns text @ L:
+    return view
+
+pure def globalText() returns text:
+    return forwardText("Dahl")
+
 def check() returns result<bool, allocError>:
     local mutable storage = array.tryFilled(heap, 3, 0u32)?
     scope:
         local output: mutableSlice<u32> @ write = storage.asMutableSlice()
         fill(move output)
-    return result.ok(storage[0] == 27 and storage[1] == 27 and storage[2] == 27)
+    local title = string.tryCopy(heap, "Dahl")?
+    local view = forwardText(title.asText())
+    return result.ok(storage[0] == 27 and storage[1] == 27 and storage[2] == 27 and view == globalText())
 
 def main():
     match check():
