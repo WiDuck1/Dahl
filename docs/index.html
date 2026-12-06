@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.31 language book. Learn the syntax, error handling, bundles, ownership, concurrency, and native compiler.">
+  <meta name="description" content="The Dahl 0.32 language book. Learn the syntax, effect rows, handlers, reflection, ownership, bulk operations, and native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.31</title>
+  <title>The Dahl book — Documentation for draft 0.32</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.31 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.32 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -51,6 +51,7 @@
                 <li><a href="#memory">Arrays and frame storage</a></li>
                 <li><a href="#concurrency">Threads, pools, and tasks</a></li>
                 <li><a href="#packages">Bundles and modules</a></li>
+                <li><a href="#advanced-features">Effect rows, modes, and bulk operations</a></li>
                 <li><a href="#compiler">Native compiler</a></li>
                 <li><a href="#implementation">Implementation status</a></li>
               </ul>
@@ -78,7 +79,7 @@
           <h3 id="migrating-toolchain"><a href="#migrating-toolchain">Migrate from Dahl 0.30</a></h3>
           <p>Compare the new portable ZIP’s SHA-256 to the release’s <code>dahl-windows-x64.zip.sha256</code> file. Extract the verified ZIP into a separate folder. Open PowerShell there and point the new updater at your existing installation.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'</code></pre></div>
-          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
+          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
         </section>
 
         <section class="doc-section" id="syntax">
@@ -366,6 +367,28 @@ def main() returns i32:
           <p>Rename <code>package.toml</code> to <code>bundle.toml</code> and change <code>[package]</code> to <code>[bundle]</code>. Keep the library, executable, and dependency tables. Adjust filesystem imports that previously started at a target entry’s directory so they start at their bundle root.</p>
         </section>
 
+        <section class="doc-section" id="advanced-features">
+          <h2><a href="#advanced-features">Advanced features in draft 0.32</a></h2>
+          <h3 id="effect-rows"><a href="#effect-rows">Propagate a callback’s effects</a></h3>
+          <p>A function can declare an effect parameter such as <code>effects E</code> and use <code>uses {..E}</code> to forward its callback’s effects. A call through a pure callback can stay pure. A call through a printing callback requires <code>io</code> and <code>blocking</code>.</p>
+          <div class="code-block"><div class="code-header"><span>effect-rows.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="effect-rows">def apply&lt;effects E&gt;(value: i32, callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:
+    return callback(value)
+
+pure def twice(value: i32) returns i32:
+    return wrappingAdd(value, value)
+
+pure def answer() returns i32:
+    return apply(21, twice)</code></pre></div>
+          <h3 id="tail-handlers"><a href="#tail-handlers">Tail-resuming handlers</a></h3>
+          <p>Declare an <code>effect</code> with one argument-free scalar operation. A named function that declares it in <code>uses</code> can <code>perform</code> the operation. A <code>handle local</code> expression supplies the value that resumes it. This implementation supports a literal tail resumption and an identity return clause. It lowers recurring requests to the same scalar input without allocating a continuation.</p>
+          <h3 id="reflection-modes"><a href="#reflection-modes">Compile-time metadata and modes</a></h3>
+          <p>Use <code>comptime(meta.sizeOf&lt;Player&gt;())</code> or <code>comptime(meta.alignOf&lt;Player&gt;())</code> to query the target layout. <code>fieldCount</code> and <code>caseCount</code> count visible fields and enum cases. Annotate a shared slice with <code>@ local read</code>, or use <code>@ once</code> on a callable to have its binding consumed by its first call.</p>
+          <h3 id="bulk-slices"><a href="#bulk-slices">Bulk slice operations</a></h3>
+          <p><code>par.mapInto</code>, <code>par.filterInto</code>, and <code>par.gatherInto</code> write to a destination you supply. Use <code>par.fold</code> for an exact left fold, or <code>par.reduce</code> and <code>par.scanInto</code> with a certified unsigned-integer operation such as <code>par.wrappingSum&lt;u32&gt;()</code>. These operations run on the calling thread, and LLVM can vectorize eligible loops.</p>
+          <p>Runnable examples <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/examples/effect-rows.dahl">effect rows</a> · <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/examples/effect-handlers.dahl">tail handlers</a> · <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/examples/reflection.dahl">reflection and modes</a> · <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/examples/parallel.dahl">bulk operations</a></p>
+          <p>The broader design still needs general continuations, typed compile-time code generation, flow-sensitive and polymorphic modes, and explicit worker-pool execution for bulk operations.</p>
+        </section>
+
         <section class="doc-section" id="compiler">
           <h2><a href="#compiler">Native compiler</a></h2>
           <p>The Dahl front end parses source, resolves types and effects, and checks ownership. It emits LLVM IR into memory and calls the bundled LLVM 20.1.2 C API in the compiler process. LLVM generates Windows x64 COFF bytes in memory. Dahl’s linker reads those bytes, writes the PE executable and its Windows DLL imports, or creates a static archive. Native builds create no intermediate IR or object files. The driver, LLVM bindings, linker, runtime, and startup are written in Dahl.</p>
@@ -385,14 +408,14 @@ def main() returns i32:
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.31.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/dahl-language-spec-0.31.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.32.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/78ec522c8f955e4df10c925d87e17ef8940bfb6b/dahl-language-spec-0.32.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
