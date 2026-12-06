@@ -1,0 +1,18 @@
+def fill(output: mutableSlice<u32> @ local unique write) uses mutation:
+    for i in (0usize, output.len()):
+        output[i] = 27
+
+def check() returns result<bool, allocError>:
+    local mutable storage = array.tryFilled(heap, 3, 0u32)?
+    scope:
+        local output: mutableSlice<u32> @ write = storage.asMutableSlice()
+        fill(move output)
+    return result.ok(storage[0] == 27 and storage[1] == 27 and storage[2] == 27)
+
+def main():
+    match check():
+        case result.ok(valid):
+            if not valid:
+                return 1
+        case result.err(error):
+            return 2

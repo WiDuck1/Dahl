@@ -1,5 +1,15 @@
 # Native Dahl compiler verification
 
+## Dahl 0.33 staged language features
+
+The native regression suite passed 117 invalid-source fixtures, including 20 new checks for compile-time execution, typed generation, const arguments, handler visibility, write-only mode, and totality restrictions. It ran the new examples at `-O0` through `-O3`. The existing floating-point suite verified 297 cases at both `-O0` and `-O2`, and the five existing C, C++, and Rust kernel comparisons retained their instruction counts and matched results. [Regression driver](tests/migration.ps1) · [Rejection cases](tests/rejections.json)
+
+The scalar compile-time example checks recursion, loops, short-circuit evaluation, typed integer arithmetic, and const specialization. The derive example checks metadata queries and generated signed and unsigned constants. The suite checks that compile-time-only functions are absent from runtime IR. A failed compile-time evaluation preserved the previously published executable. [Compile-time example](../examples/comptime.dahl) · [Generation example](../examples/derive.dahl)
+
+The handler fixtures cover several operations in one family, nested families, transformed return values, and aliases of the same exported family. The bulk fixtures check scatter preflight and unchanged destinations on failure, empty segments, and deterministic pairwise reduction. At `-O2`, the fused map emitted vector IR without an intermediate allocation. The pooled map ran 10,000 batches with varying grains. The runtime audit counted only the setup allocations and the three original worker threads. [Nested handlers](../examples/nested-handlers.dahl) · [Effect aliases](../examples/effect-aliases/main.dahl) · [Preflight](../examples/parallel-preflight.dahl) · [Fusion](../examples/parallel-fusion.dahl) · [Pool maps](../examples/parallel-pool.dahl)
+
+Two self-hosted generations agreed on LLVM IR. A rebuild from the checked-in seed reproduced both native binaries byte-for-byte using only Windows system directories on `PATH`. All 16 marked book examples compiled. The portable package passed the simulated updater checks and built and ran all eight new examples. General continuations, arbitrary typed code rewriting and build hooks, polymorphic modes, and the remaining pool-backed operators are outside these results. [Versioned specification](../dahl-language-spec-0.33.md)
+
 ## Dahl 0.32 advanced language features
 
 The Windows x64 regression suite passed 97 invalid-source fixtures, including 15 new checks for effect rows, handler restrictions, modes, reflection, and bulk operations. The new runnable examples and native differential fixture passed at all four optimization levels. The fixture exercises 1,120 seeded input cases at each level, across lengths 0 through 69, and compares bulk maps, ordered folds, wrapping reductions, and prefix operations with scalar reference loops. The existing floating-point suite passed 297 cases at both `-O0` and `-O2`. [Dahl fixture](tests/advanced-language.dahl) · [Regression driver](tests/migration.ps1) · [Rejection cases](tests/rejections.json)

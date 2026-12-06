@@ -1,0 +1,5 @@
+export effect Clock:
+    op now() returns i32
+
+export def read() returns i32 uses Clock:
+    return perform Clock.now()

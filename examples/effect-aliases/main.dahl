@@ -1,0 +1,18 @@
+module services
+import root.services.clock.Clock as TestClock
+import root.services.clock.Clock as OtherClock
+import root.services.clock.read as readTime
+
+def twice() returns i32 uses TestClock:
+    return wrappingAdd(readTime(), perform OtherClock.now())
+
+pure def fixed() returns i32:
+    return handle local OtherClock in twice():
+        case return(value):
+            return value
+        case now(rest):
+            return resume(move rest, 21)
+
+def main():
+    if fixed() != 42:
+        return 1

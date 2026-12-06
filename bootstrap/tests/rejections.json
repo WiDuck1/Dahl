@@ -1,5 +1,105 @@
 [
   {
+    "name": "comptime_runtime_call",
+    "source": "comptime def seed() returns i32:\n    return 2\ndef main():\n    return seed()\n",
+    "diagnostic": "compile-time function requires comptime(...)"
+  },
+  {
+    "name": "comptime_host_operation",
+    "source": "comptime def blocked():\n    print(1)\n",
+    "diagnostic": "function is unavailable during compile-time evaluation"
+  },
+  {
+    "name": "comptime_overflow",
+    "source": "constant Bad: i32 = comptime(2147483647 + 1)\n",
+    "diagnostic": "compile-time integer overflow"
+  },
+  {
+    "name": "comptime_division",
+    "source": "constant Bad: i32 = comptime(1 / 0)\n",
+    "diagnostic": "compile-time division by zero"
+  },
+  {
+    "name": "comptime_depth_limit",
+    "source": "comptime def recurse() returns i32:\n    return recurse()\nconstant Bad: i32 = comptime(recurse())\n",
+    "diagnostic": "compile-time call depth limit exceeded"
+  },
+  {
+    "name": "comptime_step_limit",
+    "source": "comptime def spin():\n    while true:\n        pass\ncomptime(spin())\n",
+    "diagnostic": "compile-time step limit exceeded"
+  },
+  {
+    "name": "comptime_assertion",
+    "source": "comptime(meta.require(false, \"expected actor schema\"))\n",
+    "diagnostic": "compile-time assertion failed: \"expected actor schema\""
+  },
+  {
+    "name": "comptime_reify_handle",
+    "source": "def main():\n    local handleValue = comptime(meta.type<i32>())\n",
+    "diagnostic": "compile-time metadata and declarations cannot become runtime values"
+  },
+  {
+    "name": "comptime_generation_collision",
+    "source": "constant Count: usize = 4\nemit meta.code.constant(\"Count\", 8usize)\n",
+    "diagnostic": "duplicate or reserved module name"
+  },
+  {
+    "name": "comptime_generated_identifier",
+    "source": "emit meta.code.constant(\"bad-name\", 8usize)\n",
+    "diagnostic": "generated constant name must be a Dahl identifier"
+  },
+  {
+    "name": "comptime_wrong_derive_signature",
+    "source": "comptime def deriveCount(count: i32) returns i32:\n    return count\n@derive(deriveCount)\nrecord Actor:\n    id: u32\n",
+    "diagnostic": "derive generator must be a comptime def(meta.Type) returning meta.Declarations"
+  },
+  {
+    "name": "const_argument_required",
+    "source": "pure def fixed<const N: i32>() returns i32:\n    return N\ndef main():\n    return fixed()\n",
+    "diagnostic": "const-generic calls require explicit const arguments"
+  },
+  {
+    "name": "const_argument_type",
+    "source": "pure def fixed<const N: i32>() returns i32:\n    return N\ndef main():\n    return fixed<true>()\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "effect_handler_missing_operation",
+    "source": "effect Range:\n    op lower() returns i32\n    op upper() returns i32\ndef get() returns i32 uses Range:\n    return perform Range.lower()\ndef main():\n    return handle local Range in get():\n        case return(result):\n            return result\n        case lower(rest):\n            return resume(move rest, 2)\n",
+    "diagnostic": "a handler requires a clause for every operation"
+  },
+  {
+    "name": "effect_private_interface",
+    "source": "effect Reader:\n    op read() returns i32\nexport def readPrivate() returns i32 uses Reader:\n    return perform Reader.read()\n",
+    "diagnostic": "a function cannot expose an effect outside its visibility"
+  },
+  {
+    "name": "write_mode_element_read",
+    "source": "def leak(output: mutableSlice<u32> @ write) returns u32:\n    return output[0]\n",
+    "diagnostic": "a write-only element cannot be read"
+  },
+  {
+    "name": "write_mode_element_borrow",
+    "source": "def leak(output: mutableSlice<u32> @ write):\n    local access = borrow output[0]\n",
+    "diagnostic": "a write-only element cannot be borrowed"
+  },
+  {
+    "name": "write_mode_widening",
+    "source": "def fill(output: mutableSlice<u32>):\n    output[0] = 1\ndef leak(output: mutableSlice<u32> @ write):\n    fill(move output)\n",
+    "diagnostic": "mutableSlice<u32> @ write"
+  },
+  {
+    "name": "pool_requires_total_kernel",
+    "source": "pure def checked(value: u32) returns u32:\n    return value + 1\ndef f(workers: ref mutable pool, output: mutableSlice<u32>):\n    par.mapInPlaceOn(move workers, move output, checked, 1)\n",
+    "diagnostic": "pooled map requires a named, total scalar kernel"
+  },
+  {
+    "name": "fusion_requires_total_kernel",
+    "source": "pure def checked(value: u32) returns u32:\n    return value + 1\ndef f(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), checked), move output)\n",
+    "diagnostic": "a bulk plan requires a named, total scalar kernel"
+  },
+  {
     "name": "effect_row_unknown",
     "source": "def apply<effects E>(cb: def(i32) returns i32 uses {..Missing}) returns i32 uses {..E}:\n    return cb(0)\n",
     "diagnostic": "unknown effect row parameter"

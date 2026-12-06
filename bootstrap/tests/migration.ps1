@@ -63,6 +63,14 @@ $examples = [ordered]@{
     reflection = 'examples/reflection.dahl'
     parallel = 'examples/parallel.dahl'
     'advanced-language' = 'bootstrap/tests/advanced-language.dahl'
+    comptime = 'examples/comptime.dahl'
+    derive = 'examples/derive.dahl'
+    'nested-handlers' = 'examples/nested-handlers.dahl'
+    'effect-aliases' = 'examples/effect-aliases'
+    'write-mode' = 'examples/write-mode.dahl'
+    'parallel-preflight' = 'examples/parallel-preflight.dahl'
+    'parallel-pool' = 'examples/parallel-pool.dahl'
+    'parallel-fusion' = 'examples/parallel-fusion.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {
@@ -90,7 +98,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language') {
+    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -112,6 +120,19 @@ if (!$vector.Success -or $vector.Value -notmatch '<[0-9]+ x i32>' -or $vector.Va
     throw 'The bulk-map fixture must vectorize without allocation or thread calls'
 }
 Write-Output 'Verified once-callable erasure and vectorized bulk operations'
+
+$fusedIR = Join-Path $build 'parallel-fusion.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-fusion']), '--emit', 'optimized-llvm', '-o', $fusedIR)
+$fused = [regex]::Match((Get-Content -Raw -LiteralPath $fusedIR), '(?m)^define[^\r\n]*@dahl_m0_fused\([\s\S]*?^\}')
+if (!$fused.Success -or $fused.Value -notmatch '<[0-9]+ x i32>' -or $fused.Value -match '@dahl_native_(alloc|free|thread)|\balloca\b') {
+    throw 'The fused plan must vectorize without materializing an intermediate allocation'
+}
+$stagedIR = Join-Path $build 'comptime.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['comptime']), '--emit', 'llvm', '-o', $stagedIR)
+if ((Get-Content -Raw -LiteralPath $stagedIR) -match '(?m)^define[^\r\n]*@dahl_m0_fibonacci\(') {
+    throw 'A compile-time-only definition appeared in runtime LLVM IR'
+}
+Write-Output 'Verified fused vector lowering and compile-time definition erasure'
 
 $entryCases = [ordered]@{
     'explicit-zero' = @{ Source = "def main():`n    return 0"; Status = 0 }
@@ -193,7 +214,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii

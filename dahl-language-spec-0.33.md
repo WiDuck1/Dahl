@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.32**
+**Draft specification 0.33**
 
 ## 1. Purpose and scope
 
@@ -763,9 +763,9 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.32 draft
+## 11. Advanced language features in the 0.33 draft
 
-This draft implements the features in this section. The implementation work remaining for the broader design includes general continuations, compile-time execution and generation, flow-sensitive and polymorphic modes, and explicitly scheduled data-parallel plans.
+This section specifies the implemented surface in this draft. Work on the broader design continues, including general continuations, full typed program reflection, and polymorphic modes.
 
 ### Effect rows
 
@@ -782,7 +782,7 @@ The compiler infers a row from the effects of a callback passed to the function.
 
 ### Tail-resuming effect handlers
 
-The current handler implementation accepts a module-local effect with one zero-argument operation returning a number or `bool`. A module-local synchronous, nongeneric function can declare one such effect in its unbraced `uses` list alongside built-in effects. A `perform` and any named call forwarding that operation must have an enclosing handler or a matching effect declaration. Entry points, worker entry functions, and callable values cannot expose these operation families.
+An effect family contains one to eight zero-argument operations returning numbers or `bool`. A synchronous, nongeneric function can declare multiple families in its unbraced `uses` list alongside built-in effects. Effects may use ordinary module visibility and imports. Two aliases for the same declaration refer to the same family. A function's visibility cannot exceed that of an effect in its signature. A `perform` or named call forwarding a family requires a matching enclosing handler or declaration. Entry points, worker entry functions, and callable values cannot expose these operation families. The compiler accepts at most 16 families in one build.
 
 ```dahl
 effect Reader:
@@ -799,25 +799,51 @@ pure def fixed() returns i32:
             return resume(move rest, 21)
 ```
 
-Every operation clause must tail-resume with a scalar literal. The return clause returns its argument. A deep handler stays in effect through repeated operations and named calls that forward that family. The compiler lowers the supported cases to an extra scalar argument. `handle local` allocates no continuation storage. `handle heap` exposes `heap` and can use the same lowering. General operation payloads, case bodies, cancellation and shallow resumption remain future work.
+Each declared operation requires one clause. It must tail-resume using a scalar literal or a scalar `comptime(...)` value. The return clause evaluates one scalar expression and may transform the protected computation's result type. Clauses can be written in any order. A deep handler stays in effect through repeated operations and named calls. When its return expression runs, the matched handler has been removed and enclosing handlers remain active. The compiler lowers this subset to scalar arguments and ordinary calls. `handle local` allocates no continuation storage. `handle heap` exposes `heap` and uses the same lowering for this subset. The broader design still needs general operation payloads, resumed continuations that return to their operation clauses, explicit cancellation and cleanup, shallow resumption, and user-defined families in open effect rows.
 
-### Compile-time metadata
+### Compile-time execution, generation, and metadata
 
-`comptime(meta.sizeOf<T>())` and `comptime(meta.alignOf<T>())` produce `usize` constants from the Windows x64 target layout. `comptime(meta.fieldCount<T>())` counts a record's visible fields or a tuple's elements. `comptime(meta.caseCount<T>())` counts an enum's cases. Each takes a concrete type. These queries can initialize named constants and produce no runtime reflection tables. Arbitrary compile-time function execution, typed code generation, and build workspaces remain future work.
+`comptime(expression)` evaluates a typed expression in the compiler and can embed an integer, `bool`, or `unit` result. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these scalar types. The evaluator supports calls and recursion, lexical locals and assignment, `if` and `while`, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and division by zero during evaluation also produce compile errors.
+
+At module level, `comptime(expression)` must yield `unit`. `meta.require(condition, "message")` checks a compile-time assertion. In runtime function bodies, `comptime if condition:` selects an indented body before type checking it. An optional `else:` supplies the other body. The discarded block is skipped. Generic functions may declare explicitly supplied integer or Boolean parameters such as `const Limit: u32`. Place type parameters first, then constant parameters, then effect parameters. A const-generic function has a complete value signature. Its body is checked at specialization, and each const argument is a scalar literal or a compatible compile-time expression.
+
+`meta.sizeOf<T>()` and `meta.alignOf<T>()` report the Windows x64 target layout. `meta.fieldCount<T>()` counts visible record fields or tuple elements, and `meta.caseCount<T>()` counts enum cases. `meta.type<T>()` returns an opaque `meta.Type` handle that supports layout, kind, and collection length queries. These handles stay in the evaluator.
+
+```dahl
+comptime def actorFields(info: meta.Type) returns meta.Declarations:
+    return meta.code.constant("ActorFieldCount", info.fields().len())
+
+@derive(actorFields)
+record Actor:
+    id: u32
+    active: bool
+
+emit meta.code.constant("ActorBytes", meta.type<Actor>().size())
+```
+
+Derives on concrete records and enums run in declaration order, then module-level compile-time actions run in source order. `meta.code.constant` makes one module-local typed constant from a literal identifier and a reifiable scalar. `emit` inserts it subject to ordinary name-collision rules. Full typed-body inspection, quotation, declaration and body rewriting, build workspaces, and opt-in runtime descriptor tables remain future work.
 
 ### Mode annotations
 
 The form `Type @ mode mode` checks guarantees already implied by a value's type and Dahl ownership. For example, `slice<u32> @ local read` checks that a parameter is a borrowed read-only view. `mutableSlice<u32> @ local unique` checks that it is an exclusive borrowed view. Write `(def(u32) returns u32) @ once stateless` for a pure callable that can be called at most once. It participates in ownership checking. Invoking a once binding consumes it. Moving it to an ordinary reusable callable parameter is rejected.
 
-Available type-level assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. A type must imply the requested assertion. Assigning an annotation cannot add permission to move, dereference, or share a value. These annotations and affine-use checks add no runtime metadata.
+Available type-level assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. A type must imply the requested assertion. `mutableSlice<T> @ write` narrows a mutable slice over supported copyable elements. Writing and `len()` are permitted. Reading, iterating, and borrowing its elements are rejected. Passing a write-only view as an ordinary readable mutable slice is rejected. The write-only view has the ordinary slice ABI. Richer flow inference and mode parameters remain future work.
 
 ### Bulk slice operations
 
-The `par` namespace supports `mapInto`, `mapInPlace`, `zipMapInto`, `filterInto`, `gatherInto`, `fold`, `prefixFoldInto`, `reduce`, and `scanInto`. They use shared input slices and caller-owned exclusive output slices over supported copyable array elements. Kernels have a closed empty effect row. Direct operations process indices in increasing order and conserve existing trap semantics. LLVM may vectorize legal loops. These operators make no implicit heap allocations and launch no workers.
+Direct `par` operations use shared input slices and caller-owned exclusive output slices over supported copyable array elements. Kernels have a closed empty effect row. Direct operations process indices in their defined order and preserve existing trap semantics. LLVM may vectorize legal loops. Direct operators make no implicit heap allocations.
 
 Map, zip and prefix fold require equal lengths. `filterInto` requires capacity for the full input, compacts stably, returns the number written, and leaves the unused tail intact. `gatherInto` permits repeated `usize` indexes and validates every index before writing any output. `fold` takes an initial value and performs an exact left fold. `prefixFoldInto` writes the corresponding inclusive prefixes using the same accumulator rule. Output writes contribute `mutation`. The aliases and lifetimes of the input and output—including views made from the same owner—must satisfy ordinary Dahl borrowing.
 
 `par.reduce(input, par.wrappingSum<u32>())` uses a certified associative operation and returns its identity for an empty input. `par.scanInto(input, move output, par.wrappingSum<u32>())` writes the inclusive prefixes to a same-length output. The supported unsigned-integer monoids are `wrappingSum`, `bitAnd`, `bitOr`, `bitXor`, `minimum`, and `maximum`. Their types must match the input element type. Use the ordered fold or prefix fold to preserve arbitrary callback order, including strict floating-point addition.
+
+`par.treeReduce(input, identity, combine, move scratch)` combines adjacent pairs left to right at each level, carries an odd trailing element, and repeats until one value remains. Empty input yields the identity. For input of two or more elements, scratch needs capacity for the first level rounded up. `par.segmentedScanInto(input, offsets, move output, monoid)` performs an inclusive scan per segment, including empty segments. The offsets must start at zero, be nondecreasing, and end at the input length. It checks offsets and lengths before writing.
+
+`par.scatterInto(values, indexes, move destination, move scratch)` returns `result<unit, parError>`. Scratch is a `u8` slice with space for one marker per destination element. The operation validates equal input lengths, scratch capacity, and valid distinct indexes before writing the destination. Errors are `parError.length`, `parError.scratch`, `parError.bounds`, or `parError.duplicate`. A failed operation preserves the destination. Scratch contents are temporary.
+
+`par.mapIntoOn(pool, input, move output, kernel, grain)` and `par.mapInPlaceOn(pool, move output, kernel, grain)` use an exclusive reference to a persistent worker pool. They check the grain, input/output shape, job count, and job payload size before submitting jobs. The scalar kernel must be provably total and have no effects. The operation waits for all disjoint ranges and contributes `threads` and `mutation`. It uses the pool's existing workers and slots. A nonempty batch requires at least 24 bytes per slot.
+
+Use `par.input`, `par.map`, and `par.zipMap` as inline plans inside `par.writeInto` or `par.reducePlan`. The compiler validates shapes before execution and evaluates the plan in a single traversal without intermediate arrays. Inline plans and pool maps currently certify named single-return scalar kernels using wrapping operations, comparisons, and Boolean logic. Richer plan storage, additional pool-backed operators, and a general totality proof remain future work.
 
 ## Design references
 

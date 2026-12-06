@@ -1,0 +1,33 @@
+pure def triple(value: u32) returns u32:
+    return wrappingMul(value, 3)
+
+pure def increase(value: u32) returns u32:
+    return wrappingAdd(value, 1)
+
+def checkPool() returns result<bool, allocError>:
+    local mutable workers = pool.new(heap, 3, 3, 24)
+    local input = array.tryFilled(heap, 35, 7u32)?
+    local mutable output = array.tryFilled(heap, 35, 0u32)?
+    local emptyInput = array.tryFilled(heap, 0, 0u32)?
+    local mutable emptyOutput = array.tryFilled(heap, 0, 0u32)?
+    par.mapIntoOn(borrow mutable workers, emptyInput.asSlice(), emptyOutput.asMutableSlice(), triple, 1)
+    local mutable grain = 1usize
+    for turn in (0usize, 5000usize):
+        par.mapIntoOn(borrow mutable workers, input.asSlice(), output.asMutableSlice(), triple, grain)
+        par.mapInPlaceOn(borrow mutable workers, output.asMutableSlice(), increase, grain)
+        for value in output.asSlice():
+            if value != 22:
+                return result.ok(false)
+        if grain == 40:
+            grain = 1
+        else:
+            grain = grain + 1
+    return result.ok(true)
+
+def main():
+    match checkPool():
+        case result.ok(valid):
+            if not valid:
+                return 1
+        case result.err(error):
+            return 2

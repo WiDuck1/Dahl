@@ -1,0 +1,34 @@
+pure def add(left: u32, right: u32) returns u32:
+    return wrappingAdd(left, right)
+
+pure def increment(value: u32) returns u32:
+    return wrappingAdd(value, 1)
+
+export def fused(input: slice<u32>, output: mutableSlice<u32>) uses mutation:
+    par.writeInto(
+        par.map(par.zipMap(par.input(input), par.input(input), add), increment),
+        move output
+    )
+
+pure def fusedTotal(input: slice<u32>) returns u32:
+    return par.reducePlan(
+        par.map(par.zipMap(par.input(input), par.input(input), add), increment),
+        par.wrappingSum<u32>()
+    )
+
+def check() returns result<bool, allocError>:
+    local input = array.tryFilled(heap, 9, 7u32)?
+    local mutable output = array.tryFilled(heap, 9, 0u32)?
+    fused(input.asSlice(), output.asMutableSlice())
+    for value in output.asSlice():
+        if value != 15:
+            return result.ok(false)
+    return result.ok(fusedTotal(input.asSlice()) == 135)
+
+def main():
+    match check():
+        case result.ok(valid):
+            if not valid:
+                return 1
+        case result.err(error):
+            return 2

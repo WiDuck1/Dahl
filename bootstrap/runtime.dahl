@@ -57,6 +57,8 @@ export def dahl_runtime_check(status: i32) returns i32:
         return 104
     if auditMode == 5 and (sampleCount(countThreads) != 0 or sampleCount(countPeakTimers) < 2 or sampleCount(countTimers) != 0):
         return 105
+    if auditMode == 8 and (allocations != 6 or sampleCount(countThreads) != 3):
+        return 108
     return 0
 
 export def memcpy(destination: pointer, source: pointer, count: usize) returns pointer:
@@ -880,6 +882,38 @@ export def dahl_native_jobs_close(group: pointer):
     rawStore(rawOffset(poolValue, poolClaimed), 0usize)
     rawStore(rawOffset(poolValue, poolFinished), 0usize)
     ReleaseSRWLockExclusive(poolValue)
+
+export def dahl_native_par_map(poolValue: pointer, input: pointer, output: pointer, length: usize, inputBytes: usize, outputBytes: usize, grain: usize, callback: pointer):
+    if grain == 0:
+        rawTrap()
+    if length == 0:
+        return
+    if inputBytes == 0 or outputBytes == 0 or length > 18446744073709551615usize / inputBytes or length > 18446744073709551615usize / outputBytes:
+        rawTrap()
+    local workers = rawSize(rawOffset(poolValue, poolWorkerCount))
+    local mutable chunks = length / grain
+    if chunks == 0:
+        chunks = 1
+    if chunks > workers:
+        chunks = workers
+    if chunks > rawSize(rawOffset(poolValue, poolCapacity)) or rawSize(rawOffset(poolValue, poolBytes)) < 24:
+        rawTrap()
+    local group = rawStack(16)
+    local payload = rawStack(24)
+    local width = length / chunks
+    local surplus = length - width * chunks
+    local mutable position = 0usize
+    dahl_native_jobs_open(poolValue, chunks, group)
+    for chunk in (0usize, chunks):
+        local mutable amount = width
+        if chunk < surplus:
+            amount = amount + 1
+        rawStore(payload, rawOffset(input, position * inputBytes))
+        rawStore(rawOffset(payload, 8), rawOffset(output, position * outputBytes))
+        rawStore(rawOffset(payload, 16), amount)
+        dahl_native_jobs_submit(group, callback, payload, 24)
+        position = position + amount
+    dahl_native_jobs_close(group)
 
 # Each cooperative task has an owning group link and a separate scheduler link.
 constant taskSibling: usize = 8

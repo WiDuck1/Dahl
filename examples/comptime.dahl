@@ -1,0 +1,43 @@
+comptime def fibonacci(index: u32) returns u32:
+    if index < 2:
+        return index
+    return fibonacci(index - 1) + fibonacci(index - 2)
+
+pure def triangle(count: i32) returns i32:
+    local mutable i = 0
+    local mutable sum = 0
+    while i < count:
+        i = i + 1
+        sum = sum + i
+    return sum
+
+constant Frames: u32 = comptime(fibonacci(10))
+constant Moves: i32 = comptime(triangle(100))
+comptime(meta.require(Frames == 55, "unexpected frame count"))
+comptime(meta.require(false and (1 / 0 == 0) or true, "short circuit"))
+
+pure def frameBudget() returns u32:
+    comptime if meta.sizeOf<usize>() == 8:
+        return Frames
+    else:
+        return 0
+
+pure def clamp<const Limit: u32, const Fixed: bool>(value: u32) returns u32:
+    comptime if Fixed:
+        return Limit
+    else:
+        if value > Limit:
+            return Limit
+        return value
+
+def main():
+    if frameBudget() != 55 or Moves != triangle(100):
+        return 1
+    if comptime(wrappingAdd(4294967295u32, 1)) != 0:
+        return 2
+    if comptime(-2147483648 / 2) != -1073741824:
+        return 3
+    if clamp<2u32, false>(1) != 1 or clamp<2u32, true>(1) != 2:
+        return 4
+    if clamp<comptime(5u32 + 5), false>(12) != 10:
+        return 5

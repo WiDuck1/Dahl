@@ -1,0 +1,20 @@
+comptime def actorFieldCount(info: meta.Type) returns meta.Declarations:
+    return meta.code.constant("ActorFieldCount", info.fields().len())
+
+@derive(actorFieldCount)
+record Actor:
+    id: u32
+    active: bool
+
+emit meta.code.constant("ActorBytes", meta.type<Actor>().size())
+emit meta.code.constant("SignedConstant", -2147483648i32)
+emit meta.code.constant("UnsignedConstant", 18446744073709551615usize)
+comptime(meta.require(meta.type<Actor>().isRecord(), "Actor must remain a record"))
+
+def main():
+    if ActorFieldCount != 2 or ActorBytes != 8:
+        return 1
+    if SignedConstant != -2147483648:
+        return 2
+    if UnsignedConstant != 18446744073709551615usize:
+        return 3
