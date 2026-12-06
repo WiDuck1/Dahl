@@ -19,6 +19,7 @@ constant tkFormatText: i32 = 270
 constant tkFormatField: i32 = 271
 constant tkFormatClose: i32 = 272
 constant tkFormatPrecision: i32 = 273
+constant tkRowTail: i32 = 274
 constant tyUnit: i32 = 1
 constant tyBool: i32 = 2
 constant tyI32: i32 = 3
@@ -197,6 +198,32 @@ constant fnResultHintsLane: i32 = 155
 constant resultHintSiteLane: i32 = 156
 constant resultHintTypeLane: i32 = 157
 constant resultHintNextLane: i32 = 158
+constant fnEffectCountLane: i32 = 159
+constant fnEffectNameLane: i32 = 160
+constant fnEffectLimitLane: i32 = 161
+constant callEffectLane: i32 = 162
+constant callEffectSeenLane: i32 = 163
+constant instanceEffectLane: i32 = 164
+constant fnEffectBoundLane: i32 = 165
+constant fnEffectTermLane: i32 = 166
+constant rowLeftLane: i32 = 167
+constant rowRightLane: i32 = 168
+constant rowWithoutLane: i32 = 169
+constant checkActualRowLane: i32 = 170
+constant checkExpectedRowLane: i32 = 171
+constant checkRowSiteLane: i32 = 172
+constant checkRowFunctionLane: i32 = 173
+constant modeCheckTypeLane: i32 = 174
+constant modeCheckTokenLane: i32 = 175
+constant modeCheckFunctionLane: i32 = 176
+constant userEffectNameLane: i32 = 177
+constant userEffectModuleLane: i32 = 178
+constant userEffectOpLane: i32 = 179
+constant userEffectTypeLane: i32 = 180
+constant fnUserEffectLane: i32 = 181
+constant activeEffectLane: i32 = 182
+constant callableOnceLane: i32 = 183
+constant tableStride: i32 = 184
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -255,6 +282,11 @@ constant lambdaSlotKey: i32 = 55
 constant lambdaLocalKey: i32 = 56
 constant lambdaPendingKey: i32 = 57
 constant resultHintsKey: i32 = 58
+constant effectTermsKey: i32 = 59
+constant rowChecksKey: i32 = 60
+constant modeChecksKey: i32 = 61
+constant userEffectsKey: i32 = 62
+constant handledLineKey: i32 = 63
 constant kindRecord: i32 = 1
 constant kindEnum: i32 = 2
 constant nominalBase: i32 = 1000
@@ -290,16 +322,18 @@ constant effThreads: i32 = 64
 constant effSync: i32 = 128
 constant effSchedule: i32 = 256
 constant allEffects: i32 = 511
+constant firstRowBit: i32 = 512
+constant effectTermBase: i32 = -1000000
 constant viewRef: i32 = 1
 constant viewMutRef: i32 = 2
 constant viewSlice: i32 = 3
 constant viewMutSlice: i32 = 4
 
 def cell(row: i32, lane: i32) returns i32:
-    return bootGet(row * 160 + lane)
+    return bootGet(row * tableStride + lane)
 
 def put(row: i32, lane: i32, value: i32) returns unit:
-    bootSet(row * 160 + lane, value)
+    bootSet(row * tableStride + lane, value)
 
 def state(key: i32) returns i32:
     return cell(key, stateLane)
@@ -373,7 +407,8 @@ def lexAtom(at: i32) returns i32:
         index = index + 1
         kind = tkGe
     elseif byte == 46 and bootByte(index) == 46:
-        bootFail(start, "use (start, stop) or (start, stop, step) for a range")
+        index = index + 1
+        kind = tkRowTail
     elseif byte == 46 and digit(bootByte(index)):
         token(46, start, 1)
         start = index
@@ -579,6 +614,9 @@ def accept(kind: i32) returns bool:
     return true
 
 def expect(kind: i32, spelling: text) returns unit:
+    if kind == tkLine and state(handledLineKey) == position() + 1:
+        set(handledLineKey, 0)
+        return
     if not accept(kind):
         fail(spelling)
 
@@ -1270,6 +1308,8 @@ def qualifiedName(first: i32) returns i32:
 
 def requireFreshName(name: i32) returns unit:
     local moduleId = state(moduleKey)
+    if userEffectAt(name) != 0:
+        fail("duplicate module effect name")
     if rawSymbol(moduleId, name, symbolType) >= 0 or rawSymbol(moduleId, name, symbolFunction) >= 0 or rawSymbol(moduleId, name, symbolConstant) >= 0 or childModule(moduleId, name) >= 0 or importRow(moduleId, name) >= 0 or moduleQualifier(moduleId, name) >= 0:
         fail("duplicate or reserved module name")
 
@@ -1356,6 +1396,8 @@ def containsProperty(input: i32, property: i32) returns bool:
         return property == 1 and not parameterIsCopy(typ)
     if isHandle(typ):
         return property == 1
+    if isCallable(typ):
+        return property == 1 and onceCallable(typ)
     if isArray(typ) or typ == tyString or typ == tyArena or typ == tyFrame or typ == tyPool or isMutex(typ) or isGroup(typ) or typ == tyLock:
         return property == 1 or property == 3
     if viewKind(typ) != 0 or typ == tyText:
@@ -1624,6 +1666,11 @@ def readTupleType() returns i32:
             more = current() != 41
         else:
             if count == 1:
+                local callable = cell(frame, typeScratchLane)
+                if isCallable(callable) and current() == 41 and cell(position() + 1, kindLane) == 64:
+                    skip()
+                    set(typeParseKey, depth)
+                    return callable
                 fail("a one-element tuple type needs a trailing comma")
             more = false
     expect(41, "expected end of tuple type")
@@ -1796,6 +1843,12 @@ def isSigned(typ: i32) returns bool:
     return typ == tyI32 or typ == tyI8
 
 def readType() returns i32:
+    local typ = readBaseType()
+    if accept(64):
+        return readModes(typ)
+    return typ
+
+def readBaseType() returns i32:
     if accept(40):
         return readTupleType()
     if state(modeKey) == 2 and eat("pointer"):
@@ -1853,7 +1906,7 @@ def readType() returns i32:
         local mutable kind = viewRef
         if eat("mutable"):
             kind = viewMutRef
-        return viewType(kind, readType())
+        return viewType(kind, readBaseType())
     if word("slice") or word("mutableSlice"):
         local mutable kind = viewSlice
         if word("mutableSlice"):
@@ -1877,6 +1930,108 @@ def readType() returns i32:
     fail("unsupported or missing type in native compiler")
     return tyUnit
 
+def modeAxis(name: i32) returns i32:
+    if atWord(name, "local") or atWord(name, "global"):
+        return 1
+    if atWord(name, "unique") or atWord(name, "aliased"):
+        return 2
+    if atWord(name, "many") or atWord(name, "once"):
+        return 4
+    if atWord(name, "portable"):
+        return 8
+    if atWord(name, "uncontended") or atWord(name, "shared") or atWord(name, "contended"):
+        return 16
+    if atWord(name, "read") or atWord(name, "read_write") or atWord(name, "immutable"):
+        return 32
+    if atWord(name, "stateless"):
+        return 64
+    if atWord(name, "unyielding"):
+        return 128
+    if atWord(name, "forkable"):
+        return 256
+    return 0
+
+def modeSupported(typ: i32, name: i32) returns bool:
+    local kind = viewKind(typ)
+    local sharedView = kind == viewRef or kind == viewSlice or typ == tyText
+    local exclusive = (kind == viewMutRef or kind == viewMutSlice) and not borrowedView(element(typ))
+    local scalar = isInt(typ) or isFloat(typ) or typ == tyBool or typ == tyUnit
+    if atWord(name, "local"):
+        return borrowedView(typ)
+    if atWord(name, "global"):
+        return not unresolvedType(typ) and not borrowedView(typ) and not cannotStore(typ)
+    if atWord(name, "unique"):
+        return exclusive or isArray(typ) or typ == tyString
+    if atWord(name, "aliased"):
+        return sharedView
+    if atWord(name, "many"):
+        return not owns(typ) and not cannotStore(typ)
+    if atWord(name, "once"):
+        return isCallable(typ)
+    if atWord(name, "portable"):
+        return transferable(typ)
+    if atWord(name, "uncontended"):
+        return exclusive or scalar or isArray(typ) or typ == tyString
+    if atWord(name, "shared") or atWord(name, "immutable"):
+        return sharedView or scalar
+    if atWord(name, "contended"):
+        return isMutex(typ)
+    if atWord(name, "read"):
+        return sharedView or scalar
+    if atWord(name, "read_write"):
+        return exclusive
+    if not isCallable(typ):
+        return false
+    local effects = cell(typ - callableBase, callableEffectLane)
+    if effects < 0 or effects >= firstRowBit:
+        return false
+    if atWord(name, "stateless"):
+        return effects == 0
+    if atWord(name, "unyielding"):
+        return not hasEffect(effects, effSchedule)
+    return withoutEffects(effects, lockEffects() + effSync) == 0
+
+def requireMode(typ: i32, name: i32):
+    if not modeSupported(typ, name):
+        diagnosticStart(name, 1)
+        write("type cannot guarantee mode '")
+        nameOf(name)
+        write("': ")
+        describeType(typ)
+        diagnosticEnd()
+
+def readModes(typ: i32) returns i32:
+    local mutable seen = 0
+    local mutable more = true
+    local mutable qualified = typ
+    while more:
+        local name = readName()
+        local axis = modeAxis(name)
+        if axis == 0:
+            bootFail(cell(name, startLane), "unknown or unsupported mode")
+        if hasEffect(seen, axis):
+            bootFail(cell(name, startLane), "only one mode is allowed per axis")
+        seen = seen + axis
+        if state(layoutsReadyKey) == 0:
+            local check = state(modeChecksKey)
+            put(check, modeCheckTypeLane, typ)
+            put(check, modeCheckTokenLane, name)
+            put(check, modeCheckFunctionLane, state(typeFunctionKey))
+            set(modeChecksKey, check + 1)
+        else:
+            requireMode(typ, name)
+        if atWord(name, "once") and isCallable(typ):
+            qualified = makeOnceCallable(typ)
+        more = current() == tkName and modeAxis(position()) != 0
+    return qualified
+
+def verifyModes():
+    local previous = state(typeFunctionKey)
+    for check in (0, state(modeChecksKey)):
+        set(typeFunctionKey, cell(check, modeCheckFunctionLane))
+        requireMode(cell(check, modeCheckTypeLane), cell(check, modeCheckTokenLane))
+    set(typeFunctionKey, previous)
+
 def effectAt(row: i32) returns i32:
     if atWord(row, "mutation"):
         return effMutation
@@ -1896,7 +2051,47 @@ def effectAt(row: i32) returns i32:
         return effSchedule
     return 0
 
+def rowBit(index: i32) returns i32:
+    local mutable bit = firstRowBit
+    for i in (0, index):
+        bit = bit * 2
+    return bit
+
+def findEffectParameter(fn: i32, name: i32) returns i32:
+    for i in (0, cell(fn, fnEffectCountLane)):
+        if same(name, param(fn, i, fnEffectNameLane)):
+            return i
+    return -1
+
+def readEffectSet(openRows: bool) returns i32:
+    if accept(125):
+        return 0
+    local mutable mask = 0
+    local mutable more = true
+    while more:
+        local mutable effect = 0
+        if accept(tkRowTail):
+            if not openRows or state(typeFunctionKey) == 0:
+                fail("effect row parameters require an enclosing generic function")
+            local name = readName()
+            local index = findEffectParameter(state(typeFunctionKey) - 1, name)
+            if index < 0:
+                bootFail(cell(name, startLane), "unknown effect row parameter")
+            effect = rowBit(index)
+        else:
+            effect = effectAt(position())
+            if effect == 0:
+                fail("expected a language effect")
+            skip()
+        if not hasEffect(mask, effect):
+            mask = mask + effect
+        more = accept(44)
+    expect(125, "expected end of effect row")
+    return mask
+
 def readEffects() returns i32:
+    if accept(123):
+        return readEffectSet(true)
     local mutable mask = 0
     local mutable more = true
     while more:
@@ -1912,10 +2107,51 @@ def readEffects() returns i32:
             skip()
     return mask
 
+def rowParameterLimit(fn: i32, index: i32) returns i32:
+    local limit = param(fn, index, fnEffectLimitLane)
+    if limit == 0:
+        return allEffects
+    return limit - 1
+
+def readRowConstraints(fn: i32):
+    if not eat("where"):
+        return
+    local mutable more = true
+    while more:
+        local name = readName()
+        local index = findEffectParameter(fn, name)
+        if index < 0:
+            bootFail(cell(name, startLane), "unknown effect row in where constraint")
+        local within = eat("within")
+        if not within and not eat("excludes"):
+            fail("expected within or excludes in the effect row constraint")
+        expect(123, "expected a closed effect set")
+        local mask = readEffectSet(false)
+        local allowed = rowParameterLimit(fn, index)
+        if within:
+            put(fn * 32 + index, fnEffectLimitLane, allowed - withoutEffects(allowed, mask) + 1)
+        else:
+            put(fn * 32 + index, fnEffectLimitLane, withoutEffects(allowed, mask) + 1)
+        more = eat("and")
+
 def internCallable(frame: i32, count: i32, result: i32, effect: i32) returns i32:
+    return internCallableMode(frame, count, result, effect, 0)
+
+def onceCallable(typ: i32) returns bool:
+    return isCallable(typ) and cell(typ - callableBase, callableOnceLane) != 0
+
+def makeOnceCallable(typ: i32) returns i32:
+    local row = typ - callableBase
+    local frame = state(callableParseKey) * 32
+    local count = cell(row, callableArgsLane)
+    for i in (0, count):
+        put(frame + i, callableScratchLane, cell(row * 32 + i, callableTypeLane))
+    return internCallableMode(frame, count, cell(row, callableResultLane), cell(row, callableEffectLane), 1)
+
+def internCallableMode(frame: i32, count: i32, result: i32, effect: i32, once: i32) returns i32:
     local mutable row = 0
     while row < state(callableCountKey):
-        if cell(row, callableArgsLane) == count and cell(row, callableResultLane) == result and cell(row, callableEffectLane) == effect:
+        if cell(row, callableArgsLane) == count and cell(row, callableResultLane) == result and cell(row, callableEffectLane) == effect and cell(row, callableOnceLane) == once:
             local mutable equal = true
             local mutable i = 0
             while i < count:
@@ -1927,6 +2163,7 @@ def internCallable(frame: i32, count: i32, result: i32, effect: i32) returns i32
     put(row, callableArgsLane, count)
     put(row, callableResultLane, result)
     put(row, callableEffectLane, effect)
+    put(row, callableOnceLane, once)
     local mutable i = 0
     while i < count:
         put(row * 32 + i, callableTypeLane, cell(frame + i, callableScratchLane))
@@ -1946,8 +2183,6 @@ def readCallable() returns i32:
             if count == 32:
                 fail("at most 32 parameters in a callable type")
             local typ = readType()
-            if unresolvedType(typ):
-                fail("unsupported callable parameter type")
             put(frame + count, callableScratchLane, typ)
             count = count + 1
             more = accept(44)
@@ -1997,6 +2232,16 @@ def collectTypeNames(moduleId: i32) returns unit:
                 kind = kindRecord
             elseif eat("enum"):
                 kind = kindEnum
+            elseif eat("effect"):
+                local name = readName()
+                requireFreshName(name)
+                if effectAt(name) != 0:
+                    fail("a user effect cannot use a reserved effect name")
+                local id = state(userEffectsKey) + 1
+                put(id, userEffectNameLane, name)
+                put(id, userEffectModuleLane, moduleId)
+                set(userEffectsKey, id)
+                expect(58, "expected : after the effect name")
             if kind != 0:
                 local name = readName()
                 requireFreshName(name)
@@ -2089,6 +2334,66 @@ def typeHeader(kind: i32) returns unit:
     skip()
     set(typeDeclarationKey, 0)
 
+def userEffectAt(name: i32) returns i32:
+    for id in (1, state(userEffectsKey) + 1):
+        if cell(id, userEffectModuleLane) == state(moduleKey) and same(name, cell(id, userEffectNameLane)):
+            return id
+    return 0
+
+def readUserEffect() returns i32:
+    local tokenRow = readName()
+    local id = userEffectAt(tokenRow)
+    if id == 0:
+        bootFail(cell(tokenRow, startLane), "unknown user effect family")
+    return id
+
+def effectScalar(typ: i32) returns bool:
+    return isInt(typ) or isFloat(typ) or typ == tyBool
+
+def effectHeader():
+    local id = readUserEffect()
+    expect(58, "expected the effect block")
+    expect(tkLine, "expected end of the effect header")
+    expect(tkIndent, "expected an effect operation")
+    if not eat("op"):
+        fail("expected an effect operation")
+    put(id, userEffectOpLane, readName())
+    expect(40, "expected the effect operation parameters")
+    expect(41, "tail-resume effect operations take no parameters")
+    if not eat("returns"):
+        fail("effect operations require a result type")
+    local typ = readType()
+    if not effectScalar(typ):
+        fail("tail-resume effect operations require a numeric or bool result")
+    put(id, userEffectTypeLane, typ)
+    expect(tkLine, "expected end of the effect operation")
+    expect(tkDedent, "the tail-resume implementation supports one operation per effect")
+
+def readFunctionEffects(fn: i32) returns i32:
+    if current() == 123:
+        return readEffects()
+    local mutable mask = 0
+    local mutable more = true
+    while more:
+        local builtin = effectAt(position())
+        if builtin != 0:
+            if hasEffect(mask, builtin):
+                fail("effect declared twice")
+            mask = mask + builtin
+            skip()
+        else:
+            local id = userEffectAt(position())
+            if id == 0:
+                fail("expected a language effect")
+            if cell(fn, fnUserEffectLane) != 0:
+                fail("the tail-resume implementation supports one user effect per function")
+            put(fn, fnUserEffectLane, id)
+            skip()
+        more = current() == 44 and (effectAt(position() + 1) != 0 or userEffectAt(position() + 1) != 0)
+        if more:
+            skip()
+    return mask
+
 def header() returns unit:
     set(typeFunctionKey, 0)
     local visibility = readVisibility()
@@ -2097,6 +2402,11 @@ def header() returns unit:
         while current() != tkLine and current() != 0:
             skip()
         expect(tkLine, "expected end of module declaration")
+        return
+    if eat("effect"):
+        if isPure or visibility != 0:
+            fail("tail-resume effect declarations are module-local")
+        effectHeader()
         return
     if eat("record"):
         if isPure:
@@ -2149,20 +2459,31 @@ def header() returns unit:
         if atWord(name, "main"):
             fail("main cannot be generic")
         local mutable genericCount = 0
+        local mutable effectCount = 0
         local mutable more = true
         while more:
-            if genericCount == 8:
+            if genericCount + effectCount == 8:
                 fail("at most eight generic parameters")
+            local effectParameter = word("effects") and cell(position() + 1, kindLane) == tkName
+            if effectParameter:
+                skip()
             local generic = readName()
-            if parameterType(generic) != 0 or findType(generic) != 0:
-                fail("duplicate generic type parameter")
-            if accept(58):
-                if not eat("copy"):
-                    fail("unknown generic function constraint")
-                put(fn * 32 + genericCount, fnCopyLane, 1)
-            put(fn * 32 + genericCount, genericNameLane, generic)
-            genericCount = genericCount + 1
-            put(fn, fnGenericLane, genericCount)
+            if parameterType(generic) != 0 or findType(generic) != 0 or findEffectParameter(fn, generic) >= 0:
+                fail("duplicate generic parameter")
+            if effectParameter:
+                put(fn * 32 + effectCount, fnEffectNameLane, generic)
+                effectCount = effectCount + 1
+                put(fn, fnEffectCountLane, effectCount)
+            else:
+                if effectCount != 0:
+                    fail("type parameters must precede effect row parameters")
+                if accept(58):
+                    if not eat("copy"):
+                        fail("unknown generic function constraint")
+                    put(fn * 32 + genericCount, fnCopyLane, 1)
+                put(fn * 32 + genericCount, genericNameLane, generic)
+                genericCount = genericCount + 1
+                put(fn, fnGenericLane, genericCount)
             more = accept(44)
         expect(62, "expected end of generic parameters")
     expect(40, "expected parameter list")
@@ -2205,10 +2526,15 @@ def header() returns unit:
     if eat("uses"):
         if isPure:
             fail("pure cannot be combined with uses")
-        allowed = readEffects()
+        allowed = readFunctionEffects(fn)
+    if cell(fn, fnUserEffectLane) != 0 and (isEntry(fn) or asynchronous or genericFunction(fn) or external or visibility != 0):
+        fail("tail-resume user effects require a module-local synchronous named function")
+    if cell(fn, fnEffectCountLane) != 0 and allowed < 0:
+        fail("a function with effect parameters requires an explicit effect bound")
     put(fn, fnEffectsLane, allowed)
+    readRowConstraints(fn)
     if external:
-        if requiresSignature(fn) or cell(fn, fnGenericLane) != 0 or asynchronous:
+        if requiresSignature(fn) or genericFunction(fn) or asynchronous:
             fail("a platform import requires a concrete synchronous signature")
         expect(tkLine, "expected end of platform import")
         put(fn, fnInferredLane, 1)
@@ -2588,6 +2914,14 @@ def emitTypes() returns unit:
 def unresolvedType(typ: i32) returns bool:
     if isParameter(typ) or isVariable(typ):
         return true
+    if isCallable(typ):
+        local row = typ - callableBase
+        if unresolvedType(cell(row, callableResultLane)):
+            return true
+        for i in (0, cell(row, callableArgsLane)):
+            if unresolvedType(cell(row * 32 + i, callableTypeLane)):
+                return true
+        return false
     if viewKind(typ) != 0:
         return unresolvedType(element(typ))
     if isArray(typ):
@@ -2797,9 +3131,10 @@ def localSlot(name: i32, typ: i32, mutableValue: bool) returns i32:
         put(row, varMutableLane, 1)
     if owns(typ):
         put(row, localLiveLane, 1)
-        local flag = allocateSlot(tyBool)
-        put(row, localFlagLane, flag)
-        saveAt(boolean(true), flag)
+        if needsDrop(typ):
+            local flag = allocateSlot(tyBool)
+            put(row, localFlagLane, flag)
+            saveAt(boolean(true), flag)
     set(localCountKey, row + 1)
     return slot
 
@@ -2854,13 +3189,17 @@ def moveLocal() returns i32:
     local row = lookupLocal(readName())
     if row < 0 or isGroup(cell(row, varTypeLane)) or cell(row, varTypeLane) == tyFrame or cell(row, varTypeLane) == tyLock:
         fail("move requires a local binding")
+    return consumeLocal(row)
+
+def consumeLocal(row: i32) returns i32:
     if not owns(cell(row, varTypeLane)):
         return loadLocal(row)
     requireNoBorrow(row)
     local value = loadLocal(row)
     put(value, valueOwnerLane, 0)
     put(row, localLiveLane, 0)
-    saveAt(boolean(false), cell(row, localFlagLane))
+    if needsDrop(valType(value)):
+        saveAt(boolean(false), cell(row, localFlagLane))
     return value
 
 def retainTemporary(value: i32) returns i32:
@@ -3441,6 +3780,12 @@ def constructorContext(typ: i32, hint: i32, frame: i32) returns unit:
         i = i + 1
 
 def formalType(typ: i32, frame: i32) returns i32:
+    if isCallable(typ):
+        local row = typ - callableBase
+        local effect = cell(row, callableEffectLane)
+        if unresolvedType(typ) or effect >= firstRowBit:
+            return formalCallable(row, frame)
+        return typ
     if isArray(typ):
         local item = formalType(element(typ), frame)
         if item == 0:
@@ -3468,9 +3813,43 @@ def formalType(typ: i32, frame: i32) returns i32:
     set(typeParseKey, depth)
     return internType(typeBase(typ), scratch)
 
+def formalCallable(row: i32, frame: i32) returns i32:
+    local depth = state(callableParseKey)
+    local scratch = depth * 32
+    local count = cell(row, callableArgsLane)
+    set(callableParseKey, depth + 1)
+    for i in (0, count):
+        local arg = formalType(cell(row * 32 + i, callableTypeLane), frame)
+        if arg == 0:
+            set(callableParseKey, depth)
+            return 0
+        put(scratch + i, callableScratchLane, arg)
+    local result = formalType(cell(row, callableResultLane), frame)
+    set(callableParseKey, depth)
+    if result == 0:
+        return 0
+    return internCallableMode(scratch, count, result, finishEffectRow(cell(row, callableEffectLane), frame), cell(row, callableOnceLane))
+
+def openCallable(typ: i32) returns bool:
+    return isCallable(typ) and cell(typ - callableBase, callableEffectLane) >= firstRowBit
+
 def constrainFormal(formal: i32, actual: i32, frame: i32) returns unit:
     if isParameter(formal):
         mapCallType(frame, formal, actual)
+    elseif isCallable(formal) and (unresolvedType(formal) or openCallable(formal)):
+        if not isCallable(actual):
+            fail("expected a callable argument")
+        if onceCallable(actual) and not onceCallable(formal):
+            fail("a once callable cannot be passed as reusable")
+        local abstractRow = formal - callableBase
+        local actualRow = actual - callableBase
+        local count = cell(abstractRow, callableArgsLane)
+        if cell(actualRow, callableArgsLane) != count:
+            fail("callable argument has the wrong parameter count")
+        for i in (0, count):
+            constrainFormal(cell(abstractRow * 32 + i, callableTypeLane), cell(actualRow * 32 + i, callableTypeLane), frame)
+        constrainFormal(cell(abstractRow, callableResultLane), cell(actualRow, callableResultLane), frame)
+        inferEffectArgument(cell(abstractRow, callableEffectLane), cell(actualRow, callableEffectLane), frame)
     elseif isArray(formal) and unresolvedType(formal):
         if not isArray(actual):
             fail("array type does not match")
@@ -3489,6 +3868,25 @@ def constrainFormal(formal: i32, actual: i32, frame: i32) returns unit:
             i = i + 1
     else:
         unify(formal, actual)
+
+def inferEffectArgument(formal: i32, actual: i32, frame: i32):
+    local mutable missing = -1
+    local mutable i = 0
+    local mutable bit = firstRowBit
+    while bit <= formal:
+        if hasEffect(formal, bit) and cell(frame + i, callEffectSeenLane) != 2:
+            if missing >= 0:
+                fail("ambiguous effect row; provide explicit effect arguments")
+            missing = i
+        i = i + 1
+        bit = bit * 2
+    if missing < 0:
+        boundEffectRows(actual, finishEffectRow(formal, frame), position())
+        return
+    local gap = omitEffects(actual, finishEffectRow(withoutEffects(formal, rowBit(missing)), frame))
+    local row = frame + missing
+    put(row, callEffectLane, mergeEffectRows(cell(row, callEffectLane), gap))
+    put(row, callEffectSeenLane, 1)
 
 def constructedType(typ: i32, frame: i32) returns i32:
     local count = typeGenerics(typ)
@@ -4028,9 +4426,320 @@ def arrayOperation(hint: i32) returns i32:
     fail("unknown array operation")
     return 0
 
+def bulkSlice(writable: bool) returns i32:
+    local view = argumentOf(0)
+    local typ = valType(view)
+    if writable and viewKind(typ) != viewMutSlice:
+        fail("parallel output requires an exclusive mutable slice")
+    if not writable and viewKind(typ) != viewSlice:
+        fail("parallel input requires a shared slice")
+    requireArrayItem(element(typ))
+    protectBorrow(loanOf(view))
+    return view
+
+def bulkKernel(first: i32, second: i32, output: i32) returns i32:
+    local frame = state(callableParseKey) * 32
+    put(frame, callableScratchLane, first)
+    local mutable count = 1
+    if second != 0:
+        put(frame + 1, callableScratchLane, second)
+        count = 2
+    local expected = internCallable(frame, count, output, 0)
+    return argumentOf(expected)
+
+def callBulkKernel(kernel: i32, first: i32, second: i32, resultType: i32) returns i32:
+    local value = valueOf(resultType)
+    lhs(value)
+    write("call ")
+    irType(resultType)
+    write(" ")
+    register(kernel)
+    write("(")
+    typed(first)
+    if second != 0:
+        write(", ")
+        typed(second)
+    write(")\n")
+    return value
+
+def startBulkCounter() returns i32:
+    local counter = allocateSlot(tyUsize)
+    saveAt(integerConstant(tyUsize, "0"), counter)
+    return counter
+
+def advanceBulkCounter(counter: i32, index: i32):
+    saveAt(emitBinary("add nuw ", index, integerConstant(tyUsize, "1"), tyUsize), counter)
+
+def checkGatherIndexes(data: i32, length: i32, sourceLength: i32):
+    local counter = startBulkCounter()
+    local head = fresh()
+    local inside = fresh()
+    local done = fresh()
+    branch(head)
+    openBlock(head)
+    local index = loadSlot(counter, tyUsize)
+    when(emitBinary("icmp ult ", index, length, tyBool), inside, done)
+    openBlock(inside)
+    local target = loadPointer(itemAddress(tyUsize, data, index), tyUsize)
+    guard(emitBinary("icmp uge ", target, sourceLength, tyBool))
+    advanceBulkCounter(counter, index)
+    branch(head)
+    openBlock(done)
+
+def bulkMap(operation: i32) returns i32:
+    # Map, in-place map, zip, stable filter, and checked gather share one traversal.
+    local loans = state(loansKey)
+    local mutable source = 0
+    local mutable extra = 0
+    if operation != 2:
+        source = bulkSlice(false)
+        expect(44, "expected another parallel argument")
+    if operation == 3 or operation == 5:
+        extra = bulkSlice(false)
+        expect(44, "expected the parallel output")
+    local output = bulkSlice(true)
+    if operation == 2:
+        source = output
+    local inputType = element(valType(source))
+    local outputType = element(valType(output))
+    local mutable kernel = 0
+    if operation == 5:
+        if element(valType(extra)) != tyUsize or inputType != outputType:
+            fail("gatherInto requires usize indexes and matching element types")
+    else:
+        expect(44, "expected the parallel kernel")
+        if operation == 3:
+            kernel = bulkKernel(inputType, element(valType(extra)), outputType)
+        elseif operation == 4:
+            if inputType != outputType:
+                fail("filterInto requires matching element types")
+            kernel = bulkKernel(inputType, 0, tyBool)
+        else:
+            kernel = bulkKernel(inputType, 0, outputType)
+    expect(41, "expected end of parallel arguments")
+    recordEffect(effMutation)
+    local sourceLength = extract(source, 1)
+    local capacity = extract(output, 1)
+    local mutable length = sourceLength
+    local mutable extraData = 0
+    if extra != 0:
+        extraData = extract(extra, 0)
+        local extraLength = extract(extra, 1)
+        if operation == 3:
+            guard(emitBinary("icmp ne ", sourceLength, extraLength, tyBool))
+        else:
+            length = extraLength
+    if operation == 4:
+        guard(emitBinary("icmp ult ", capacity, length, tyBool))
+    else:
+        guard(emitBinary("icmp ne ", capacity, length, tyBool))
+    if operation == 5:
+        checkGatherIndexes(extraData, length, sourceLength)
+    local inputData = extract(source, 0)
+    local outputData = extract(output, 0)
+    local counter = startBulkCounter()
+    local mutable written = 0
+    if operation == 4:
+        written = startBulkCounter()
+    local head = fresh()
+    local inside = fresh()
+    local done = fresh()
+    branch(head)
+    openBlock(head)
+    local index = loadSlot(counter, tyUsize)
+    when(emitBinary("icmp ult ", index, length, tyBool), inside, done)
+    openBlock(inside)
+    local mutable from = index
+    if operation == 5:
+        from = loadPointer(itemAddress(tyUsize, extraData, index), tyUsize)
+    local input = loadPointer(itemAddress(inputType, inputData, from), inputType)
+    local mutable next = 0
+    if operation == 4:
+        local include = fresh()
+        next = fresh()
+        when(callBulkKernel(kernel, input, 0, tyBool), include, next)
+        openBlock(include)
+        local offset = loadSlot(written, tyUsize)
+        storePointer(input, itemAddress(outputType, outputData, offset))
+        advanceBulkCounter(written, offset)
+        branch(next)
+        openBlock(next)
+    else:
+        local mutable result = input
+        if operation == 3:
+            local typ = element(valType(extra))
+            local other = loadPointer(itemAddress(typ, extraData, index), typ)
+            result = callBulkKernel(kernel, input, other, outputType)
+        elseif operation != 5:
+            result = callBulkKernel(kernel, input, 0, outputType)
+        storePointer(result, itemAddress(outputType, outputData, index))
+    advanceBulkCounter(counter, index)
+    branch(head)
+    openBlock(done)
+    set(loansKey, loans)
+    if operation == 4:
+        return loadSlot(written, tyUsize)
+    return integerConstant(tyUnit, "0")
+
+def readBulkMonoid(item: i32) returns i32:
+    if not eat("par"):
+        fail("expected a certified par monoid")
+    expect(46, "expected the monoid name")
+    local name = readName()
+    local mutable operation = 0
+    if atWord(name, "wrappingSum"):
+        operation = 1
+    elseif atWord(name, "bitOr"):
+        operation = 2
+    elseif atWord(name, "bitXor"):
+        operation = 3
+    elseif atWord(name, "bitAnd"):
+        operation = 4
+    elseif atWord(name, "minimum"):
+        operation = 5
+    elseif atWord(name, "maximum"):
+        operation = 6
+    if operation == 0:
+        bootFail(cell(name, startLane), "unknown certified par monoid")
+    if not isInt(item) or isSigned(item):
+        fail("this certified monoid requires an unsigned integer element type")
+    expect(60, "expected the monoid element type")
+    if readType() != item:
+        fail("the monoid and slice element types must match")
+    expect(62, "expected end of the monoid type")
+    expect(40, "expected the monoid argument list")
+    expect(41, "a certified monoid takes no value arguments")
+    return operation
+
+def applyBulkMonoid(operation: i32, first: i32, second: i32, typ: i32) returns i32:
+    if operation == 1:
+        return emitBinary("add ", first, second, typ)
+    if operation == 2:
+        return emitBinary("or ", first, second, typ)
+    if operation == 3:
+        return emitBinary("xor ", first, second, typ)
+    if operation == 4:
+        return emitBinary("and ", first, second, typ)
+    local mutable compare = "icmp ult "
+    if operation == 6:
+        compare = "icmp ugt "
+    local takeFirst = emitBinary(compare, first, second, tyBool)
+    local result = valueOf(typ)
+    lhs(result)
+    write("select ")
+    typed(takeFirst)
+    write(", ")
+    typed(first)
+    write(", ")
+    typed(second)
+    write("\n")
+    return result
+
+def bulkFold(prefixes: bool, certified: bool) returns i32:
+    local loans = state(loansKey)
+    local source = bulkSlice(false)
+    expect(44, "expected another fold argument")
+    local mutable output = 0
+    local mutable expected = 0
+    if prefixes:
+        output = bulkSlice(true)
+        expected = element(valType(output))
+        expect(44, "expected the fold accumulator or monoid")
+    local item = element(valType(source))
+    local mutable initial = 0
+    local mutable operation = 0
+    if certified:
+        if prefixes and expected != item:
+            fail("scanInto requires matching element types")
+        operation = readBulkMonoid(item)
+        if operation == 4 or operation == 5:
+            initial = integerConstant(item, "-1")
+        else:
+            initial = integerConstant(item, "0")
+    else:
+        initial = argumentOf(expected)
+    local accumulatorType = defaultType(valType(initial))
+    requireArrayItem(accumulatorType)
+    local mutable kernel = 0
+    if not certified:
+        expect(44, "expected the fold kernel")
+        kernel = bulkKernel(accumulatorType, item, accumulatorType)
+    expect(41, "expected end of fold arguments")
+    local length = extract(source, 1)
+    local inputData = extract(source, 0)
+    local mutable outputData = 0
+    if prefixes:
+        recordEffect(effMutation)
+        guard(emitBinary("icmp ne ", length, extract(output, 1), tyBool))
+        outputData = extract(output, 0)
+    local accumulator = allocateSlot(accumulatorType)
+    saveAt(initial, accumulator)
+    local counter = startBulkCounter()
+    local head = fresh()
+    local inside = fresh()
+    local done = fresh()
+    branch(head)
+    openBlock(head)
+    local index = loadSlot(counter, tyUsize)
+    when(emitBinary("icmp ult ", index, length, tyBool), inside, done)
+    openBlock(inside)
+    local value = loadPointer(itemAddress(item, inputData, index), item)
+    local before = loadSlot(accumulator, accumulatorType)
+    local mutable result = 0
+    if certified:
+        result = applyBulkMonoid(operation, before, value, accumulatorType)
+    else:
+        result = callBulkKernel(kernel, before, value, accumulatorType)
+    saveAt(result, accumulator)
+    if prefixes:
+        storePointer(result, itemAddress(accumulatorType, outputData, index))
+    advanceBulkCounter(counter, index)
+    branch(head)
+    openBlock(done)
+    set(loansKey, loans)
+    if prefixes:
+        return integerConstant(tyUnit, "0")
+    return loadSlot(accumulator, accumulatorType)
+
+def parOperation() returns i32:
+    local name = readName()
+    expect(40, "expected parallel operation arguments")
+    if atWord(name, "mapInto"):
+        return bulkMap(1)
+    if atWord(name, "mapInPlace"):
+        return bulkMap(2)
+    if atWord(name, "zipMapInto"):
+        return bulkMap(3)
+    if atWord(name, "filterInto"):
+        return bulkMap(4)
+    if atWord(name, "gatherInto"):
+        return bulkMap(5)
+    if atWord(name, "fold"):
+        return bulkFold(false, false)
+    if atWord(name, "prefixFoldInto"):
+        return bulkFold(true, false)
+    if atWord(name, "reduce"):
+        return bulkFold(false, true)
+    if atWord(name, "scanInto"):
+        return bulkFold(true, true)
+    bootFail(cell(name, startLane), "unknown parallel operation")
+    return 0
+
 def requireType(value: i32, expected: i32) returns unit:
     local actual = valType(value)
     local wanted = resolveType(expected)
+    if actual != wanted and isCallable(actual) and isCallable(wanted):
+        local first = actual - callableBase
+        local second = wanted - callableBase
+        local count = cell(first, callableArgsLane)
+        local mutable identical = count == cell(second, callableArgsLane) and cell(first, callableResultLane) == cell(second, callableResultLane)
+        for i in (0, count):
+            identical = identical and cell(first * 32 + i, callableTypeLane) == cell(second * 32 + i, callableTypeLane)
+        if identical:
+            if onceCallable(actual) and not onceCallable(wanted):
+                fail("a once callable cannot be passed as reusable")
+            boundEffectRows(cell(first, callableEffectLane), cell(second, callableEffectLane), position())
+            return
     if actual != wanted and not unresolvedType(actual) and not unresolvedType(wanted) and not scopedIndexType(actual) and not scopedIndexType(wanted):
         typeDiagnostic(position(), "type mismatch: expected ", wanted, ", found ", actual)
     unify(actual, wanted)
@@ -4463,7 +5172,7 @@ def callPlatform(id: i32) returns i32:
     if id == 17:
         local name = readName()
         local fn = findFn(name)
-        if fn < 0 or cell(fn, fnGenericLane) != 0:
+        if fn < 0 or genericFunction(fn) or cell(fn, fnUserEffectLane) != 0:
             fail("rawFunction requires a named concrete function")
         expect(41, "expected end of rawFunction")
         local pointerValue = valueOf(tyPtr)
@@ -4597,16 +5306,124 @@ def hasEffect(mask: i32, effect: i32) returns bool:
 def orEffects(a: i32, b: i32) returns i32:
     local mutable mask = 0
     local mutable bit = 1
-    while bit <= effSchedule:
+    while bit <= a or bit <= b:
         if hasEffect(a, bit) or hasEffect(b, bit):
             mask = mask + bit
         bit = bit * 2
     return mask
 
+def withoutEffects(mask: i32, remove: i32) returns i32:
+    local mutable rest = mask
+    local mutable bit = 1
+    while bit <= remove and bit <= mask:
+        if hasEffect(remove, bit) and hasEffect(mask, bit):
+            rest = rest - bit
+        bit = bit * 2
+    return rest
+
+def internEffectTerm(left: i32, right: i32, remove: i32) returns i32:
+    local count = state(effectTermsKey)
+    for i in (0, count):
+        if cell(i, rowLeftLane) == left and cell(i, rowRightLane) == right and cell(i, rowWithoutLane) == remove:
+            return effectTermBase - i
+    if count >= 8192:
+        fail("too many effect row instantiations")
+    put(count, rowLeftLane, left)
+    put(count, rowRightLane, right)
+    put(count, rowWithoutLane, remove)
+    set(effectTermsKey, count + 1)
+    return effectTermBase - count
+
+def mergeEffectRows(first: i32, second: i32) returns i32:
+    if first == 0 or first == second:
+        return second
+    if second == 0:
+        return first
+    if first >= 0 and second >= 0:
+        return orEffects(first, second)
+    if first < second:
+        return internEffectTerm(first, second, 0)
+    return internEffectTerm(second, first, 0)
+
+def omitEffects(row: i32, remove: i32) returns i32:
+    if remove == 0:
+        return row
+    if row >= 0:
+        return withoutEffects(row, remove)
+    return internEffectTerm(row, 0, remove)
+
+def effectRowValue(row: i32) returns i32:
+    if row >= 0:
+        return row
+    if row > effectTermBase:
+        return cell(-row - 1, fnActualLane)
+    local node = effectTermBase - row
+    local left = effectRowValue(cell(node, rowLeftLane))
+    local right = effectRowValue(cell(node, rowRightLane))
+    return withoutEffects(orEffects(left, right), cell(node, rowWithoutLane))
+
+def fitsEffectRow(actual: i32, expected: i32, fn: i32) returns bool:
+    local mutable rest = withoutEffects(actual, expected)
+    local closed = rest - rest / firstRowBit * firstRowBit
+    if closed != 0:
+        return false
+    local fixed = expected - expected / firstRowBit * firstRowBit
+    for i in (0, cell(fn, fnEffectCountLane)):
+        local bit = rowBit(i)
+        if hasEffect(rest, bit):
+            if withoutEffects(rowParameterLimit(fn, i), fixed) != 0:
+                return false
+            rest = rest - bit
+    return rest == 0
+
+def boundEffectRows(actual: i32, expected: i32, site: i32):
+    if state(inferenceKey) != 0 or state(outputKey) != 0 or actual == expected:
+        return
+    local fn = state(fnKey)
+    if actual >= 0 and expected >= 0:
+        if not fitsEffectRow(actual, expected, fn):
+            bootFail(cell(site, startLane), "callable effects exceed the allowed effect row")
+        return
+    local row = state(rowChecksKey)
+    put(row, checkActualRowLane, actual)
+    put(row, checkExpectedRowLane, expected)
+    put(row, checkRowSiteLane, site)
+    put(row, checkRowFunctionLane, fn)
+    set(rowChecksKey, row + 1)
+
+def recordRowEffects(row: i32):
+    if row >= 0:
+        recordEffect(row)
+        return
+    if state(inferenceKey) != 0 or state(outputKey) != 0:
+        return
+    if state(lambdaKey) != 0:
+        boundEffectRows(row, 0, position())
+    if state(lockKey) != 0:
+        boundEffectRows(row, lockEffects(), position())
+    local fn = state(fnKey)
+    put(fn, fnEffectTermLane, mergeEffectRows(cell(fn, fnEffectTermLane), row))
+
+def finishEffectRow(declared: i32, frame: i32) returns i32:
+    if declared < firstRowBit:
+        return declared
+    local mutable effects = declared - declared / firstRowBit * firstRowBit
+    local mutable bit = firstRowBit
+    local mutable i = 0
+    while bit <= declared:
+        if hasEffect(declared, bit):
+            effects = mergeEffectRows(effects, cell(frame + i, callEffectLane))
+        bit = bit * 2
+        i = i + 1
+    return effects
+
+def genericFunction(fn: i32) returns bool:
+    return cell(fn, fnGenericLane) != 0 or cell(fn, fnEffectCountLane) != 0
+
 def recordEffect(effect: i32) returns unit:
-    if state(lambdaKey) != 0 and effect != 0:
+    if state(lambdaKey) != 0 and not fitsEffectRow(effect, 0, state(fnKey)):
         fail("a native mapInPlace transform must be pure")
-    if state(lockKey) != 0 and orEffects(effect, lockEffects()) != lockEffects():
+    if state(lockKey) != 0 and not fitsEffectRow(effect, lockEffects(), state(fnKey)):
         fail("operation effects are prohibited while a lock is held")
     set(effectKey, orEffects(state(effectKey), effect))
 
@@ -4656,7 +5473,8 @@ def mapCallType(frame: i32, abstractType: i32, actual: i32) returns unit:
 
 def specialization(definition: i32, frame: i32) returns i32:
     local generics = cell(definition, fnGenericLane)
-    if generics == 0 or state(inferenceKey) != 0:
+    local rowCount = cell(definition, fnEffectCountLane)
+    if not genericFunction(definition) or state(inferenceKey) != 0:
         return definition
     local mutable i = 0
     local mutable abstract = false
@@ -4666,6 +5484,8 @@ def specialization(definition: i32, frame: i32) returns i32:
             fail("cannot infer all type arguments")
         abstract = abstract or unresolvedType(typ)
         i = i + 1
+    for row in (0, rowCount):
+        abstract = abstract or effectRowValue(cell(frame + row, callEffectLane)) >= firstRowBit
     if abstract:
         return definition
     local mutable fn = 0
@@ -4676,6 +5496,8 @@ def specialization(definition: i32, frame: i32) returns i32:
             while i < generics:
                 identical = identical and cell(frame + i, callTypeLane) == param(fn, i, instanceTypeLane)
                 i = i + 1
+            for row in (0, rowCount):
+                identical = identical and cell(frame + row, callEffectLane) == param(fn, row, instanceEffectLane)
             if identical:
                 return fn
         fn = fn + 1
@@ -4687,7 +5509,12 @@ def specialization(definition: i32, frame: i32) returns i32:
     put(fn, fnModuleLane, cell(definition, fnModuleLane))
     put(fn, fnParamsLane, cell(definition, fnParamsLane))
     put(fn, fnResultLane, formalType(cell(definition, fnResultLane), frame))
-    put(fn, fnEffectsLane, cell(definition, fnEffectsLane))
+    local bound = finishEffectRow(cell(definition, fnEffectsLane), frame)
+    if bound < 0 and rowCount != 0:
+        put(fn, fnEffectBoundLane, bound)
+        put(fn, fnEffectsLane, 0)
+    else:
+        put(fn, fnEffectsLane, bound)
     put(fn, fnBodyLane, cell(definition, fnBodyLane))
     put(fn, fnTemplateLane, definition + 1)
     put(fn, fnAsyncLane, cell(definition, fnAsyncLane))
@@ -4695,6 +5522,8 @@ def specialization(definition: i32, frame: i32) returns i32:
     while i < generics:
         put(fn * 32 + i, instanceTypeLane, cell(frame + i, callTypeLane))
         i = i + 1
+    for row in (0, rowCount):
+        put(fn * 32 + row, instanceEffectLane, cell(frame + row, callEffectLane))
     i = 0
     while i < cell(fn, fnParamsLane):
         put(fn * 32 + i, argTypeLane, formalType(param(definition, i, argTypeLane), frame))
@@ -4830,7 +5659,7 @@ def discardResult(site: i32) returns i32:
     dropValue(value)
     return integerConstant(tyUnit, "0")
 
-def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
+def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool) returns i32:
     local requester = state(moduleKey)
     if owner == requester and findFn(name) < 0:
         if state(modeKey) == 2:
@@ -4868,6 +5697,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
         fail("async functions require run, await, or a task group")
     local mutable count = 0
     local mutable typ = tyUnit
+    local mutable effectFamily = 0
     if host != 0:
         count = hostArity(host)
         typ = hostReturn(host)
@@ -4875,6 +5705,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
     else:
         count = cell(fn, fnParamsLane)
         typ = cell(fn, fnResultLane)
+        effectFamily = cell(fn, fnUserEffectLane)
     local depth = state(callKey)
     local frame = depth * 32
     set(callKey, depth + 1)
@@ -4885,6 +5716,11 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
             put(frame + generic, callTypeLane, 0)
             put(frame + generic, callCopyLane, param(fn, generic, fnCopyLane))
             generic = generic + 1
+        for row in (0, cell(fn, fnEffectCountLane)):
+            put(frame + row, callEffectLane, 0)
+            put(frame + row, callEffectSeenLane, 0)
+        if explicit:
+            readExplicitGenerics(fn, frame)
     local mutable argument = 0
     local mutable source = 0
     local mutable loan = 0
@@ -4897,7 +5733,9 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
             expected = hostArgument(host, argument)
         else:
             expected = param(fn, argument, argTypeLane)
-        local mutable chosen = formalType(expected, frame)
+        local mutable chosen = 0
+        if not openCallable(expected) or allRowsExplicit(expected, frame):
+            chosen = formalType(expected, frame)
         if chosen == 0 and expected == typ and current() == tkNumber:
             chosen = hint
         local value = expression(1, chosen)
@@ -4909,7 +5747,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
             source = origin(value)
             loan = loanOf(value)
         protectBorrow(loanOf(value))
-        if unresolvedType(expected):
+        if unresolvedType(expected) or openCallable(expected):
             constrainFormal(expected, valType(value), frame)
         else:
             requireType(value, expected)
@@ -4926,12 +5764,23 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
     set(pendingKey, pending)
     if awaiting:
         checkSuspend(state(localCountKey))
+    local mutable effectInput = 0
+    if effectFamily != 0:
+        effectInput = effectInputValue(effectFamily)
     if host == 0:
+        for row in (0, cell(fn, fnEffectCountLane)):
+            if cell(frame + row, callEffectSeenLane) == 0:
+                fail("cannot infer effect row; supply an explicit effect argument")
+            boundEffectRows(cell(frame + row, callEffectLane), rowParameterLimit(fn, row), name)
         typ = formalType(typ, frame)
         if typ == 0:
             fail("cannot infer a generic result type")
-        fn = specialization(fn, frame)
-        registerCall(fn)
+        local definition = fn
+        fn = specialization(definition, frame)
+        if fn == definition and cell(definition, fnEffectCountLane) != 0:
+            recordRowEffects(finishEffectRow(cell(definition, fnEffectsLane), frame))
+        else:
+            registerCall(fn)
     local value = valueOf(typ)
     local isVoid = host == 0 and returnsVoid(fn)
     if isVoid:
@@ -4957,6 +5806,10 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
             write(", ")
             typed(length)
         argument = argument + 1
+    if effectInput != 0:
+        if count != 0:
+            write(", ")
+        typed(effectInput)
     write(")\n")
     set(loansKey, loans)
     if isVoid:
@@ -4966,9 +5819,56 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool) returns i32:
         return fromBorrow(value, source, loan)
     return value
 
+def allRowsExplicit(callable: i32, frame: i32) returns bool:
+    local row = cell(callable - callableBase, callableEffectLane)
+    local mutable bit = firstRowBit
+    local mutable index = 0
+    while bit <= row:
+        if hasEffect(row, bit) and cell(frame + index, callEffectSeenLane) != 2:
+            return false
+        bit = bit * 2
+        index = index + 1
+    return true
+
+def readExplicitGenerics(fn: i32, frame: i32):
+    local mutable first = true
+    for i in (0, cell(fn, fnGenericLane)):
+        if not first:
+            expect(44, "expected another generic argument")
+        first = false
+        local typ = readType()
+        mapCallType(frame, genericBase + i, typ)
+    for i in (0, cell(fn, fnEffectCountLane)):
+        if not first:
+            expect(44, "expected another generic argument")
+        first = false
+        if not eat("effects"):
+            fail("an explicit effect argument starts with effects")
+        expect(123, "expected a closed effect argument")
+        put(frame + i, callEffectLane, readEffectSet(false))
+        put(frame + i, callEffectSeenLane, 2)
+    expect(62, "expected end of generic arguments")
+    expect(40, "expected call arguments after generic arguments")
+
+def explicitCallAhead(start: i32) returns bool:
+    local mutable site = start + 1
+    local mutable depth = 1
+    while cell(site, kindLane) != tkLine and cell(site, kindLane) != 0:
+        local kind = cell(site, kindLane)
+        if kind == 60:
+            depth = depth + 1
+        elseif kind == 62:
+            depth = depth - 1
+            if depth == 0:
+                return cell(site + 1, kindLane) == 40
+        site = site + 1
+    return false
+
 def functionValue(fn: i32, hint: i32) returns i32:
-    if cell(fn, fnGenericLane) != 0 or requiresSignature(fn) or cell(fn, fnAsyncLane) != 0:
+    if genericFunction(fn) or requiresSignature(fn) or cell(fn, fnAsyncLane) != 0:
         fail("a callable target must have a concrete signature")
+    if cell(fn, fnUserEffectLane) != 0:
+        fail("tail-resume effect functions must be called by name")
     local mutable typ = resolveType(hint)
     if typ == 0 or isVariable(typ):
         local frame = state(callableParseKey) * 32
@@ -4994,6 +5894,11 @@ def functionValue(fn: i32, hint: i32) returns i32:
     local bound = cell(row, callableEffectLane)
     if bound >= 0:
         boundCall(fn, bound)
+    elseif hint != 0 and not isVariable(hint):
+        local mutable available = cell(fn, fnEffectsLane)
+        if available < 0:
+            available = -fn - 1
+        boundEffectRows(available, bound, position())
     local value = valueOf(typ)
     lhs(value)
     write("select i1 true, ptr ")
@@ -5011,10 +5916,10 @@ def invokeCallable(functionValueId: i32) returns i32:
     set(callKey, depth + 1)
     local pending = state(pendingKey)
     local effects = cell(row, callableEffectLane)
-    if effects < 0:
+    if effects < 0 and effects > effectTermBase:
         registerCall(-effects - 1)
     else:
-        recordEffect(effects)
+        recordRowEffects(effects)
     local count = cell(row, callableArgsLane)
     local resultType = cell(row, callableResultLane)
     local mutable source = 0
@@ -5070,8 +5975,10 @@ def invokeCallable(functionValueId: i32) returns i32:
 def constantValue(index: i32) returns i32:
     local resume = position()
     local requester = state(moduleKey)
+    local functionContext = state(typeFunctionKey)
     set(posKey, cell(index, constValueLane))
     set(moduleKey, cell(index, constModuleLane))
+    set(typeFunctionKey, 0)
     set(constantKey, 1)
     local typ = cell(index, constTypeLane)
     if owns(typ):
@@ -5082,6 +5989,7 @@ def constantValue(index: i32) returns i32:
     set(constantKey, 0)
     set(posKey, resume)
     set(moduleKey, requester)
+    set(typeFunctionKey, functionContext)
     return value
 
 def verifyConstants() returns unit:
@@ -5459,6 +6367,176 @@ def propagateResult(value: i32, site: i32, hint: i32) returns i32:
     protectBorrow(loanOf(payload))
     return payload
 
+def reflectionQuery() returns i32:
+    if not eat("meta"):
+        fail("comptime expects a supported meta query")
+    expect(46, "expected a compile-time metadata query")
+    local query = readName()
+    expect(60, "expected a type in the metadata query")
+    local typ = readType()
+    if unresolvedType(typ) or cannotStore(typ):
+        fail("metadata queries require a concrete, laid-out type")
+    expect(62, "expected end of the metadata type argument")
+    expect(40, "expected the metadata argument list")
+    expect(41, "the metadata query takes no value arguments")
+    expect(41, "expected end of the comptime expression")
+    if atWord(query, "sizeOf") or atWord(query, "alignOf"):
+        local mutable result = scalarSize(typ)
+        if atWord(query, "alignOf"):
+            result = scalarAlignment(typ)
+        if isNominal(typ):
+            local positionAfterQuery = position()
+            layout(typ)
+            set(posKey, positionAfterQuery)
+            if atWord(query, "alignOf"):
+                result = cell(typ - nominalBase, typeAlignLane)
+            else:
+                result = cell(typ - nominalBase, typeSizeLane)
+        return integerNumber(tyUsize, result)
+    if atWord(query, "caseCount"):
+        if typeKind(typ) != kindEnum:
+            fail("caseCount requires an enum type")
+        return integerNumber(tyUsize, typeCount(typ))
+    if atWord(query, "fieldCount"):
+        if typeKind(typ) != kindRecord:
+            fail("fieldCount requires a record or tuple type")
+        if isTuple(typ):
+            return integerNumber(tyUsize, typeCount(typ))
+        local owner = cell(typeBase(typ) - nominalBase, typeModuleLane)
+        local mutable count = 0
+        for field in (0, typeCount(typ)):
+            if accessible(state(moduleKey), owner, cell(fieldRow(typ, field), fieldVisibilityLane)):
+                count = count + 1
+        return integerNumber(tyUsize, count)
+    bootFail(cell(query, startLane), "unknown compile-time metadata query")
+    return 0
+
+def effectInputValue(id: i32) returns i32:
+    if state(lambdaKey) != 0 or cell(state(fnKey), fnAsyncLane) != 0 or state(constantKey) != 0:
+        fail("user effects require synchronous code outside kernels")
+    checkSuspend(state(localCountKey))
+    for row in (0, state(localCountKey)):
+        if isGroup(cell(row, varTypeLane)):
+            fail("cannot perform an effect with an active worker or task group")
+    local installed = cell(id, activeEffectLane)
+    if installed != 0:
+        return installed
+    if cell(state(fnKey), fnUserEffectLane) != id:
+        fail("unhandled user effect; install a handler or declare the effect")
+    local typ = cell(id, userEffectTypeLane)
+    local value = valueOf(typ)
+    lhs(value)
+    write("select i1 true, ")
+    irType(typ)
+    write(" %effect.input, ")
+    irType(typ)
+    write(" poison\n")
+    return value
+
+def performEffect() returns i32:
+    local id = readUserEffect()
+    expect(46, "expected the performed operation name")
+    local name = readName()
+    if not same(name, cell(id, userEffectOpLane)):
+        bootFail(cell(name, startLane), "operation does not belong to this effect")
+    expect(40, "expected effect operation arguments")
+    expect(41, "tail-resume effect operations take no arguments")
+    return effectInputValue(id)
+
+def literalResumeValue(typ: i32) returns i32:
+    if typ == tyBool:
+        if eat("true"):
+            return boolean(true)
+        if eat("false"):
+            return boolean(false)
+        fail("the resume value must be a boolean literal")
+    local negative = accept(45)
+    if current() != tkNumber:
+        fail("the resume value must be a numeric literal")
+    local value = numeric(take(), typ, negative)
+    requireType(value, typ)
+    return value
+
+def handlerColon() returns i32:
+    local mutable site = position()
+    local mutable depth = 0
+    while cell(site, kindLane) != tkLine and cell(site, kindLane) != 0:
+        local kind = cell(site, kindLane)
+        if kind == 58 and depth == 0:
+            return site
+        if kind == 40 or kind == 91 or kind == 123 or kind == tkFormatStart:
+            depth = depth + 1
+        elseif kind == 41 or kind == 93 or kind == 125 or kind == tkFormatEnd:
+            depth = depth - 1
+        site = site + 1
+    fail("expected : before the handler clauses")
+    return site
+
+def effectHandler(hint: i32) returns i32:
+    if state(lambdaKey) != 0 or cell(state(fnKey), fnAsyncLane) != 0 or state(constantKey) != 0:
+        fail("effect handlers require synchronous code outside kernels")
+    if eat("shallow"):
+        fail("shallow handlers require continuation frames")
+    local heap = eat("heap")
+    if not heap and not eat("local"):
+        fail("expected the handler storage mode")
+    if heap:
+        recordEffect(effHeap)
+    local id = readUserEffect()
+    if not eat("in"):
+        fail("expected in before the protected expression")
+    local protectedStart = position()
+    local colon = handlerColon()
+    set(posKey, colon + 1)
+    expect(tkLine, "expected end of the handler header")
+    expect(tkIndent, "expected handler clauses")
+    local mutable value = 0
+    local mutable returnSeen = false
+    while eat("case"):
+        local name = readName()
+        local returns = atWord(name, "return")
+        if (returns and returnSeen) or (not returns and value != 0):
+            fail("duplicate handler clause")
+        if not returns and not same(name, cell(id, userEffectOpLane)):
+            bootFail(cell(name, startLane), "handler case does not belong to this effect")
+        expect(40, "expected the handler parameter")
+        local binding = readName()
+        expect(41, "tail-resume clauses take one parameter")
+        expect(58, "expected the handler clause block")
+        expect(tkLine, "expected end of the handler case")
+        expect(tkIndent, "expected a handler clause body")
+        if not eat("return"):
+            fail("a tail-resume clause must return directly")
+        if returns:
+            if not same(readName(), binding):
+                fail("a tail-resume return clause must return its argument")
+            returnSeen = true
+        else:
+            if not eat("resume"):
+                fail("the operation clause must tail-resume its continuation")
+            expect(40, "expected resume arguments")
+            if not eat("move") or not same(readName(), binding):
+                fail("resume consumes the case continuation with move")
+            expect(44, "expected a value to resume with")
+            value = literalResumeValue(cell(id, userEffectTypeLane))
+            expect(41, "expected end of resume")
+        expect(tkLine, "expected end of the tail-resume clause")
+        expect(tkDedent, "tail-resume clauses contain one return")
+    if not returnSeen or value == 0:
+        fail("a handler requires return and operation clauses")
+    expect(tkDedent, "expected end of the handler")
+    local after = position()
+    set(posKey, protectedStart)
+    local previous = cell(id, activeEffectLane)
+    put(id, activeEffectLane, value)
+    local result = expression(1, hint)
+    put(id, activeEffectLane, previous)
+    if position() != colon:
+        fail("invalid protected handler expression")
+    set(posKey, after)
+    set(handledLineKey, after + 1)
+    return result
+
 def prefix(hint: i32) returns i32:
     if current() == 63:
         fail("'?' is postfix; place it after a result expression")
@@ -5470,6 +6548,12 @@ def prefix(hint: i32) returns i32:
         return moveLocal()
     if eat("borrow"):
         return borrowExpression()
+    if word("perform") and cell(position() + 1, kindLane) == tkName and cell(position() + 2, kindLane) == 46:
+        skip()
+        return performEffect()
+    if word("handle") and (atWord(position() + 1, "local") or atWord(position() + 1, "heap") or atWord(position() + 1, "shallow")):
+        skip()
+        return effectHandler(hint)
     if eat("not"):
         if state(constantKey) != 0:
             fail("invalid operation in a constant initializer")
@@ -5522,6 +6606,12 @@ def prefix(hint: i32) returns i32:
     if row < 0:
         name = qualifiedName(name)
         owner = state(lookupModuleKey)
+        if owner == requester and atWord(name, "comptime") and findFn(name) < 0 and accept(40):
+            return reflectionQuery()
+        if owner == requester and atWord(name, "par") and accept(46):
+            if state(constantKey) != 0:
+                fail("a constant initializer cannot execute a parallel operation")
+            return parOperation()
         if owner == requester and atWord(name, "array") and accept(46):
             if state(constantKey) != 0:
                 fail("constant initialization cannot allocate or transform a buffer")
@@ -5553,14 +6643,19 @@ def prefix(hint: i32) returns i32:
         fail("constant initializers accept literals and their constructors only")
     if accept(40):
         if row >= 0:
+            if onceCallable(cell(row, varTypeLane)):
+                return invokeCallable(consumeLocal(row))
             return invokeCallable(loadLocal(row))
-        return invokeNamed(owner, name, hint, false)
+        return invokeNamed(owner, name, hint, false, false)
     if row < 0:
         local index = resolveSymbol(requester, owner, name, symbolConstant)
         if index >= 0:
             return constantValue(index)
         local fn = resolveSymbol(requester, owner, name, symbolFunction)
         if fn >= 0:
+            if current() == 60 and genericFunction(fn) and explicitCallAhead(position()):
+                skip()
+                return invokeNamed(owner, name, hint, false, true)
             return functionValue(fn, hint)
         unknownName(name, "value")
     return loadLocal(row)
@@ -5871,8 +6966,10 @@ def namedWorker(task: bool) returns i32:
     local mutable fn = resolveSymbol(state(moduleKey), owner, name, symbolFunction)
     if task and fn < 0 and owner == state(moduleKey) and atWord(name, "sleepMs"):
         fn = builtinTimer()
-    if fn < 0 or cell(fn, fnGenericLane) != 0 or requiresSignature(fn):
+    if fn < 0 or genericFunction(fn) or requiresSignature(fn):
         fail("worker requires a named function with a resolved concrete signature")
+    if cell(fn, fnUserEffectLane) != 0:
+        fail("a worker entry cannot expose a user effect")
     if task != (cell(fn, fnAsyncLane) != 0):
         fail("the worker function has the wrong async status")
     return fn
@@ -6025,7 +7122,7 @@ def awaitTask(hint: i32) returns i32:
     local name = qualifiedName(readName())
     local owner = state(lookupModuleKey)
     expect(40, "await requires a named async call")
-    return invokeNamed(owner, name, hint, true)
+    return invokeNamed(owner, name, hint, true, false)
 
 def runAsync() returns i32:
     if cell(state(fnKey), fnAsyncLane) != 0:
@@ -6312,6 +7409,9 @@ def entrySetup(fn: i32) returns unit:
     set(pendingKey, 0)
     set(callKey, 0)
     set(effectKey, 0)
+    set(handledLineKey, 0)
+    for id in (1, state(userEffectsKey) + 1):
+        put(id, activeEffectLane, 0)
     put(0, scopeLane, 0)
 
 def parameterName(index: i32) returns unit:
@@ -6347,6 +7447,12 @@ def emitSignature(fn: i32) returns unit:
             write(" ")
             parameterName(i)
         i = i + 1
+    local effectFamily = cell(fn, fnUserEffectLane)
+    if effectFamily != 0:
+        if i != 0:
+            write(", ")
+        irType(cell(effectFamily, userEffectTypeLane))
+        write(" %effect.input")
     write(") {\n")
     openBlock(0)
 
@@ -6782,6 +7888,8 @@ def countedLoop(names: i32, count: i32, first: i32, last: i32, step: i32, data: 
 
 def integerRange(names: i32, count: i32) returns unit:
     local first = expression(1, 0)
+    if current() == tkRowTail:
+        fail("use (start, stop) or (start, stop, step) for a range")
     expect(44, "expected the start and stop of the range")
     local last = expression(1, valType(first))
     requireType(last, valType(first))
@@ -6812,6 +7920,8 @@ def forLoop() returns unit:
         integerRange(names, count)
         return
     local first = expression(1, 0)
+    if current() == tkRowTail:
+        fail("use (start, stop) or (start, stop, step) for a range")
     local buffer = readReferent(first)
     local typ = valType(buffer)
     if not isArray(typ) and not isSlice(typ):
@@ -6940,8 +8050,9 @@ def assignment() returns unit:
         fail("a mutable local is required for assignment")
     requireUnlocked(row)
     expect(61, "expected assignment")
-    local value = expression(1, cell(row, varTypeLane))
-    requireType(value, cell(row, varTypeLane))
+    local typ = cell(row, varTypeLane)
+    local value = expression(1, typ)
+    requireType(value, typ)
     transfer(value)
     expect(tkLine, "expected end of assignment")
     requireNoBorrow(row)
@@ -6949,10 +8060,11 @@ def assignment() returns unit:
         fail("borrowed assignment would escape the lifetime of its origin")
     if loanOf(value) != 0 and loanOf(value) != cell(row, localLoanLane):
         fail("borrowed assignment would escape the lifetime of its loan")
-    if owns(cell(row, varTypeLane)):
+    if owns(typ):
         dropBinding(row)
         put(row, localLiveLane, 1)
-        saveAt(boolean(true), cell(row, localFlagLane))
+        if needsDrop(typ):
+            saveAt(boolean(true), cell(row, localFlagLane))
     saveAt(value, cell(row, varSlotLane))
 
 def storeField() returns unit:
@@ -7414,6 +8526,9 @@ def inferSignatures() returns unit:
         fn = fn + 1
 
 def effective(fn: i32) returns i32:
+    local bound = cell(fn, fnEffectBoundLane)
+    if bound != 0:
+        return effectRowValue(bound)
     local allowed = cell(fn, fnEffectsLane)
     if allowed >= 0:
         return allowed
@@ -7448,6 +8563,10 @@ def writeEffects(actual: i32, allowed: i32) returns unit:
             write(effectName(effect))
             first = false
         effect = effect * 2
+    if withoutEffects(actual, allowed) >= firstRowBit:
+        if not first:
+            write(", ")
+        write("an open effect row")
 
 def effectDiagnostic(fn: i32, message: text, actual: i32, allowed: i32) returns unit:
     diagnosticStart(cell(fn, fnNameLane), 1)
@@ -7463,7 +8582,7 @@ def effects() returns unit:
         local mutable fn = 0
         while fn < count:
             local accumulated = cell(fn, fnActualLane)
-            local mutable all = accumulated
+            local mutable all = orEffects(accumulated, effectRowValue(cell(fn, fnEffectTermLane)))
             local mutable link = cell(fn, fnCalledLane)
             while link != 0:
                 all = orEffects(all, effective(cell(link - 1, edgeDestinationLane)))
@@ -7474,12 +8593,12 @@ def effects() returns unit:
             fn = fn + 1
     local mutable fn = 0
     while fn < count:
-        local allowed = cell(fn, fnEffectsLane)
-        if allowed >= 0 and orEffects(allowed, cell(fn, fnActualLane)) != allowed:
+        local allowed = effective(fn)
+        if cell(fn, fnEffectsLane) >= 0 and not fitsEffectRow(cell(fn, fnActualLane), allowed, fn):
             effectDiagnostic(fn, "body requires effects outside its declared bound: ", cell(fn, fnActualLane), allowed)
         if cell(fn, fnAsyncLane) != 0:
             local asyncEffects = allEffects - effThreads - effSync - effBlocking
-            if orEffects(effective(fn), asyncEffects) != asyncEffects:
+            if not fitsEffectRow(effective(fn), asyncEffects, fn):
                 set(posKey, cell(fn, fnNameLane))
                 fail("async functions cannot use threads, sync, or blocking effects")
         fn = fn + 1
@@ -7491,6 +8610,11 @@ def effects() returns unit:
             set(posKey, cell(target, fnNameLane))
             fail("function effects exceed the callable bound")
         check = check + 1
+    for row in (0, state(rowChecksKey)):
+        local actual = effectRowValue(cell(row, checkActualRowLane))
+        local expected = effectRowValue(cell(row, checkExpectedRowLane))
+        if not fitsEffectRow(actual, expected, cell(row, checkRowFunctionLane)):
+            bootFail(cell(cell(row, checkRowSiteLane), startLane), "callable effects exceed the allowed effect row")
 
 def emitFunction(fn: i32) returns unit:
     entrySetup(fn)
@@ -7726,6 +8850,7 @@ export def bootstrapCompile() returns i32:
     strings()
     write("\n")
     set(outputKey, 0)
+    verifyModes()
     verifyConstants()
     inferSignatures()
     local mutable fn = 0
@@ -7737,7 +8862,7 @@ export def bootstrapCompile() returns i32:
     emitTypes()
     fn = 0
     while fn < state(fnCountKey):
-        if cell(fn, fnGenericLane) == 0 and fn + 1 != state(timerKey):
+        if not genericFunction(fn) and fn + 1 != state(timerKey):
             if cell(fn, fnExternalLane) != 0:
                 emitPlatformImport(fn)
             else:

@@ -1,0 +1,30 @@
+effect Reader:
+    op ask() returns i32
+
+def readOnce() returns i32 uses Reader:
+    return perform Reader.ask()
+
+def total() returns i32 uses Reader:
+    local left = perform Reader.ask()
+    local right = readOnce()
+    return wrappingAdd(left, right)
+
+pure def fixedTotal() returns i32:
+    return handle local Reader in total():
+        case return(answer):
+            return answer
+        case ask(rest):
+            return resume(move rest, 21)
+
+def anotherTotal() returns i32 uses heap:
+    return handle heap Reader in total():
+        case ask(rest):
+            return resume(move rest, -3)
+        case return(answer):
+            return answer
+
+def main():
+    if fixedTotal() != 42:
+        return 1
+    if anotherTotal() != -6:
+        return 2

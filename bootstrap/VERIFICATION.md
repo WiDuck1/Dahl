@@ -1,5 +1,13 @@
 # Native Dahl compiler verification
 
+## Dahl 0.32 advanced language features
+
+The Windows x64 regression suite passed 97 invalid-source fixtures, including 15 new checks for effect rows, handler restrictions, modes, reflection, and bulk operations. The new runnable examples and native differential fixture passed at all four optimization levels. The fixture exercises 1,120 seeded input cases at each level, across lengths 0 through 69, and compares bulk maps, ordered folds, wrapping reductions, and prefix operations with scalar reference loops. The existing floating-point suite passed 297 cases at both `-O0` and `-O2`. [Dahl fixture](tests/advanced-language.dahl) · [Regression driver](tests/migration.ps1) · [Rejection cases](tests/rejections.json)
+
+The in-place bulk-map fixture emitted vector operations at `-O2` with no allocation, free, or thread calls in its optimized LLVM IR. The once-callable fixture emitted no runtime ownership flag or heap calls in the raw IR. The out-of-bounds gather probe trapped at every optimization level. The language book's 15 marked examples compiled with the 0.32 compiler. The existing five-kernel C, C++, and Rust comparison retained its instruction counts, matching outputs, and required traps.
+
+Two successive self-hosted generations agreed on LLVM IR for all six bootstrap components. A rebuild from the new seed reproduced the compiler and runtime archive byte-for-byte with only Windows system directories on `PATH`. The portable package passed the build, cache recovery, standalone command, and simulated update checks. Its four new examples built and ran in that environment. These tests cover the implemented 0.32 subset. General continuation frames, arbitrary compile-time execution and code generation, richer mode inference, and explicit worker-pool bulk operations remain outside this verification. [Versioned specification](../dahl-language-spec-0.32.md)
+
 ## Windows runtime and executable dependencies
 
 `runtime.dahl` supplies memory operations, allocation, UTF-8 processing, numeric formatting and parsing, arena reservations, threading, locking, worker queues, and cooperative task scheduling. `startup.dahl` provides the Windows executable entry point. The driver and linker run inside the compiler, which creates PE import tables from built-in Windows API declarations. [Runtime source](runtime.dahl) · [Startup source](startup.dahl) · [Compiler driver](driver.dahl) · [Linker](linker.dahl)

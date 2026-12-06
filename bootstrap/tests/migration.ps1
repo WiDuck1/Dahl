@@ -58,6 +58,11 @@ $examples = [ordered]@{
     comments = 'bootstrap/examples/comments.dahl'
     'formatted-strings' = 'bootstrap/examples/formatted-strings.dahl'
     'error-handling' = 'examples/error-handling.dahl'
+    'effect-rows' = 'examples/effect-rows.dahl'
+    'effect-handlers' = 'examples/effect-handlers.dahl'
+    reflection = 'examples/reflection.dahl'
+    parallel = 'examples/parallel.dahl'
+    'advanced-language' = 'bootstrap/tests/advanced-language.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {
@@ -83,6 +88,30 @@ foreach ($optimization in 0, 2) {
     }
     Write-Output "Verified discarded-result warning locations at -O$optimization"
 }
+
+foreach ($optimization in 1, 3) {
+    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language') {
+        $path = Join-Path $build "$example-O$optimization.exe"
+        $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
+        $output = Invoke-Checked $path @()
+        if ($example -eq 'effect-rows' -and $output -cne '22') { throw "Unexpected effect-row output. $output" }
+        Write-Output "Ran $example at -O$optimization"
+    }
+}
+
+$advancedSource = Join-Path $root $examples['advanced-language']
+$advancedIR = Join-Path $build 'advanced-language.ll'
+$null = Invoke-Checked $compilerPath @('build', $advancedSource, '--emit', 'llvm', '-o', $advancedIR)
+$once = [regex]::Match((Get-Content -Raw -LiteralPath $advancedIR), '(?m)^define[^\r\n]*@dahl_m0_useOnce\([\s\S]*?^\}')
+if (!$once.Success -or $once.Value -match 'alloca i1|@dahl_native_(alloc|free)') {
+    throw 'A once callable must need no native ownership flag or heap storage'
+}
+$null = Invoke-Checked $compilerPath @('build', $advancedSource, '--emit', 'optimized-llvm', '-o', $advancedIR)
+$vector = [regex]::Match((Get-Content -Raw -LiteralPath $advancedIR), '(?m)^define[^\r\n]*@dahl_m0_vectorFixture\([\s\S]*?^\}')
+if (!$vector.Success -or $vector.Value -notmatch '<[0-9]+ x i32>' -or $vector.Value -match '@dahl_native_(alloc|free|thread)') {
+    throw 'The bulk-map fixture must vectorize without allocation or thread calls'
+}
+Write-Output 'Verified once-callable erasure and vectorized bulk operations'
 
 $entryCases = [ordered]@{
     'explicit-zero' = @{ Source = "def main():`n    return 0"; Status = 0 }

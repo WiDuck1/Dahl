@@ -1,5 +1,80 @@
 [
   {
+    "name": "effect_row_unknown",
+    "source": "def apply<effects E>(cb: def(i32) returns i32 uses {..Missing}) returns i32 uses {..E}:\n    return cb(0)\n",
+    "diagnostic": "unknown effect row parameter"
+  },
+  {
+    "name": "effect_row_exclusion",
+    "source": "def apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E} where E excludes {blocking}:\n    return cb(0)\ndef show(x: i32) returns i32:\n    print(x)\n    return x\ndef main():\n    local value = apply(show)\n",
+    "diagnostic": "callable effects exceed the allowed effect row"
+  },
+  {
+    "name": "effect_row_cannot_hide_io",
+    "source": "def apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:\n    print(0)\n    return cb(0)\n",
+    "diagnostic": "body requires effects outside its declared bound: io, blocking"
+  },
+  {
+    "name": "effect_row_ambiguous_union",
+    "source": "def apply<effects A, effects B>(cb: def(i32) returns i32 uses {..A, ..B}) returns i32 uses {..A, ..B}:\n    return cb(0)\npure def id(x: i32) returns i32:\n    return x\ndef main():\n    local value = apply(id)\n",
+    "diagnostic": "ambiguous effect row"
+  },
+  {
+    "name": "effect_handler_unhandled",
+    "source": "effect Reader:\n    op ask() returns i32\ndef get() returns i32 uses Reader:\n    return perform Reader.ask()\ndef main():\n    return get()\n",
+    "diagnostic": "unhandled user effect"
+  },
+  {
+    "name": "effect_handler_not_tail",
+    "source": "effect Reader:\n    op ask() returns i32\ndef get() returns i32 uses Reader:\n    return perform Reader.ask()\ndef main():\n    return handle local Reader in get():\n        case return(value):\n            return value\n        case ask(rest):\n            return 0\n",
+    "diagnostic": "must tail-resume its continuation"
+  },
+  {
+    "name": "effect_handler_live_slice",
+    "source": "effect Reader:\n    op ask() returns i32\ndef get(data: slice<i32>) returns i32 uses Reader:\n    return perform Reader.ask()\n",
+    "diagnostic": "cannot suspend with an active borrow"
+  },
+  {
+    "name": "mode_once_reuse",
+    "source": "pure def f(cb: (def(i32) returns i32) @ once) returns i32:\n    local x = cb(1)\n    return cb(x)\n",
+    "diagnostic": "owner may be uninitialized after a move"
+  },
+  {
+    "name": "mode_once_widening",
+    "source": "pure def many(cb: def(i32) returns i32) returns i32:\n    return cb(1)\npure def f(cb: (def(i32) returns i32) @ once) returns i32:\n    return many(move cb)\n",
+    "diagnostic": "a once callable cannot be passed as reusable"
+  },
+  {
+    "name": "mode_global_view",
+    "source": "pure def length(input: slice<u32> @ global) returns usize:\n    return input.len()\n",
+    "diagnostic": "type cannot guarantee mode 'global'"
+  },
+  {
+    "name": "mode_duplicate_axis",
+    "source": "pure def length(input: slice<u32> @ local global) returns usize:\n    return input.len()\n",
+    "diagnostic": "only one mode is allowed per axis"
+  },
+  {
+    "name": "reflection_requires_enum",
+    "source": "constant Count: usize = comptime(meta.caseCount<i32>())\n",
+    "diagnostic": "caseCount requires an enum type"
+  },
+  {
+    "name": "parallel_effectful_kernel",
+    "source": "def show(x: u32) returns u32:\n    print(x)\n    return x\ndef f(output: mutableSlice<u32>):\n    par.mapInPlace(move output, show)\n",
+    "diagnostic": "function effects exceed the callable bound"
+  },
+  {
+    "name": "parallel_alias",
+    "source": "pure def id(x: u32) returns u32:\n    return x\ndef f(buffer: ref mutable array<u32>):\n    par.mapInto(buffer.asSlice(), buffer.asMutableSlice(), id)\n",
+    "diagnostic": "place is unavailable during a live borrow"
+  },
+  {
+    "name": "parallel_float_monoid",
+    "source": "pure def f(input: slice<f32>) returns f32:\n    return par.reduce(input, par.wrappingSum<f32>())\n",
+    "diagnostic": "requires an unsigned integer element type"
+  },
+  {
     "name": "dedent",
     "source": "def test():\n    if true:\n        pass\n  pass\n",
     "diagnostic": "dedent does not match an enclosing block"

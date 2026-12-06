@@ -1,0 +1,26 @@
+record Player:
+    tag: u8
+    health: u32
+
+enum State:
+    case ready
+    case busy(timer: u32)
+
+constant PlayerBytes: usize = comptime(meta.sizeOf<Player>())
+constant PlayerAlignment: usize = comptime(meta.alignOf<Player>())
+
+pure def inspect(probe: (def(i32) returns i32) @ stateless unyielding) returns i32 @ global portable:
+    return probe(10)
+
+pure def addOne(value: i32) returns i32:
+    return wrappingAdd(value, 1)
+
+def main():
+    if PlayerBytes != 8 or PlayerAlignment != 4:
+        return 1
+    if comptime(meta.fieldCount<Player>()) != 2 or comptime(meta.caseCount<State>()) != 2:
+        return 2
+    if comptime(meta.sizeOf<(u8, u32)>()) != 8:
+        return 3
+    if inspect(addOne) != 11:
+        return 4

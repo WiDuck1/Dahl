@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.31**
+**Draft specification 0.32**
 
 ## 1. Purpose and scope
 
@@ -762,6 +762,62 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Submit beyond a pool group's job limit, or submit a payload larger than its slots | Traps before publishing the excess or oversized job. |
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
+
+## 11. Advanced language features in the 0.32 draft
+
+This draft implements the features in this section. The implementation work remaining for the broader design includes general continuations, compile-time execution and generation, flow-sensitive and polymorphic modes, and explicitly scheduled data-parallel plans.
+
+### Effect rows
+
+An explicitly declared `effects E` parameter can appear after type parameters in a function's generic list. A braced `uses` row contains built-in labels and row tails such as `..E`. The union is unordered and idempotent. `uses {}` is empty. An unbraced `uses io, blocking` retains its existing meaning. A function with effect parameters declares its bound explicitly.
+
+```dahl
+def apply<T: copy, U: copy, effects E>(
+    value: T, transform: def(T) returns U uses {..E}
+) returns U uses {..E}:
+    return transform(value)
+```
+
+The compiler infers a row from the effects of a callback passed to the function. Callback types that share a parameter contribute to the same row. The bound of a call with an effect-free callback can be empty. A callback whose effects exceed an expected closed row is rejected. For a callback row with multiple unresolved tails, specify the effect arguments explicitly, as in `apply<i32, i32, effects {}>(21, twice)`. `where E within {io}` adds a closed upper bound. `where E excludes {blocking}` removes a set of permitted labels. Join constraints using `and`. Instantiation and effect checking add no runtime row representation.
+
+### Tail-resuming effect handlers
+
+The current handler implementation accepts a module-local effect with one zero-argument operation returning a number or `bool`. A module-local synchronous, nongeneric function can declare one such effect in its unbraced `uses` list alongside built-in effects. A `perform` and any named call forwarding that operation must have an enclosing handler or a matching effect declaration. Entry points, worker entry functions, and callable values cannot expose these operation families.
+
+```dahl
+effect Reader:
+    op ask() returns i32
+
+def readNumber() returns i32 uses Reader:
+    return perform Reader.ask()
+
+pure def fixed() returns i32:
+    return handle local Reader in readNumber():
+        case return(value):
+            return value
+        case ask(rest):
+            return resume(move rest, 21)
+```
+
+Every operation clause must tail-resume with a scalar literal. The return clause returns its argument. A deep handler stays in effect through repeated operations and named calls that forward that family. The compiler lowers the supported cases to an extra scalar argument. `handle local` allocates no continuation storage. `handle heap` exposes `heap` and can use the same lowering. General operation payloads, case bodies, cancellation and shallow resumption remain future work.
+
+### Compile-time metadata
+
+`comptime(meta.sizeOf<T>())` and `comptime(meta.alignOf<T>())` produce `usize` constants from the Windows x64 target layout. `comptime(meta.fieldCount<T>())` counts a record's visible fields or a tuple's elements. `comptime(meta.caseCount<T>())` counts an enum's cases. Each takes a concrete type. These queries can initialize named constants and produce no runtime reflection tables. Arbitrary compile-time function execution, typed code generation, and build workspaces remain future work.
+
+### Mode annotations
+
+The form `Type @ mode mode` checks guarantees already implied by a value's type and Dahl ownership. For example, `slice<u32> @ local read` checks that a parameter is a borrowed read-only view. `mutableSlice<u32> @ local unique` checks that it is an exclusive borrowed view. Write `(def(u32) returns u32) @ once stateless` for a pure callable that can be called at most once. It participates in ownership checking. Invoking a once binding consumes it. Moving it to an ordinary reusable callable parameter is rejected.
+
+Available type-level assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. A type must imply the requested assertion. Assigning an annotation cannot add permission to move, dereference, or share a value. These annotations and affine-use checks add no runtime metadata.
+
+### Bulk slice operations
+
+The `par` namespace supports `mapInto`, `mapInPlace`, `zipMapInto`, `filterInto`, `gatherInto`, `fold`, `prefixFoldInto`, `reduce`, and `scanInto`. They use shared input slices and caller-owned exclusive output slices over supported copyable array elements. Kernels have a closed empty effect row. Direct operations process indices in increasing order and conserve existing trap semantics. LLVM may vectorize legal loops. These operators make no implicit heap allocations and launch no workers.
+
+Map, zip and prefix fold require equal lengths. `filterInto` requires capacity for the full input, compacts stably, returns the number written, and leaves the unused tail intact. `gatherInto` permits repeated `usize` indexes and validates every index before writing any output. `fold` takes an initial value and performs an exact left fold. `prefixFoldInto` writes the corresponding inclusive prefixes using the same accumulator rule. Output writes contribute `mutation`. The aliases and lifetimes of the input and output—including views made from the same owner—must satisfy ordinary Dahl borrowing.
+
+`par.reduce(input, par.wrappingSum<u32>())` uses a certified associative operation and returns its identity for an empty input. `par.scanInto(input, move output, par.wrappingSum<u32>())` writes the inclusive prefixes to a same-length output. The supported unsigned-integer monoids are `wrappingSum`, `bitAnd`, `bitOr`, `bitXor`, `minimum`, and `maximum`. Their types must match the input element type. Use the ordered fold or prefix fold to preserve arbitrary callback order, including strict floating-point addition.
 
 ## Design references
 

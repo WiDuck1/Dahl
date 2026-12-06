@@ -1,0 +1,36 @@
+def apply<T: copy, U: copy, effects E>(
+    value: T, transform: def(T) returns U uses {..E}
+) returns U uses {..E}:
+    return transform(value)
+
+def compose<effects Left, effects Right>(
+    value: i32,
+    first: def(i32) returns i32 uses {..Left},
+    second: def(i32) returns i32 uses {..Right}
+) returns i32 uses {..Left, ..Right}:
+    return second(first(value))
+
+def nonblocking<effects E>(
+    value: i32, callback: def(i32) returns i32 uses {..E}
+) returns i32 uses {..E} where E excludes {blocking}:
+    return callback(value)
+
+def twice(value: i32) returns i32:
+    return wrappingAdd(value, value)
+
+def show(value: i32) returns i32:
+    print(value)
+    return value
+
+pure def score() returns i32:
+    return apply(21, twice)
+
+def main():
+    if score() != 42:
+        return 1
+    if nonblocking(4, twice) != 8:
+        return 2
+    if compose(11, twice, show) != 22:
+        return 3
+    if apply<i32, i32, effects {}>(5, twice) != 10:
+        return 4
