@@ -6,9 +6,45 @@
 
 GNU `objdump` showed only `KERNEL32.dll` and `SHELL32.dll` in the compiler's PE import table. The 28 example builds, the two builds of the stock API harness, and the audited executables imported only `KERNEL32.dll`. No build in that set imported a CRT DLL or an `api-ms-win-crt-*` contract. [PE import checks](evidence/migration.txt)
 
+## Dahl 0.31 direct LLVM backend
+
+The backend calls the official Windows x64 LLVM 20.1.2 C API DLL from Dahl. The tested DLL imports `KERNEL32.dll`, `ADVAPI32.dll`, and `ntdll.dll`. It runs the `default<O0>` through `default<O3>` LLVM pipelines for `x86_64-unknown-windows-gnu` on the baseline `x86-64` CPU. The compiler imports only `KERNEL32.dll` and `SHELL32.dll`. Audited programs import only `KERNEL32.dll` and can run with no Dahl toolchain. [LLVM bindings](llvm.dahl) · [Upstream build](https://github.com/llvm/llvm-project/releases/tag/llvmorg-20.1.2)
+
+A Windows file watcher on the output and `TEMP` directories recorded one file creation on a cache-disabled native build. Dahl renamed that file to the requested executable. No IR or object file appeared in the trace. The portable test also checks all output modes and optimization levels, object-cache reuse without LLVM, regeneration after a corrupt cache or changed DLL timestamp, clear diagnostics for a missing DLL or export, and preservation of a previous executable on failure. Raw IR emission, standalone linking, and archive writing passed with an invalid LLVM path. [Portable test](../release/test-windows.ps1)
+
+The 0.30.0 portable ZIP was migrated in place from a separately extracted, checksum-verified 0.31.0 ZIP. The original launcher reported 0.31.0 and built a sample, and the project file was intact. The updater test also simulated later GitHub releases, reuse of the existing LLVM cache, downloading a changed toolchain, and rejection of invalid checksums.
+
+The language regression suite passed at `-O0` and `-O2`, including 82 invalid-source fixtures, error and ownership cleanup, and thread and async cases. The floating-point suite verified 297 round trips and special values at both levels. The five performance kernels had byte-identical raw IR in 0.30 and 0.31 and the same normalized machine instructions at `-O2`. On the existing C, C++, and Rust probe, all four versions matched the boundary and deterministic-input results. Dahl’s optimized instruction sequences matched Clang’s C and C++ for all five kernels and Rust’s for three. The two timed kernels ran in the same range across languages on this machine. [Language tests](tests/migration.ps1) · [Floating-point tests](tests/float.ps1) · [Code-generation tests](tests/performance.ps1)
+
+### Compiler build times
+
+The benchmark alternated the two native compiler executables over 13 measured runs per case after warm-up on one Windows x64 machine. Both used LLVM 20.1.2 at `-O2`, via the prior Clang-mode process in 0.30 and via the C API DLL in 0.31. A clean build used a new output path. The unchanged and edited builds reused that path. The larger bundle had ten modules and 160 exported functions. The bootstrap front-end row used `--emit object`, which regenerates the requested object on every invocation.
+
+| Build | 0.30 median (min–max), ms | 0.31 median (min–max), ms | 0.30 / 0.31 median peak commit, MiB |
+| --- | ---: | ---: | ---: |
+| Hello, clean | 62.1 (53.4–78.3) | 32.6 (26.7–63.0) | 8.9 / 17.3 |
+| Hello, unchanged | 18.8 (17.6–21.8) | 17.4 (14.6–31.7) | 5.8 / 5.8 |
+| Hello, edited | 63.1 (46.9–75.0) | 27.8 (26.3–35.1) | 8.9 / 17.3 |
+| Bundle, clean | 162.0 (147.4–191.0) | 84.5 (78.0–112.2) | 12.9 / 19.7 |
+| Bundle, unchanged | 77.3 (46.3–98.4) | 48.0 (41.8–63.0) | 8.2 / 8.2 |
+| Bundle, edited | 161.0 (145.4–173.1) | 78.5 (73.6–137.4) | 12.9 / 19.7 |
+| Bootstrap front end, clean | 1,877.2 (1,861.8–1,978.3) | 1,488.1 (1,437.2–1,683.0) | 106.6 / 120.1 |
+| Bootstrap front end, unchanged | 1,882.7 (1,839.2–2,011.7) | 1,479.8 (1,441.6–1,557.9) | 106.8 / 120.1 |
+| Bootstrap front end, edited | 1,851.3 (1,836.1–2,139.6) | 1,470.2 (1,449.2–1,583.4) | 106.8 / 120.1 |
+
+Windows job accounting recorded one process for every 0.31 invocation. The 0.30 cache misses and explicit object builds recorded two. Peak commit measures the whole job, including any code-generation child. On this machine the in-process backend used more committed memory during LLVM work and the same memory on unchanged native builds. These are compiler timings. The runtime probe above measured the generated programs separately.
+
+A second comparison alternated seven measured runs of a complete bootstrap generation. Both backends built the same five 0.30 bootstrap sources, linked with the same Dahl 0.30 linker, and ran the generated compiler to archive its runtime. The edited case changed a front-end diagnostic. The unchanged case still explicitly rebuilt the five object files, as the bootstrap requests.
+
+| Bootstrap generation | 0.30 median (min–max), ms | 0.31 median (min–max), ms | 0.30 / 0.31 median peak commit, MiB |
+| --- | ---: | ---: | ---: |
+| Clean | 2,962.4 (2,912.3–3,040.1) | 2,264.4 (2,194.0–2,377.2) | 106.7 / 120.1 |
+| Unchanged | 2,893.1 (2,842.0–2,940.2) | 2,210.6 (2,139.5–2,314.9) | 106.8 / 120.1 |
+| Edited | 2,893.7 (2,846.4–2,928.0) | 2,215.5 (2,176.9–2,261.1) | 106.8 / 120.1 |
+
 ## Self-hosting
 
-The 0.27 bootstrap used the in-process linker to produce two successive compiler executables. They matched byte-for-byte. The last two generations emitted byte-identical LLVM IR for the front end, driver, linker, runtime, and startup. This ran with only Windows system directories on `PATH` and `DAHL_CC` pointing to the LLVM code generator.
+Dahl 0.31 rebuilt the compiler with only Windows system directories on `PATH` and `DAHL_LLVM_TOOLCHAIN` selecting the DLL. The compiler and runtime archive reproduced byte-for-byte using the resulting executable as the seed. Successive generations emitted byte-identical LLVM IR for the front end, driver, linker, LLVM bindings, runtime, and startup. Both the compiler’s COFF objects and its inline assembly used the same in-process backend as user programs.
 
 ```powershell
 .\bootstrap\rebuild.ps1 -WorkDir build\native-bootstrap

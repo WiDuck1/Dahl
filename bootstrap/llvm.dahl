@@ -1,0 +1,150 @@
+# The driver passes borrowed IR and retains the returned LLVM buffer until publication.
+external def LoadLibraryExA(filename: pointer, file: pointer, flags: u32) returns pointer
+external def GetProcAddress(library: pointer, name: pointer) returns pointer
+external def GetLastError() returns u32
+external def dahl_backend_abort(stage: pointer, detail: pointer, code: u32)
+external def dahl_backend_message(stage: pointer, detail: pointer)
+
+constant output: usize = 0
+constant outputSize: usize = 8
+constant librarySlot: usize = 16
+constant contextSlot: usize = 24
+constant moduleSlot: usize = 32
+constant machineSlot: usize = 40
+constant bufferSlot: usize = 48
+constant messageSlot: usize = 56
+
+pure def nil() returns pointer:
+    return rawFromAddress(0usize)
+
+pure def z(value: text) returns pointer:
+    return rawTextPointer(value)
+
+pure def at(report: pointer, slot: usize) returns pointer:
+    return rawOffset(report, slot)
+
+pure def field(report: pointer, slot: usize) returns pointer:
+    return rawPointer(at(report, slot))
+
+def symbol(library: pointer, name: text) returns pointer:
+    local address = GetProcAddress(library, z(name))
+    if address == nil():
+        dahl_backend_abort(z("resolve LLVM symbol"), z(name), GetLastError())
+    return address
+
+def dispose(library: pointer, name: text, value: pointer):
+    if value != nil():
+        rawCCall(symbol(library, name), def(pointer), value)
+
+export def dahl_llvm_close(report: pointer):
+    local library = field(report, librarySlot)
+    if library != nil():
+        dispose(library, "LLVMDisposeMessage", field(report, messageSlot))
+        dispose(library, "LLVMDisposeMemoryBuffer", field(report, bufferSlot))
+        dispose(library, "LLVMDisposeModule", field(report, moduleSlot))
+        dispose(library, "LLVMDisposeTargetMachine", field(report, machineSlot))
+        dispose(library, "LLVMContextDispose", field(report, contextSlot))
+        # LLVM 20.1.2 must stay loaded until process exit for shutdown callbacks.
+        rawStore(at(report, librarySlot), nil())
+
+def initialize(library: pointer):
+    local version = rawStack(12)
+    rawCCall(symbol(library, "LLVMGetVersion"), def(pointer, pointer, pointer), version, at(version, 4), at(version, 8))
+    if rawWord(version) != 20u32:
+        dahl_backend_abort(z("load LLVM"), z("expected an LLVM 20 library"), 0u32)
+    # Check the disposers before acquiring objects that need them.
+    local context = symbol(library, "LLVMContextDispose")
+    local moduleValue = symbol(library, "LLVMDisposeModule")
+    local machine = symbol(library, "LLVMDisposeTargetMachine")
+    local buffer = symbol(library, "LLVMDisposeMemoryBuffer")
+    local message = symbol(library, "LLVMDisposeMessage")
+    rawCCall(symbol(library, "LLVMInitializeX86TargetInfo"), def())
+    rawCCall(symbol(library, "LLVMInitializeX86Target"), def())
+    rawCCall(symbol(library, "LLVMInitializeX86TargetMC"), def())
+    rawCCall(symbol(library, "LLVMInitializeX86AsmPrinter"), def())
+    rawCCall(symbol(library, "LLVMInitializeX86AsmParser"), def())
+
+def pipeline(level: i32) returns text:
+    if level == 0:
+        return "default<O0>"
+    if level == 1:
+        return "default<O1>"
+    if level == 2:
+        return "default<O2>"
+    return "default<O3>"
+
+pure def length(input: pointer) returns usize:
+    local mutable size: usize = 0
+    while rawByte(at(input, size)) != 0u8:
+        size = size + 1
+    return size
+
+def optimize(library: pointer, moduleValue: pointer, machine: pointer, level: i32):
+    local create = symbol(library, "LLVMCreatePassBuilderOptions")
+    local destroy = symbol(library, "LLVMDisposePassBuilderOptions")
+    local runPasses = symbol(library, "LLVMRunPasses")
+    local getError = symbol(library, "LLVMGetErrorMessage")
+    local freeError = symbol(library, "LLVMDisposeErrorMessage")
+    local options = rawCCall(create, def() returns pointer)
+    local error = rawCCall(runPasses, def(pointer, pointer, pointer, pointer) returns pointer, moduleValue, z(pipeline(level)), machine, options)
+    rawCCall(destroy, def(pointer), options)
+    if error != nil():
+        local message = rawCCall(getError, def(pointer) returns pointer, error)
+        # The driver writes the message synchronously. Keep the error allocator paired.
+        externalError(message, freeError)
+
+def externalError(message: pointer, freeError: pointer):
+    dahl_backend_message(z("optimize LLVM IR"), message)
+    rawCCall(freeError, def(pointer), message)
+    dahl_backend_abort(nil(), nil(), 0u32)
+
+export def dahl_llvm_compile(filename: pointer, ir: pointer, size: usize, level: i32, mode: i32, report: pointer):
+    # Only the library directory and System32 are used to locate dependencies.
+    local library = LoadLibraryExA(filename, nil(), 2304u32)
+    if library == nil():
+        dahl_backend_abort(z("load LLVM"), filename, GetLastError())
+    rawStore(at(report, librarySlot), library)
+    initialize(library)
+
+    local makeBuffer = symbol(library, "LLVMCreateMemoryBufferWithMemoryRange")
+    local parse = symbol(library, "LLVMParseIRInContext")
+    local context = rawCCall(symbol(library, "LLVMContextCreate"), def() returns pointer)
+    rawStore(at(report, contextSlot), context)
+    local input = rawCCall(makeBuffer, def(pointer, usize, pointer, i32) returns pointer, ir, size, z("Dahl IR"), 1)
+    if rawCCall(parse, def(pointer, pointer, pointer, pointer) returns i32, context, input, at(report, moduleSlot), at(report, messageSlot)) != 0:
+        dahl_backend_abort(z("parse LLVM IR"), field(report, messageSlot), 0u32)
+    local moduleValue = field(report, moduleSlot)
+    local triple = z("x86_64-unknown-windows-gnu")
+    local target = rawStack(8)
+    if rawCCall(symbol(library, "LLVMGetTargetFromTriple"), def(pointer, pointer, pointer) returns i32, triple, target, at(report, messageSlot)) != 0:
+        dahl_backend_abort(z("select LLVM target"), field(report, messageSlot), 0u32)
+    local machine = rawCCall(symbol(library, "LLVMCreateTargetMachine"), def(pointer, pointer, pointer, pointer, i32, i32, i32) returns pointer,
+        rawPointer(target), triple, z("x86-64"), z(""), level, 0, 0)
+    if machine == nil():
+        dahl_backend_abort(z("create LLVM target machine"), triple, 0u32)
+    rawStore(at(report, machineSlot), machine)
+    local setLayout = symbol(library, "LLVMSetModuleDataLayout")
+    local freeLayout = symbol(library, "LLVMDisposeTargetData")
+    local layout = rawCCall(symbol(library, "LLVMCreateTargetDataLayout"), def(pointer) returns pointer, machine)
+    rawCCall(setLayout, def(pointer, pointer), moduleValue, layout)
+    rawCCall(freeLayout, def(pointer), layout)
+    if rawCCall(symbol(library, "LLVMVerifyModule"), def(pointer, i32, pointer) returns i32, moduleValue, 2, at(report, messageSlot)) != 0:
+        dahl_backend_abort(z("verify LLVM IR"), field(report, messageSlot), 0u32)
+    # LLVM can return an allocated empty verifier message on success.
+    dispose(library, "LLVMDisposeMessage", field(report, messageSlot))
+    rawStore(at(report, messageSlot), nil())
+
+    optimize(library, moduleValue, machine, level)
+    if mode == 2:
+        local printed = rawCCall(symbol(library, "LLVMPrintModuleToString"), def(pointer) returns pointer, moduleValue)
+        rawStore(at(report, messageSlot), printed)
+        rawStore(at(report, output), printed)
+        rawStore(at(report, outputSize), length(printed))
+        return
+
+    local emit = symbol(library, "LLVMTargetMachineEmitToMemoryBuffer")
+    if rawCCall(emit, def(pointer, pointer, i32, pointer, pointer) returns i32, machine, moduleValue, mode, at(report, messageSlot), at(report, bufferSlot)) != 0:
+        dahl_backend_abort(z("emit LLVM machine code"), field(report, messageSlot), 0u32)
+    local buffer = field(report, bufferSlot)
+    rawStore(at(report, output), rawCCall(symbol(library, "LLVMGetBufferStart"), def(pointer) returns pointer, buffer))
+    rawStore(at(report, outputSize), rawCCall(symbol(library, "LLVMGetBufferSize"), def(pointer) returns usize, buffer))

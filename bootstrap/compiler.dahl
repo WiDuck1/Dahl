@@ -4321,6 +4321,8 @@ def platformPrimitive(name: i32) returns i32:
         return 24
     if atWord(name, "rawCounterMax"):
         return 25
+    if atWord(name, "rawCCall"):
+        return 26
     return 0
 
 def platformStack() returns i32:
@@ -4402,11 +4404,62 @@ def platformCast(id: i32) returns i32:
     write("\n")
     return result
 
+def foreignScalar(typ: i32) returns bool:
+    return typ == tyPtr or typ == tyI32 or typ == tyU32 or typ == tyUsize
+
+def callForeign() returns i32:
+    local address = argumentOf(tyPtr)
+    expect(44, "expected the native function signature")
+    local signature = readType()
+    if not isCallable(signature):
+        fail("rawCCall requires a concrete function signature")
+    local row = signature - callableBase
+    local resultType = cell(row, callableResultLane)
+    if resultType != tyUnit and not foreignScalar(resultType):
+        fail("rawCCall requires a native scalar or void result")
+    local count = cell(row, callableArgsLane)
+    local depth = state(callKey)
+    local frame = depth * 32
+    set(callKey, depth + 1)
+    local mutable index = 0
+    while index < count:
+        expect(44, "expected a native function argument")
+        local typ = cell(row * 32 + index, callableTypeLane)
+        if not foreignScalar(typ):
+            fail("rawCCall arguments must be native scalars")
+        put(frame + index, callValueLane, argumentOf(typ))
+        index = index + 1
+    expect(41, "expected end of native function call")
+    set(callKey, depth)
+    recordEffect(effHost)
+    local result = valueOf(resultType)
+    if resultType == tyUnit:
+        write("  call void ")
+    else:
+        lhs(result)
+        write("call ")
+        irType(resultType)
+        write(" ")
+    register(address)
+    write("(")
+    index = 0
+    while index < count:
+        if index != 0:
+            write(", ")
+        typed(cell(frame + index, callValueLane))
+        index = index + 1
+    write(")\n")
+    if resultType == tyUnit:
+        return integerConstant(tyUnit, "0")
+    return result
+
 def callPlatform(id: i32) returns i32:
     if id == 7:
         return platformStack()
     if id >= 8 and id <= 13:
         return platformCast(id)
+    if id == 26:
+        return callForeign()
     if id == 17:
         local name = readName()
         local fn = findFn(name)

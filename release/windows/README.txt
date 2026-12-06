@@ -14,5 +14,13 @@ Update this installation from the same folder:
 
     .\updatedahl.ps1
 
+To migrate an existing Dahl 0.30 installation, verify this ZIP against its
+release SHA-256 before extraction. Extract to a separate folder, then run
+the updater from that folder with the existing installation path:
+
+    .\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'
+
+Run .\updatedahl.ps1 from the existing installation for later updates.
+
 Keep the bin and .dahl directories with this installation.
 Documentation: https://widuck1.github.io/Dahl/docs/

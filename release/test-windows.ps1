@@ -62,13 +62,22 @@ function Invoke-RejectedUpdate {
     Assert $failed 'The updater accepted a corrupt archive.'
 }
 
+function Invoke-CompilerTrace([string]$Compiler, [string[]]$Arguments, [int]$ExpectedStatus) {
+    $ErrorActionPreference = 'Continue'
+    $trace = & $Compiler @Arguments 2>&1 | Out-String
+    Assert ($LASTEXITCODE -eq $ExpectedStatus) "Compiler exit status $LASTEXITCODE differed from $ExpectedStatus. $trace"
+    return $trace
+}
+
 $oldPath = $env:PATH
-$oldCC = $env:DAHL_CC
+$oldToolchain = $env:DAHL_LLVM_TOOLCHAIN
+$oldLibrary = $env:DAHL_LLVM_LIBRARY
+$oldTrace = $env:DAHL_LLVM_TRACE
 $oldCache = $env:DAHL_CACHE
 try {
     [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $release 'dahl-windows-x64.zip'), $install)
     $env:PATH = "$(Join-Path $install 'bin');$env:SystemRoot\System32;$env:SystemRoot"
-    $env:DAHL_CC = 'does-not-exist.exe'
+    $env:DAHL_LLVM_TOOLCHAIN = 'does-not-exist'
     $env:DAHL_CACHE = '1'
     $original = [IO.File]::ReadAllText((Join-Path $install '.dahl\active.txt')).Trim()
     $parts = [version]$original
@@ -89,6 +98,48 @@ try {
         Assert ($LASTEXITCODE -eq 0) "Building with --emit $mode failed."
     }
     Assert ((& $exe) -ceq 'Health: 70') 'The portable Hello World gave unexpected output.'
+    $native = Join-Path $versionRoot "$original\dahlc-native.exe"
+    $runtime = Join-Path $versionRoot "$original\dahl-runtime.a"
+    $env:DAHL_LLVM_TOOLCHAIN = Join-Path $toolchainRoot $cached
+    $env:DAHL_LLVM_LIBRARY = $null
+    $env:DAHL_LLVM_TRACE = '1'
+    $generated = 'dahl LLVM: in-process code generation'
+    $tracedExe = Join-Path $work 'trace.exe'
+    $arguments = @('build', $project, '-o', $tracedExe)
+    Assert ((Invoke-CompilerTrace $native $arguments 0).Contains($generated)) 'A cache miss did not invoke LLVM.'
+    $firstHash = (Get-FileHash -LiteralPath $tracedExe).Hash
+    Assert (-not (Invoke-CompilerTrace $native $arguments 0).Contains($generated)) 'A cache hit invoked LLVM.'
+    [IO.File]::WriteAllText("$tracedExe.dahl-object", 'old or corrupt data')
+    Assert ((Invoke-CompilerTrace $native $arguments 0).Contains($generated)) 'Invalid cache data was reused.'
+    Assert ((Get-FileHash -LiteralPath $tracedExe).Hash -eq $firstHash) 'Replacing a corrupt cache changed the executable.'
+    $dll = Join-Path $env:DAHL_LLVM_TOOLCHAIN 'LLVM-C.dll'
+    $dllTime = [IO.File]::GetLastWriteTimeUtc($dll)
+    [IO.File]::SetLastWriteTimeUtc($dll, $dllTime.AddMinutes(1))
+    Assert ((Invoke-CompilerTrace $native $arguments 0).Contains($generated)) 'A changed DLL timestamp reused a stale object.'
+    Assert ((Get-FileHash -LiteralPath $tracedExe).Hash -eq $firstHash) 'Regenerating the object changed the executable.'
+    [IO.File]::SetLastWriteTimeUtc($dll, $dllTime)
+    foreach ($level in '0', '1', '2', '3') {
+        $optimized = $arguments + @('--opt', $level)
+        Assert ((Invoke-CompilerTrace $native $optimized 0).Contains($generated)) "Changing the optimization level to $level reused a stale object."
+        Assert ((& $tracedExe) -ceq 'Health: 70') "The optimized executable at level $level gave unexpected output."
+    }
+    $object = Join-Path $work 'hello.o'
+    $null = Invoke-CompilerTrace $native @('build', $project, '--emit', 'object', '-o', $object) 0
+    $env:DAHL_LLVM_LIBRARY = Join-Path $work 'missing-llvm.dll'
+    $keptHash = (Get-FileHash -LiteralPath $tracedExe).Hash
+    Assert ((Invoke-CompilerTrace $native $arguments 1).Contains('load LLVM')) 'A missing DLL did not report the loader stage.'
+    Assert ((Get-FileHash -LiteralPath $tracedExe).Hash -eq $keptHash) 'An LLVM failure overwrote the previous executable.'
+    $env:DAHL_LLVM_LIBRARY = Join-Path $env:SystemRoot 'System32\kernel32.dll'
+    Assert ((Invoke-CompilerTrace $native $arguments 1).Contains('resolve LLVM symbol: LLVMGetVersion')) 'An incompatible DLL did not report the missing export.'
+    $standalone = Join-Path $work 'standalone.exe'
+    $env:DAHL_LLVM_LIBRARY = Join-Path $work 'missing-llvm.dll'
+    $null = Invoke-CompilerTrace $native @('build', $project, '--emit', 'llvm', '-o', (Join-Path $work 'hello.ll')) 0
+    $null = Invoke-CompilerTrace $native @('archive', '-o', (Join-Path $work 'hello.a'), $object) 0
+    $null = Invoke-CompilerTrace $native @('link', '-o', $standalone, '--entry', 'dahl_program_start', $runtime, $object) 0
+    Assert ((& $standalone) -ceq 'Health: 70') 'The standalone linker gave unexpected output without LLVM.'
+    $env:DAHL_LLVM_LIBRARY = $null
+    $env:DAHL_LLVM_TRACE = $null
+    $env:DAHL_LLVM_TOOLCHAIN = 'does-not-exist'
     $edit = Join-Path $work 'incremental.dahl'
     $linked = Join-Path $work 'incremental.exe'
     $clean = Join-Path $work 'clean.exe'
@@ -151,10 +202,12 @@ try {
     Invoke-RejectedUpdate
     Assert ((dahl --version) -ceq "Dahl $second") 'A failed compiler download changed the active version.'
     Assert ((Get-FileHash -LiteralPath $project).Hash -eq $projectHash) 'An update changed a project file.'
-    Assert ($env:DAHL_CC -ceq 'does-not-exist.exe') 'The portable compiler did not restore the environment.'
-    Write-Output 'Portable build, cached update, changed toolchain, and checksum rejection passed.'
+    Assert ($env:DAHL_LLVM_TOOLCHAIN -ceq 'does-not-exist') 'The portable compiler did not restore the environment.'
+    Write-Output 'Portable build, in-process LLVM, cache recovery, standalone commands, and updater checks passed.'
 } finally {
     $env:PATH = $oldPath
-    $env:DAHL_CC = $oldCC
+    $env:DAHL_LLVM_TOOLCHAIN = $oldToolchain
+    $env:DAHL_LLVM_LIBRARY = $oldLibrary
+    $env:DAHL_LLVM_TRACE = $oldTrace
     $env:DAHL_CACHE = $oldCache
 }

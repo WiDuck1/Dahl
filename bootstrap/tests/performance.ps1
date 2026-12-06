@@ -9,9 +9,8 @@ $ErrorActionPreference = 'Stop'
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
 $build = (New-Item -ItemType Directory -Path $WorkDir -Force).FullName
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$cc = $env:DAHL_CC
+$cc = $env:DAHL_BENCHMARK_CLANG
 if (-not $cc) { $cc = (Get-Command clang -ErrorAction Stop).Source }
-$env:DAHL_CC = $cc
 $linker = $env:DAHL_LD
 if (-not $linker) { $linker = (Get-Command gcc -ErrorAction Stop).Source }
 $objdump = $env:DAHL_OBJDUMP
@@ -37,20 +36,8 @@ function Assert-Trap([string]$Program, [string[]]$Arguments) {
 }
 
 function Compile-Baseline([string]$Name, [string]$Standard, [string]$Language) {
-    $flags = @('-ffp-contract=off', '-O2', "-std=$Standard", '-x', $Language)
-    if ([IO.Path]::GetFileNameWithoutExtension($cc) -ieq 'zig') {
-        $lib = Join-Path (Split-Path $cc) 'lib'
-        $flags = @('-cc1', '-triple', 'x86_64-unknown-windows-gnu', '-target-cpu', 'x86-64',
-            '-fgnuc-version=4.2.1', '-D_WIN32_WINNT=0x0a00', '-D__MSVCRT_VERSION__=0xE00',
-            '-exception-model=seh', '-mms-bitfields', '-funwind-tables=2', '-vectorize-loops', '-vectorize-slp',
-            '-isystem', (Join-Path $lib 'include')) + $flags
-        foreach ($part in 'x86_64-windows-gnu', 'generic-mingw', 'x86_64-windows-any', 'any-windows-any') {
-            $flags += @('-isystem', (Join-Path $lib "libc/include/$part"))
-        }
-        $flags += '-emit-obj'
-    } else {
-        $flags += @('--target=x86_64-w64-windows-gnu', '-c')
-    }
+    $flags = @('--target=x86_64-w64-windows-gnu', '-march=x86-64', '-ffp-contract=off',
+        '-O2', "-std=$Standard", '-x', $Language, '-c')
     $object = Join-Path $build "$Name.o"
     $null = Invoke-Checked $cc ($flags + @((Join-Path $PSScriptRoot $Name), '-o', $object))
     return $object

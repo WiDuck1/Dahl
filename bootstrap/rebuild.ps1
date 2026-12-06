@@ -13,7 +13,7 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
 $seedCompiler = (Resolve-Path -LiteralPath $Seed).Path
 $null = New-Item -ItemType Directory -Path $WorkDir -Force
 $build = (Resolve-Path -LiteralPath $WorkDir).Path
-$sources = 'driver', 'runtime', 'startup', 'compiler', 'linker'
+$sources = 'driver', 'runtime', 'startup', 'compiler', 'linker', 'llvm'
 $previous = $seedCompiler
 $hashes = @{}
 foreach ($stage in 1..3) {
@@ -36,7 +36,7 @@ foreach ($stage in 1..3) {
     if ($stage -lt 3) {
         $native = Join-Path $stageDir 'dahlc-native.exe'
         $arguments = @('link', '-o', $native, '--entry', 'dahl_compiler_start')
-        $arguments += 'driver', 'compiler', 'runtime', 'linker' | ForEach-Object { Join-Path $stageDir "$_.o" }
+        $arguments += 'driver', 'compiler', 'runtime', 'linker', 'llvm' | ForEach-Object { Join-Path $stageDir "$_.o" }
         Invoke-Checked $previous $arguments
         Invoke-Checked $native @('archive', '-o', (Join-Path $stageDir 'dahl-runtime.a'),
             (Join-Path $stageDir 'runtime.o'), (Join-Path $stageDir 'startup.o'))

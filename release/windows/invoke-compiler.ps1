@@ -6,13 +6,16 @@ if ($arguments.Count -eq 1 -and $arguments[0] -ceq '--version') {
     Write-Output "Dahl $($release.version)"
     exit 0
 }
-if ($release.toolchain -cnotmatch '^zig-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$') { throw 'Invalid Dahl toolchain ID.' }
+if ($release.toolchain -cnotmatch '^llvm-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$') { throw 'Invalid Dahl toolchain ID.' }
 $toolchain = Join-Path $install ".dahl\toolchains\$($release.toolchain)"
-$originalCC = $env:DAHL_CC
-$env:DAHL_CC = Join-Path $toolchain 'zig.exe'
+$originalToolchain = $env:DAHL_LLVM_TOOLCHAIN
+$originalLibrary = $env:DAHL_LLVM_LIBRARY
+$env:DAHL_LLVM_TOOLCHAIN = $toolchain
+$env:DAHL_LLVM_LIBRARY = $null
 try {
     & (Join-Path $PSScriptRoot 'dahlc-native.exe') @arguments
     exit $LASTEXITCODE
 } finally {
-    $env:DAHL_CC = $originalCC
+    $env:DAHL_LLVM_TOOLCHAIN = $originalToolchain
+    $env:DAHL_LLVM_LIBRARY = $originalLibrary
 }

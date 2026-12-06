@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.30**
+**Draft specification 0.31**
 
 ## 1. Purpose and scope
 
@@ -665,17 +665,31 @@ An implementation may generate machine code directly or use a native backend suc
 
 ### Windows x64 distribution
 
-The Windows x64 release provides a portable ZIP with the compiler, Dahl runtime, an LLVM code generator, and PowerShell launch and update commands. The compiler, Windows driver, startup, runtime, and linker are written in Dahl. LLVM lowers IR to Windows x64 COFF objects. Dahl's in-process linker resolves those objects against the Dahl runtime and emits a PE32+ executable or a static archive. It constructs Windows DLL imports from built-in declarations. Linking requires no installed linker, Windows SDK, or C runtime.
+The Windows x64 release provides a portable ZIP with the compiler, Dahl runtime, LLVM 20.1.2 (`LLVM-C.dll`), and PowerShell launch and update commands. The compiler, Windows driver, LLVM bindings, startup, runtime, and linker are written in Dahl. The driver calls the LLVM C API in the compiler process. It passes LLVM IR from a Dahl-owned buffer, then passes the Windows x64 COFF bytes directly from LLVM's output buffer to Dahl's linker or archive writer. The target is `x86_64-unknown-windows-gnu` with the baseline `x86-64` CPU. `--opt 0` through `--opt 3` select the corresponding standard LLVM IR pipeline and machine-code optimization level. The default is `--opt 2`.
 
-The incremental linker may reuse relocated sections from an earlier build when the input bytes, section addresses, and resolved external addresses match. A build may also reuse a compiled object when its generated IR, optimization level, and LLVM backend identity match. Cache reuse and cache invalidation must produce the same executable bytes as a clean link from the same objects. Changes to source in a bundle may require LLVM to regenerate the target's object.
+Dahl's linker resolves the objects against the Dahl runtime and emits a PE32+ executable or a static archive. It constructs Windows DLL imports from built-in declarations. Native builds need no installed compiler, linker, Windows SDK, or C runtime. They create no intermediate LLVM IR or object files and start no code-generation subprocess. The final output is published atomically, so a backend failure preserves the previous artifact. Generated programs use the Dahl runtime and Windows system libraries independently of the LLVM toolchain.
+
+| Command | Output and LLVM behavior |
+| --- | --- |
+| `build --emit llvm` | Front-end IR. The LLVM library is never loaded. |
+| `build --emit optimized-llvm` | Text IR after the selected in-process optimization pipeline. |
+| `build --emit asm` or `build --emit object` | Target assembly or a COFF object, generated in memory and written to the requested file. |
+| `build --emit native` | Executable or library. Load LLVM only when the object cache misses. |
+| `link` or `archive` | Dahl's built-in operations on existing native objects. The LLVM library is never loaded. |
+
+The incremental linker may reuse relocated sections from an earlier build when the input bytes, section addresses, and resolved external addresses match. An object cache hit requires identical generated IR and optimization level, a matching managed LLVM build identity, and a matching target and pipeline revision. Old-format and damaged entries are cache misses. Cache reuse and invalidation must produce the same executable bytes as a clean link from the same objects. Changes to source in a bundle may require LLVM to regenerate the target's object. Set `DAHL_CACHE=0` to bypass both caches. An absolute `DAHL_LLVM_LIBRARY` override is available for source development and bypasses the object cache.
 
 A user can extract the ZIP into a writable directory and invoke `bin\dahl.ps1` from PowerShell or add its `bin` directory to `PATH`.
 
 `updatedahl.ps1` checks the latest published release and verifies the SHA-256 of each downloaded ZIP before extraction. It reuses a complete local cache for the toolchain ID recorded in the new release and downloads a toolchain only when that ID is absent or incomplete. It builds and runs a sample before switching the active release. The installation path, `PATH` entry, and project files remain in place.
 
+To migrate a 0.30 installation, verify and extract the new portable ZIP to a separate directory. From that directory run `.\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'`. It stages and tests the new version before activating it in the existing installation. Later updates use the ordinary `.\updatedahl.ps1` command from the existing installation directory.
+
 | Case | Required outcome |
 |---|---|
 | Build a Windows x64 executable with the portable distribution on a path containing only Windows system tools | Dahl emits COFF with the bundled code generator and produces a runnable PE32+ executable with its own linker. |
+| Request raw IR, link existing objects, or archive existing objects with LLVM unavailable | The operation succeeds for valid inputs. A cache miss on a native build reports the backend failure and preserves any previous executable. |
+| Build unchanged source with a matching object cache | The compiler reuses the object without loading LLVM. |
 | Change a function body while reusing a previously linked runtime | A cached build and a clean build produce identical executable bytes from the same objects. |
 | Build `cavern` against the `gameMath` example | Its public imports resolve, and `main` returns `0`. |
 | Build a manifest-free directory containing only `main.dahl` or only `lib.dahl` | The first builds an executable and the second builds a library. |

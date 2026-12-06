@@ -23,9 +23,6 @@ external def GetCommandLineW() returns pointer
 external def CommandLineToArgvW(command: pointer, count: pointer) returns pointer
 external def WideCharToMultiByte(codePage: u32, flags: u32, input: pointer, length: i32, output: pointer, capacity: i32, fallback: pointer, used: pointer) returns i32
 external def LocalFree(memory: pointer) returns pointer
-external def CreateProcessA(app: pointer, command: pointer, procSecurity: pointer, threadSecurity: pointer, inherit: i32, flags: u32, environment: pointer, directory: pointer, startup: pointer, result: pointer) returns i32
-external def WaitForSingleObject(handle: pointer, timeout: u32) returns u32
-external def GetExitCodeProcess(handle: pointer, status: pointer) returns i32
 external def memcpy(dest: pointer, src: pointer, bytes: usize) returns pointer
 external def memset(dest: pointer, byte: i32, bytes: usize) returns pointer
 external def memcmp(a: pointer, b: pointer, bytes: usize) returns i32
@@ -33,12 +30,14 @@ external def dahl_parse_float(source: pointer, length: usize, flags: i32, output
 external def dahl_m0_bootstrapCompile() returns i32
 external def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryName: pointer, previous: pointer, previousSize: usize, cache: bool, report: pointer) returns pointer
 external def dahl_link_archive(inputs: pointer, sizes: pointer, count: usize, report: pointer) returns pointer
+external def dahl_llvm_compile(filename: pointer, ir: pointer, size: usize, level: i32, mode: i32, report: pointer)
+external def dahl_llvm_close(report: pointer)
 
 constant maxPath: usize = 260
 constant pathStride: usize = 268
 constant maxPaths: usize = 4096
 constant maxSource: usize = 33554432
-constant outputCapacity: usize = 65536
+constant initialIRBytes: usize = 65536
 constant sourcePtr: usize = 0
 constant sourceSize: usize = 8
 constant sourceName: usize = 16
@@ -51,16 +50,19 @@ constant scratchSize: usize = 64
 constant outputFile: usize = 72
 constant outputMemory: usize = 80
 constant outputPending: usize = 88
-constant irTemporary: usize = 96
-constant objectTemporary: usize = 104
+constant outputCapacity: usize = 96
+constant backendSession: usize = 104
 constant imageTemporary: usize = 112
 constant compilerMode: usize = 120
 constant paths: usize = 128
 constant pathCount: usize = 136
 constant diagnosticKind: usize = 144
 constant stateSize: usize = 152
-constant objectCacheMagic: usize = 3624079239631915076
+constant objectCacheMagic: usize = 3696136833669847364
 constant cacheLimit: usize = 33554432
+constant llvmAssembly: i32 = 0
+constant llvmObject: i32 = 1
+constant llvmOptimizedIR: i32 = 2
 
 pure def nil() returns pointer:
     return rawFromAddress(0usize)
@@ -138,10 +140,11 @@ def cleanup():
     local output = ptr(context, outputFile)
     if output != nil():
         local closed = CloseHandle(output)
-    for offset in (irTemporary, imageTemporary + 1, 8usize):
-        local name = ptr(context, offset)
-        if name != nil() and rawByte(name) != 0u8:
-            local deleted = DeleteFileA(name)
+    closeBackend()
+    release(ptr(context, outputMemory))
+    local name = ptr(context, imageTemporary)
+    if name != nil() and rawByte(name) != 0u8:
+        local deleted = DeleteFileA(name)
 
 def fatal(reason: text):
     local errors = GetStdHandle(4294967284u32)
@@ -213,26 +216,23 @@ export def dahl_boot_same(a: i32, b: i32, size: i32) returns bool:
     local source = ptr(state(), sourcePtr)
     return validSpan(a, size) and validSpan(b, size) and memcmp(at(source, rawUsize(a)), at(source, rawUsize(b)), rawUsize(size)) == 0
 
-def flush():
-    local context = state()
-    if not send(ptr(context, outputFile), ptr(context, outputMemory), number(context, outputPending)):
-        fatal("could not write LLVM IR")
-    setNumber(context, outputPending, 0)
-
 export def dahl_boot_write(bytes: pointer, size: usize) returns u8:
     local context = state()
     if number(context, diagnosticKind) != 0:
         local shown = send(GetStdHandle(4294967284u32), bytes, size)
         return 0u8
-    if size > outputCapacity - number(context, outputPending):
-        flush()
-    if size > outputCapacity:
-        if not send(ptr(context, outputFile), bytes, size):
-            fatal("could not write LLVM IR")
-    else:
-        local cursor = number(context, outputPending)
-        local copied = memcpy(at(ptr(context, outputMemory), cursor), bytes, size)
-        setNumber(context, outputPending, cursor + size)
+    local cursor = number(context, outputPending)
+    local required = cursor + size + 1
+    local mutable capacity = number(context, outputCapacity)
+    if capacity < required:
+        while capacity < required:
+            capacity = capacity * 2
+        setPtr(context, outputMemory, resize(ptr(context, outputMemory), capacity))
+        setNumber(context, outputCapacity, capacity)
+    local destination = ptr(context, outputMemory)
+    local copied = memcpy(at(destination, cursor), bytes, size)
+    rawStore(at(destination, required - 1), 0u8)
+    setNumber(context, outputPending, required - 1)
     return 0u8
 
 export def dahl_boot_number(value: i32) returns u8:
@@ -601,130 +601,75 @@ def sibling(output: pointer, suffix: text):
         fatal("compiler path is too long")
     local copied = memcpy(at(slash, 1), z(suffix), suffix.byteLen() + 1)
 
-def emitCommand(args: pointer, count: usize) returns pointer:
-    local mutable bytes: usize = 1
-    for i in (0usize, count):
-        bytes = bytes + length(ptr(args, i * 8)) * 2 + 3
-    local result = allocate(bytes)
-    local mutable offset: usize = 0
-    for i in (0usize, count):
-        if i != 0:
-            rawStore(at(result, offset), 32u8)
-            offset = offset + 1
-        rawStore(at(result, offset), 34u8)
-        offset = offset + 1
-        local name = ptr(args, i * 8)
-        local mutable cursor: usize = 0
-        while rawByte(at(name, cursor)) != 0u8:
-            local mutable slashes: usize = 0
-            while rawByte(at(name, cursor)) == 92u8:
-                slashes = slashes + 1
-                cursor = cursor + 1
-            local byte = rawByte(at(name, cursor))
-            if byte == 34u8 or byte == 0u8:
-                slashes = slashes * 2
-            for slash in (0usize, slashes):
-                rawStore(at(result, offset), 92u8)
-                offset = offset + 1
-            if byte == 34u8:
-                rawStore(at(result, offset), 92u8)
-                offset = offset + 1
-            if byte != 0u8:
-                rawStore(at(result, offset), byte)
-                offset = offset + 1
-                cursor = cursor + 1
-        rawStore(at(result, offset), 34u8)
-        offset = offset + 1
-    return result
+def absolutePath(pathValue: pointer) returns bool:
+    if rawByte(pathValue) == 92u8:
+        return rawByte(at(pathValue, 1)) == 92u8
+    if not letterDrive(rawByte(pathValue)) or rawByte(at(pathValue, 1)) != 58u8:
+        return false
+    return rawByte(at(pathValue, 2)) == 92u8 or rawByte(at(pathValue, 2)) == 47u8
 
-def runBackend(args: pointer, count: usize):
-    local command = emitCommand(args, count)
-    local startup = rawStack(104)
-    local process = rawStack(24)
-    local zeroed = memset(startup, 0, 104)
-    rawStore(startup, 104u32)
-    local started = CreateProcessA(nil(), command, nil(), nil(), 1, 0u32, nil(), nil(), startup, process)
-    release(command)
-    if started == 0:
-        fatal("could not start LLVM code generation")
-    local status = rawStack(4)
-    local handle = rawPointer(process)
-    local finished = WaitForSingleObject(handle, 4294967295u32) == 0u32 and GetExitCodeProcess(handle, status) != 0
-    local closedThread = CloseHandle(ptr(process, 8))
-    local closedProcess = CloseHandle(handle)
-    if not finished or rawWord(status) != 0u32:
-        fatal("LLVM code generation failed")
+pure def letterDrive(byte: u8) returns bool:
+    return lower(byte) >= 97u8 and lower(byte) <= 122u8
 
-def backendPath(buffer: pointer) returns pointer:
-    local size = rawUsize(GetEnvironmentVariableA(z("DAHL_CC"), buffer, rawU32(maxPath)))
+def backendPath(output: pointer) returns bool:
+    local selected = rawStack(260)
+    local name = "LLVM-C.dll"
+    local size = rawUsize(GetEnvironmentVariableA(z("DAHL_LLVM_LIBRARY"), selected, rawU32(maxPath)))
     if size >= maxPath:
-        fatal("DAHL_CC path is too long")
+        fatal("DAHL_LLVM_LIBRARY is too long")
     if size != 0:
-        return buffer
-    sibling(buffer, "zig.exe")
-    if GetFileAttributesA(buffer) != 4294967295u32:
-        return buffer
-    return z("clang")
+        if not absolutePath(selected):
+            fatal("DAHL_LLVM_LIBRARY must be an absolute DLL path")
+        local count = canonical(selected, output, nil())
+        return false
+    local directory = rawUsize(GetEnvironmentVariableA(z("DAHL_LLVM_TOOLCHAIN"), selected, rawU32(maxPath)))
+    if directory == 0:
+        sibling(output, name)
+        return true
+    if directory >= maxPath or directory + name.byteLen() + 2 > maxPath:
+        fatal("LLVM toolchain path is too long")
+    if not absolutePath(selected):
+        fatal("DAHL_LLVM_TOOLCHAIN must be an absolute directory path")
+    rawStore(at(selected, directory), 92u8)
+    local copied = memcpy(at(selected, directory + 1), z(name), name.byteLen() + 1)
+    local count = canonical(selected, output, nil())
+    return true
 
-def isZig(command: pointer) returns bool:
-    local mutable name = command
-    for i in (0usize, length(command)):
-        local byte = rawByte(at(command, i))
-        if byte == 47u8 or byte == 92u8:
-            name = at(command, i + 1)
-    return (length(name) == 7 and sameBytesFolded(name, z("zig.exe"), 7)) or (length(name) == 3 and sameBytesFolded(name, z("zig"), 3))
+export def dahl_backend_message(stage: pointer, detail: pointer):
+    local errors = GetStdHandle(4294967284u32)
+    message(errors, "dahlc-native: ")
+    local description = send(errors, stage, length(stage))
+    if detail != nil():
+        message(errors, ": ")
+        local written = send(errors, detail, length(detail))
+    message(errors, "\n")
 
-def llvm(input: pointer, output: pointer, mode: pointer, optimize: u8):
-    local buffer = rawStack(260)
-    local tool = backendPath(buffer)
-    local optimization = rawStack(4)
-    local copied = memcpy(optimization, z("-O2"), 4)
-    rawStore(at(optimization, 2), optimize)
-    local args = rawStack(144)
-    setPtr(args, 0, tool)
-    if isZig(tool):
-        local mutable action = z("-emit-obj")
-        if equals(mode, "asm"):
-            action = z("-S")
-        elseif equals(mode, "optimized-llvm"):
-            action = z("-emit-llvm")
-        setPtr(args, 8, z("-cc1"))
-        setPtr(args, 16, z("-triple"))
-        setPtr(args, 24, z("x86_64-unknown-windows-gnu"))
-        setPtr(args, 32, z("-target-cpu"))
-        setPtr(args, 40, z("x86-64"))
-        setPtr(args, 48, z("-x"))
-        setPtr(args, 56, z("ir"))
-        setPtr(args, 64, optimization)
-        setPtr(args, 72, action)
-        setPtr(args, 80, input)
-        setPtr(args, 88, z("-o"))
-        setPtr(args, 96, output)
-        if optimize >= 50u8:
-            setPtr(args, 104, z("-vectorize-loops"))
-            setPtr(args, 112, z("-vectorize-slp"))
-            runBackend(args, 15)
-        else:
-            runBackend(args, 13)
-    else:
-        local mutable action = z("-c")
-        if equals(mode, "asm") or equals(mode, "optimized-llvm"):
-            action = z("-S")
-        setPtr(args, 8, z("-target"))
-        setPtr(args, 16, z("x86_64-unknown-windows-gnu"))
-        setPtr(args, 24, z("-march=x86-64"))
-        setPtr(args, 32, z("-x"))
-        setPtr(args, 40, z("ir"))
-        setPtr(args, 48, optimization)
-        setPtr(args, 56, action)
-        setPtr(args, 64, input)
-        setPtr(args, 72, z("-o"))
-        setPtr(args, 80, output)
-        if equals(mode, "optimized-llvm"):
-            setPtr(args, 88, z("-emit-llvm"))
-            runBackend(args, 12)
-        else:
-            runBackend(args, 11)
+export def dahl_backend_abort(stage: pointer, detail: pointer, code: u32):
+    if stage != nil():
+        dahl_backend_message(stage, detail)
+    if code != 0u32:
+        local errors = GetStdHandle(4294967284u32)
+        message(errors, "Windows error ")
+        sendNumber(errors, rawI32(code))
+        message(errors, "\n")
+    cleanup()
+    ExitProcess(1u32)
+
+def closeBackend():
+    local context = state()
+    local report = ptr(context, backendSession)
+    if report != nil():
+        setPtr(context, backendSession, nil())
+        dahl_llvm_close(report)
+
+def generate(backend: pointer, report: pointer, mode: i32, optimization: u8):
+    local context = state()
+    local zeroed = memset(report, 0, 64)
+    setPtr(context, backendSession, report)
+    local trace = rawStack(8)
+    if GetEnvironmentVariableA(z("DAHL_LLVM_TRACE"), trace, 8u32) == 1u32 and rawByte(trace) == 49u8:
+        message(GetStdHandle(4294967284u32), "dahl LLVM: in-process code generation\n")
+    dahl_llvm_compile(backend, ptr(context, outputMemory), number(context, outputPending), rawI32(optimization) - 48, mode, report)
 
 def loadRequired(name: pointer, size: pointer) returns pointer:
     local bytes = load(name, size)
@@ -742,6 +687,8 @@ def writeArtifact(output: pointer, bytes: pointer, size: usize):
     if not ok or closed == 0:
         fatal("could not write output")
     publish(temporary, output)
+    setPtr(state(), imageTemporary, nil())
+    release(temporary)
 
 def cacheEnabled() returns bool:
     local value = rawStack(8)
@@ -830,47 +777,63 @@ pure def objectDigest(bytes: pointer, size: usize) returns usize:
         hash = wrappingMul(wrappingAdd(hash, rawUsize(rawByte(at(bytes, i)))), 1099511628211usize)
     return hash
 
-def emitNative(ir: pointer, destination: pointer, optimization: u8):
+def backendIdentity(backend: pointer, digest: pointer) returns bool:
+    local marker = cachePath(backend, ".sha256")
+    local file = openRead(marker)
+    release(marker)
+    if file == invalidHandle():
+        return false
+    local count = rawStack(4)
+    local received = ReadFile(file, digest, 64u32, count, nil()) != 0 and rawWord(count) == 64u32
+    local closed = CloseHandle(file)
+    return received
+
+def emitNative(destination: pointer, optimization: u8):
     local inputs = rawStack(16)
     local sizes = rawStack(16)
     local cacheInfo = rawStack(36)
-    local pathBuffer = rawStack(260)
-    local backend = backendPath(pathBuffer)
+    local backend = rawStack(260)
+    local managed = backendPath(backend)
+    local digest = rawStack(64)
+    local report = rawStack(64)
+    local context = state()
+    local source = ptr(context, outputMemory)
+    local irSize = number(context, outputPending)
     local objectSize = at(sizes, 8)
     local mutable object = nil()
     local mutable key = nil()
     local mutable cache = nil()
-    local mutable createCache = false
+    local mutable previous = nil()
+    local mutable headerSize: usize = 0
     local mutable keySize: usize = 0
-    if cacheEnabled() and length(destination) + 14 < maxPath and GetFileAttributesExA(backend, 0, cacheInfo) != 0:
-        cache = cachePath(destination, ".dahl-object")
-        local irSize = rawStack(8)
-        local source = loadRequired(ir, irSize)
+    if managed and cacheEnabled() and length(destination) + 14 < maxPath and GetFileAttributesExA(backend, 0, cacheInfo) != 0 and backendIdentity(backend, digest):
         local toolSize = length(backend)
-        keySize = 48 + toolSize + rawSize(irSize)
+        headerSize = 112 + toolSize
+        keySize = headerSize + irSize
         if keySize <= cacheLimit:
-            key = allocate(keySize)
+            cache = cachePath(destination, ".dahl-object")
+            key = allocate(headerSize)
             rawStore(key, objectCacheMagic)
             setNumber(key, 8, rawUsize(optimization))
             setNumber(key, 16, number(cacheInfo, 20))
             setNumber(key, 24, number(cacheInfo, 28))
             setNumber(key, 32, toolSize)
-            setNumber(key, 40, rawSize(irSize))
-            local copiedTool = memcpy(at(key, 48), backend, toolSize)
-            local copiedIR = memcpy(at(key, 48 + toolSize), source, rawSize(irSize))
+            setNumber(key, 40, irSize)
+            local copiedDigest = memcpy(at(key, 48), digest, 64)
+            local copiedTool = memcpy(at(key, 112), backend, toolSize)
             local bytes = rawStack(8)
-            local previous = loadCache(cache, bytes)
-            if previous != nil() and rawSize(bytes) >= keySize + 16 and memcmp(key, previous, keySize) == 0:
+            previous = loadCache(cache, bytes)
+            if previous != nil() and rawSize(bytes) >= keySize + 16 and memcmp(key, previous, headerSize) == 0 and memcmp(source, at(previous, headerSize), irSize) == 0:
                 local count = number(previous, keySize)
                 local payload = at(previous, keySize + 16)
                 if count == rawSize(bytes) - keySize - 16 and number(previous, keySize + 8) == objectDigest(payload, count):
                     object = payload
                     rawStore(objectSize, count)
-            createCache = object == nil()
-    if object == nil():
-        local objectFile = tempNextTo(destination, objectTemporary)
-        llvm(ir, objectFile, z("object"), optimization)
-        object = loadRequired(objectFile, objectSize)
+    local generated = object == nil()
+    if generated:
+        generate(backend, report, llvmObject, optimization)
+        object = ptr(report, 0)
+        rawStore(objectSize, number(report, 8))
     if number(state(), libraryTarget) != 0:
         setPtr(inputs, 0, object)
         setNumber(sizes, 0, rawSize(objectSize))
@@ -881,14 +844,20 @@ def emitNative(ir: pointer, destination: pointer, optimization: u8):
         setPtr(inputs, 0, loadRequired(runtime, sizes))
         setPtr(inputs, 8, object)
         assembleLoaded(destination, inputs, sizes, 2, z("dahl_program_start"))
-    if createCache and keySize + 16 + rawSize(objectSize) <= cacheLimit:
+    if generated and key != nil() and keySize + 16 + rawSize(objectSize) <= cacheLimit:
         local count = rawSize(objectSize)
         local bytes = allocate(keySize + 16 + count)
-        local copiedKey = memcpy(bytes, key, keySize)
+        local copiedKey = memcpy(bytes, key, headerSize)
+        local copiedIR = memcpy(at(bytes, headerSize), source, irSize)
         setNumber(bytes, keySize, count)
         setNumber(bytes, keySize + 8, objectDigest(object, count))
         local copiedObject = memcpy(at(bytes, keySize + 16), object, count)
         saveCache(cache, bytes, keySize + 16 + count)
+        release(bytes)
+    closeBackend()
+    release(previous)
+    release(key)
+    release(cache)
 
 def usage(handle: pointer):
     message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
@@ -987,29 +956,32 @@ def build(argc: usize, args: pointer) returns i32:
             if owner != 0:
                 root = owner
     setNumber(context, inputRoot, rawUsize(root))
-    local ir = tempNextTo(destination, irTemporary)
-    local file = openWrite(ir)
-    setPtr(context, outputFile, file)
     local status = dahl_m0_bootstrapCompile()
-    flush()
-    local closed = CloseHandle(file)
-    setPtr(context, outputFile, nil())
-    if status != 0 or closed == 0:
+    if status != 0:
         return 1
     if direct:
-        publish(ir, destination)
+        writeArtifact(destination, ptr(context, outputMemory), number(context, outputPending))
     elseif native:
-        emitNative(ir, destination, optimization)
+        emitNative(destination, optimization)
     else:
-        local binary = tempNextTo(destination, imageTemporary)
-        llvm(ir, binary, mode, optimization)
-        publish(binary, destination)
+        local backend = rawStack(260)
+        local managed = backendPath(backend)
+        local report = rawStack(64)
+        local mutable kind = llvmObject
+        if equals(mode, "asm"):
+            kind = llvmAssembly
+        elseif equals(mode, "optimized-llvm"):
+            kind = llvmOptimizedIR
+        generate(backend, report, kind, optimization)
+        writeArtifact(destination, ptr(report, 0), number(report, 8))
+        closeBackend()
     return 0
 
 export def dahl_compiler_start():
     local context = allocate(stateSize)
     rawStore(rawCounterBank(), context)
-    setPtr(context, outputMemory, allocate(outputCapacity))
+    setPtr(context, outputMemory, allocate(initialIRBytes))
+    setNumber(context, outputCapacity, initialIRBytes)
     local count = rawStack(4)
     local wide = CommandLineToArgvW(GetCommandLineW(), count)
     if wide == nil():

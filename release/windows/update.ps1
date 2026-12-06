@@ -1,4 +1,7 @@
-param([Parameter(Mandatory = $true)][string]$InstallRoot)
+param(
+    [Parameter(Mandatory = $true)][string]$InstallRoot,
+    [string]$PackageRoot
+)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -26,8 +29,11 @@ function Receive-Archive($Release, [string]$Name, [string]$Stage) {
 
 function Test-Toolchain([string]$Directory, [string]$Id) {
     $marker = Join-Path $Directory 'toolchain.txt'
-    return ([IO.File]::Exists($marker) -and [IO.File]::ReadAllText($marker).Trim() -ceq $Id -and
-        [IO.File]::Exists((Join-Path $Directory 'zig.exe')))
+    $dll = Join-Path $Directory 'LLVM-C.dll'
+    if (!([IO.File]::Exists($marker) -and [IO.File]::ReadAllText($marker).Trim() -ceq $Id -and
+        [IO.File]::Exists($dll) -and [IO.File]::Exists("$dll.sha256"))) { return $false }
+    $expected = [IO.File]::ReadAllText("$dll.sha256").Trim()
+    return ($expected -cmatch '^[a-f0-9]{64}$' -and (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -eq $expected)
 }
 
 function Read-Manifest([string]$Directory, [string]$Version) {
@@ -35,7 +41,7 @@ function Read-Manifest([string]$Directory, [string]$Version) {
         if (-not [IO.File]::Exists((Join-Path $Directory $file))) { throw "The Dahl package is missing $file." }
     }
     $manifest = Get-Content -Raw -LiteralPath (Join-Path $Directory 'release.json') | ConvertFrom-Json
-    if ($manifest.version -cne $Version -or $manifest.toolchain -cnotmatch '^zig-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$') {
+    if ($manifest.version -cne $Version -or $manifest.toolchain -cnotmatch '^llvm-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$') {
         throw 'The Dahl package manifest does not match the release.'
     }
     return $manifest
@@ -60,9 +66,15 @@ try {
     $ProgressPreference = 'SilentlyContinue'
     $installed = [IO.File]::ReadAllText($pointer).Trim()
     if ($installed -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid Dahl installation version.' }
-    $release = Invoke-RestMethod -Uri $api -Headers $headers
-    if ($release.tag_name -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'The latest Dahl release has an unsupported tag.' }
-    $latest = $release.tag_name.Substring(1)
+    if ($PackageRoot) {
+        $packageState = Join-Path (Resolve-Path -LiteralPath $PackageRoot).Path '.dahl'
+        $latest = [IO.File]::ReadAllText((Join-Path $packageState 'active.txt')).Trim()
+        if ($latest -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid Dahl portable release version.' }
+    } else {
+        $release = Invoke-RestMethod -Uri $api -Headers $headers
+        if ($release.tag_name -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'The latest Dahl release has an unsupported tag.' }
+        $latest = $release.tag_name.Substring(1)
+    }
     if ([version]$latest -lt [version]$installed) {
         Write-Host "Dahl $installed is newer than the latest published version ($latest)."
         return
@@ -76,15 +88,26 @@ try {
     }
 
     $null = [IO.Directory]::CreateDirectory($stage)
-    Write-Host "Downloading Dahl $latest..."
-    $payload = Receive-Archive $release 'dahl-update-windows-x64.zip' $stage
+    if ($PackageRoot) {
+        Write-Host "Staging Dahl $latest from the portable release..."
+        $payload = Join-Path $stage 'dahl-update-windows-x64'
+        Copy-Item -LiteralPath (Join-Path $packageState "versions\$latest") -Destination $payload -Recurse
+    } else {
+        Write-Host "Downloading Dahl $latest..."
+        $payload = Receive-Archive $release 'dahl-update-windows-x64.zip' $stage
+    }
     $manifest = Read-Manifest $payload $latest
     $toolchain = Join-Path $toolchains $manifest.toolchain
     if (Test-Toolchain $toolchain $manifest.toolchain) {
         Write-Host "Reusing cached toolchain $($manifest.toolchain)."
     } else {
-        Write-Host "Downloading toolchain $($manifest.toolchain)..."
-        $toolchainStage = Receive-Archive $release "dahl-toolchain-$($manifest.toolchain)-windows-x64.zip" $stage
+        if ($PackageRoot) {
+            $toolchainStage = Join-Path $stage 'toolchain'
+            Copy-Item -LiteralPath (Join-Path $packageState "toolchains\$($manifest.toolchain)") -Destination $toolchainStage -Recurse
+        } else {
+            Write-Host "Downloading toolchain $($manifest.toolchain)..."
+            $toolchainStage = Receive-Archive $release "dahl-toolchain-$($manifest.toolchain)-windows-x64.zip" $stage
+        }
         if (-not (Test-Toolchain $toolchainStage $manifest.toolchain)) { throw 'The Dahl toolchain package is incomplete.' }
         $null = [IO.Directory]::CreateDirectory($toolchains)
         if ([IO.Directory]::Exists($toolchain)) {
@@ -107,6 +130,11 @@ try {
     } else {
         $staged = Read-Manifest $destination $latest
         if ($staged.toolchain -cne $manifest.toolchain) { throw "Dahl $latest was already staged with another toolchain." }
+        foreach ($file in @('dahlc-native.exe', 'dahl-runtime.a', 'invoke-compiler.ps1', 'update.ps1')) {
+            $installedHash = (Get-FileHash -LiteralPath (Join-Path $destination $file) -Algorithm SHA256).Hash
+            $verifiedHash = (Get-FileHash -LiteralPath (Join-Path $payload $file) -Algorithm SHA256).Hash
+            if ($installedHash -ne $verifiedHash) { throw "Dahl $latest was already staged with different contents in $file." }
+        }
     }
 
     if ($latest -cne $installed) {
