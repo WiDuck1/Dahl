@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.30 language book. Learn the syntax, error handling, bundles, ownership, concurrency, and native compiler.">
+  <meta name="description" content="The Dahl 0.31 language book. Learn the syntax, error handling, bundles, ownership, concurrency, and native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.30</title>
+  <title>The Dahl book — Documentation for draft 0.31</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.30 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.31 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -75,6 +75,10 @@
 .\bin\dahl.ps1 --version</code></pre></div>
           <p>The updater checks the latest GitHub release, verifies the SHA-256 of each download, and builds and runs a test program before switching. It downloads the toolchain only when the release needs a toolchain that is missing from the local cache. Your projects and <code>PATH</code> setting stay in place.</p>
           <p>If Windows marks the downloaded ZIP, run <code>Unblock-File .\dahl-windows-x64.zip</code> before extracting it. If PowerShell blocks local scripts, use <code>Set-ExecutionPolicy -Scope Process RemoteSigned</code> in the current PowerShell window where local policy allows it.</p>
+          <h3 id="migrating-toolchain"><a href="#migrating-toolchain">Migrate from Dahl 0.30</a></h3>
+          <p>Compare the new portable ZIP’s SHA-256 to the release’s <code>dahl-windows-x64.zip.sha256</code> file. Extract the verified ZIP into a separate folder. Open PowerShell there and point the new updater at your existing installation.</p>
+          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'</code></pre></div>
+          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
         </section>
 
         <section class="doc-section" id="syntax">
@@ -364,14 +368,14 @@ def main() returns i32:
 
         <section class="doc-section" id="compiler">
           <h2><a href="#compiler">Native compiler</a></h2>
-          <p>The Dahl front end parses source, resolves types and effects, and checks ownership. It emits LLVM IR directly. LLVM lowers that IR to Windows x64 COFF objects. Dahl’s linker runs inside the compiler and builds the PE executable, writes Windows DLL imports, or creates a static archive. The driver, linker, runtime, and startup are written in Dahl.</p>
+          <p>The Dahl front end parses source, resolves types and effects, and checks ownership. It emits LLVM IR into memory and calls the bundled LLVM 20.1.2 C API in the compiler process. LLVM generates Windows x64 COFF bytes in memory. Dahl’s linker reads those bytes, writes the PE executable and its Windows DLL imports, or creates a static archive. Native builds create no intermediate IR or object files. The driver, LLVM bindings, linker, runtime, and startup are written in Dahl.</p>
           <h3 id="incremental-linking"><a href="#incremental-linking">Incremental linking</a></h3>
-          <p>Rebuild to the same output path to reuse previous work. Dahl reuses relocated sections when the object bytes and the addresses they reference match. An unchanged IR and optimization level can also reuse the LLVM object. Set <code>$env:DAHL_LINK_TRACE = '1'</code> to show reused objects, or <code>$env:DAHL_CACHE = '0'</code> for a clean build.</p>
+          <p>Rebuild to the same output path to reuse previous work. Dahl reuses relocated sections when the object bytes and the addresses they reference match. When the IR, optimization level, and LLVM build match, Dahl can reuse the native object without loading LLVM. Set <code>$env:DAHL_LINK_TRACE = '1'</code> to show reused objects, or <code>$env:DAHL_CACHE = '0'</code> for a clean build.</p>
           <h3 id="command-line"><a href="#command-line">Command-line output modes</a></h3>
           <div class="table-wrap">
             <table><thead><tr><th scope="col">Flag</th><th scope="col">Output</th></tr></thead><tbody>
-              <tr><td><code>--emit llvm</code></td><td>Direct text IR. This mode needs no separate LLVM executable or linker.</td></tr>
-              <tr><td><code>--emit optimized-llvm</code></td><td>LLVM IR after running the external optimizer.</td></tr>
+              <tr><td><code>--emit llvm</code></td><td>Direct text IR. This mode never loads the LLVM library.</td></tr>
+              <tr><td><code>--emit optimized-llvm</code></td><td>Text IR after running the in-process LLVM optimizer.</td></tr>
               <tr><td><code>--emit object</code></td><td>Machine-code object file for the configured target.</td></tr>
               <tr><td><code>--emit asm</code></td><td>Text assembly.</td></tr>
               <tr><td><code>--emit native</code></td><td>The default, a linked executable or a selected library archive.</td></tr>
@@ -380,15 +384,15 @@ def main() returns i32:
           <p>Choose <code>--opt 0</code> to keep optimizations off. The default <code>--opt 2</code> preserves required traps. Create the output directory before passing a path to <code>-o</code>.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
-          <p>The shipped compiler rebuilds the front end, driver, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report also describes incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. A public foreign-function interface and game-specific host APIs are outside draft 0.30.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/61d97b86de35d75cf80110fd450b5cc0f9b910f3/dahl-language-spec-0.30.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.31.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/717333a23a69d92be6c98e179a9605f46f955e9e/dahl-language-spec-0.31.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
