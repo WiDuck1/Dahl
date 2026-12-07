@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.35 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
+  <meta name="description" content="The Dahl 0.36 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.35</title>
+  <title>The Dahl book — Documentation for draft 0.36</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.35 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.36 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -79,7 +79,7 @@
           <h3 id="migrating-toolchain"><a href="#migrating-toolchain">Migrate from Dahl 0.30</a></h3>
           <p>Compare the new portable ZIP’s SHA-256 to the release’s <code>dahl-windows-x64.zip.sha256</code> file. Extract the verified ZIP into a separate folder. Open PowerShell there and point the new updater at your existing installation.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'</code></pre></div>
-          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
+          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
         </section>
 
         <section class="doc-section" id="syntax">
@@ -368,7 +368,7 @@ def main() returns i32:
         </section>
 
         <section class="doc-section" id="advanced-features">
-          <h2><a href="#advanced-features">Advanced features in draft 0.35</a></h2>
+          <h2><a href="#advanced-features">Advanced features in draft 0.36</a></h2>
           <h3 id="effect-rows"><a href="#effect-rows">Propagate a callback’s effects</a></h3>
           <p>A function can declare an effect parameter such as <code>effects E</code> and use <code>uses {..E}</code> to forward its callback’s effects. A call through a pure callback can stay pure. A call through a printing callback requires <code>io</code> and <code>blocking</code>.</p>
           <div class="code-block"><div class="code-header"><span>effect-rows.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="effect-rows">def apply&lt;effects E&gt;(value: i32, callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:
@@ -379,6 +379,22 @@ pure def twice(value: i32) returns i32:
 
 pure def answer() returns i32:
     return apply(21, twice)</code></pre></div>
+          <p>Rows can also carry a named effect family. A callback with argument-free scalar operations forwards them to an enclosing tail handler. Imports and aliases preserve the family's identity.</p>
+          <div class="code-block"><div class="code-header"><span>nominal-row.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="nominal-row">effect Reader:
+    op ask() returns i32
+
+def read() returns i32 uses {Reader}:
+    return perform Reader.ask()
+
+def call&lt;effects E&gt;(callback: def() returns i32 uses {..E}) returns i32 uses {..E}:
+    return callback()
+
+pure def answer() returns i32:
+    return handle local Reader in call(read):
+        case ask(rest):
+            return resume(move rest, 42)
+        case return(value):
+            return value</code></pre></div>
           <h3 id="tail-handlers"><a href="#tail-handlers">Effect handlers and continuations</a></h3>
           <p>An <code>effect</code> declares operations with typed scalar payloads and results. A named function lists the families it can <code>perform</code> in its <code>uses</code> clause. A handler gives each operation its own case and takes the continuation as that case’s last parameter.</p>
           <div class="code-block"><div class="code-header"><span>continuations.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="continuations">effect Reader:
@@ -395,7 +411,8 @@ pure def answer() returns i32:
             local value = resume(move rest, 20 + channel)
             return value * 2    # 50</code></pre></div>
           <p><code>resume(move rest, value)</code> consumes the continuation and returns to the case after the protected computation yields an answer. A deep handler also handles later requests. A shallow handler resumes without reinstalling itself and yields the protected computation’s raw result. Use <code>cancel(move rest)</code> to discard the rest of a computation, or return from the case to cancel implicitly.</p>
-          <p>Deep <code>handle heap</code> supports recursive scalar calls and <code>while</code> loops. Its native dispatcher grows the continuation storage as needed. Local and shallow handlers still require a bounded call graph. A shallow handler accepts at most one request site. The compiler rejects suspension with active borrows or scoped resources.</p>
+          <p>Deep <code>handle heap</code> supports recursion and <code>while</code> loops. Its native dispatcher grows continuation storage as needed. An outer tail handler can supply later requests after shallow resumption. A clause can also perform an argument-free scalar operation in an outer tail handler.</p>
+          <p>Heap handlers can move owned strings into operations and back through <code>resume</code>. The operation case owns its payload. Cancellation releases live strings in the suspended frames. Active borrows and scoped resources still prevent suspension.</p>
           <h3 id="compile-time"><a href="#compile-time">Compile-time execution and typed generation</a></h3>
           <p>Use <code>comptime(...)</code> to evaluate an integer or Boolean expression or call before native code generation. A <code>comptime def</code> is available to the evaluator. A function with a <code>const</code> parameter specializes on its explicit argument, and <code>comptime if</code> selects a block during compilation.</p>
           <div class="code-block"><div class="code-header"><span>comptime.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime">comptime def twice(value: i32) returns i32:
@@ -418,12 +435,14 @@ comptime def verifyDouble():
 
 comptime build:
     build.check(verifyDouble)</code></pre></div>
+          <p>A root validator can use <code>build.replace(target, implementation)</code> to forward a function to a checked implementation. Both arguments are <code>meta.Function</code> handles. The compiler preserves the target signature and rejects broader effects, conflicting edits, and replacements that break a fused or pooled kernel’s totality.</p>
           <h3 id="reflection-modes"><a href="#reflection-modes">Modes</a></h3>
           <p>Annotate a shared slice with <code>@ local read</code> or a mutable destination with <code>@ write</code>. A write-only slice supports writes and <code>len()</code>. An <code>@ once</code> callable binding is consumed by its first call.</p>
           <div class="code-block"><div class="code-header"><span>locality.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="locality">pure def forward&lt;mode L: locality&gt;(value: text @ L read) returns text @ L:
     return value</code></pre></div>
           <p>One borrowed input binds <code>L</code>. Putting <code>@ L</code> on the result ties its lifetime to that input. A call can pass text borrowed from a local owner or text with program lifetime.</p>
           <p>With <code>mode A: access</code>, the body treats a mutable slice as write-only. A result annotated with <code>@ A</code> must move the bound input back to the caller. A direct call preserves whether the caller's slice was readable.</p>
+          <p>With <code>mode M: multiplicity</code>, the body can call the bound callable at most once. A result that directly moves that same callable back to the caller preserves its once-only or reusable mode.</p>
           <h3 id="bulk-slices"><a href="#bulk-slices">Bulk slice operations</a></h3>
           <p>Use <code>par.scatterInto</code> for checked writes to distinct indexes, <code>par.segmentedScanInto</code> for prefixes within each segment, or <code>par.treeReduce</code> for fixed pairwise reduction. You supply the destination and any required scratch.</p>
           <p>Bind <code>par.input</code>, <code>par.map</code>, and <code>par.zipMap</code> to immutable locals or compose them inline. <code>par.writeInto</code> and <code>par.reducePlan</code> fuse the reachable plan into one traversal. Named plans retain their input borrows for the binding’s scope.</p>
@@ -436,8 +455,9 @@ pure def totalTwice(input: slice&lt;u32&gt;) returns u32:
     return par.reducePlan(doubled, par.wrappingSum&lt;u32&gt;())</code></pre></div>
           <p>A pooled filter retains input order and leaves the unused output tail intact. Supply the existing pool, input and output slices, a total predicate, a positive grain size, a byte mask with one entry per input element, and a count slice with space for one <code>usize</code> per worker. Nonempty filter batches need 40 bytes per job slot.</p>
           <p>Use <code>par.reduceOn</code> and <code>par.scanIntoOn</code> with a certified monoid and an existing pool. Nonempty batches need 48 bytes per job slot and scratch with space for one <code>usize</code> per worker. The <code>par.affineU32()</code> monoid composes <code>(u32, u32)</code> pairs in input order, even when jobs finish out of order.</p>
-          <p>Runnable examples <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/examples/recursive-handlers.dahl">recursive continuations</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/examples/derive.dahl">reflection and generation</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/examples/build-validation.dahl">build validation</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/examples/parallel-fusion.dahl">stored plans</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/examples/parallel-prefixes.dahl">pooled prefixes</a></p>
-          <p>The broader design still includes owned payloads and suspended owner cleanup, user-defined families in open effect rows, typed body rewriting and child workspaces, additional mode axes, and more pooled operators.</p>
+          <p><code>par.gatherIntoOn</code> and <code>par.scatterIntoOn</code> validate indexes before dispatch. A failed scatter leaves the destination intact. Both use 40 bytes per job slot. Use <code>par.scratchNeeded(filter, length, workers, grain)</code> to ask for scratch bytes and alignment for a pooled filter. The query also accepts <code>scan</code> and <code>reduce</code>.</p>
+          <p>Runnable examples <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/examples/nominal-effect-rows.dahl">nominal rows</a> · <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/examples/shallow-delegation.dahl">shallow delegation</a> · <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/examples/owned-handler-payload.dahl">owned continuations</a> · <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/examples/build-validation.dahl">build replacement</a> · <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/examples/parallel-indexed.dahl">pooled indexed operations</a></p>
+          <p>The broader design still includes arbitrary resumable callback payloads, borrowed and additional owned payload types, general typed rewriting and child workspaces, broader mode inference, and additional pooled operators.</p>
         </section>
 
         <section class="doc-section" id="compiler">
@@ -459,14 +479,14 @@ pure def totalTwice(input: slice&lt;u32&gt;) returns u32:
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.35.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/dahl-language-spec-0.35.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.36.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/ef602e1965c105635b0d16899953ade6a197e19e/dahl-language-spec-0.36.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
