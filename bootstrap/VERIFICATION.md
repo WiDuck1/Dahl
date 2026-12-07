@@ -1,8 +1,18 @@
 # Native Dahl compiler verification
 
+## Dahl 0.43 evaluator-owned arrays and UTF-8 text
+
+The Windows x64 migration suite ran 176 native examples, 207 rejection fixtures, and 40 allocation and concurrency audits. The two new examples ran at `-O0` through `-O3`. All 35 marked book snippets compiled, and five executable snippets produced their documented output. The floating-point suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.43 specification](../dahl-language-spec-0.43.md) · [Regression driver](tests/migration.ps1)
+
+The array example checks a function shared by native and compile-time code, mutation, zero-length allocations, aggregate elements, array iteration, moving through calls, reinitialization, and allocation size overflow. The rejection fixtures cover read and write bounds, evaluation order, heap limits, immutable and borrowed writes, escaped owners, missing moves, use after move, and heap effect bounds. A separate probe confirmed that successive evaluations have independent allocation budgets. [Compile-time arrays](../examples/comptime-arrays.dahl)
+
+The text example covers Unicode escapes, embedded zero bytes, scalar versus byte length, normalization-sensitive equality, and byte slices crossing into a program. A differential probe compared compile-time and runtime results for all offset pairs through one byte past the end of four texts at `-O0` and `-O2`. The array-derived scalar matched its handwritten constant in optimized LLVM IR. The text result was an ordinary pointer and length into read-only literal data. Neither program emitted evaluator functions or native allocation calls for these results. [Compile-time text](../examples/comptime-text.dahl)
+
+The compiler rebuilt itself directly from the 0.42 seed. Successive generations agreed on LLVM IR, and the new compiler and runtime archive reproduced byte-for-byte. The portable Windows package ran the new examples and passed simulated updater and cache checks. The existing C, C++, and Rust comparison kernels retained their instruction counts and matched the output and trap checks. [Benchmark driver](tests/performance.ps1)
+
 ## Dahl 0.42 compile-time enums, error propagation, and floating-point arithmetic
 
-The Windows x64 migration suite passed 168 native example runs, 194 rejection fixtures, and 40 allocation and concurrency audits. Both new examples ran at `-O0` through `-O3`. All 33 marked website snippets compiled, and the two new snippets and the hello example produced their documented output. [Draft 0.42 specification](../dahl-language-spec-0.42.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 168 native example runs, 194 rejection fixtures, and 40 allocation and concurrency audits. Both new examples ran at `-O0` through `-O3`. All 33 marked website snippets compiled, and the two new snippets and the hello example produced their documented output. [Draft 0.42 specification](https://github.com/WiDuck1/Dahl/blob/01106e56b109d907f44a2a8ac5907ea7ddaf34e0/dahl-language-spec-0.42.md) · [Regression driver](tests/migration.ps1)
 
 The enum fixture exercises nested payloads, exhaustive matches, scoped bindings, an `option` match inside a loop, and `?` on both success and error paths. The floating-point fixture checks halfway rounding, signed zero, subnormals, and NaNs. A differential probe compared 297 literals and 3,070 arithmetic and comparison expressions with their runtime equivalents at both `-O0` and `-O2`. The existing floating-point suite also passed all 297 round trips at each level. [Compile-time enums](../examples/comptime-enums.dahl) · [Compile-time floats](../examples/comptime-floats.dahl)
 

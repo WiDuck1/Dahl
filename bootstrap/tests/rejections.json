@@ -905,6 +905,71 @@
     "diagnostic": "invalid or out-of-range floating literal"
   },
   {
+    "name": "comptime_array_read_bounds",
+    "source": "comptime def bad() returns usize:\n    match array.tryFilled(heap, 0, 3usize):\n        case result.ok(items):\n            return items[0]\n        case result.err(error):\n            return 0\nconstant Broken: usize = comptime(bad())\n",
+    "diagnostic": "compile-time array index out of bounds"
+  },
+  {
+    "name": "comptime_array_write_bounds",
+    "source": "comptime def bad() returns result<i32, allocError>:\n    items = array.tryFilled(heap, 2, 0)?\n    items[2] = 7\n    return result.ok(0)\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
+    "diagnostic": "compile-time array index out of bounds"
+  },
+  {
+    "name": "comptime_array_write_evaluates_rhs_first",
+    "source": "comptime def bad() returns result<i32, allocError>:\n    items = array.tryFilled(heap, 1, 0)?\n    items[3] = 1 / 0\n    return result.ok(0)\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
+    "diagnostic": "compile-time division by zero"
+  },
+  {
+    "name": "comptime_array_immutable_write",
+    "source": "comptime def bad() returns result<i32, allocError>:\n    local items = array.tryFilled(heap, 2, 0)?\n    items[1] = 7\n    return result.ok(0)\n",
+    "diagnostic": "element assignment requires a mutable compile-time array"
+  },
+  {
+    "name": "comptime_array_heap_limit",
+    "source": "comptime def bad() returns result<i32, allocError>:\n    local items = array.tryFilled(heap, 32768, 0)?\n    return result.ok(items[0])\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
+    "diagnostic": "compile-time evaluator heap limit exceeded"
+  },
+  {
+    "name": "comptime_array_owner_escape",
+    "source": "def main():\n    local illegal = comptime(array.tryFilled(heap, 2, 7))\n",
+    "diagnostic": "owned compile-time values cannot escape evaluation"
+  },
+  {
+    "name": "comptime_array_use_after_move",
+    "source": "comptime def bad() returns result<usize, allocError>:\n    local first = array.tryFilled(heap, 2, 7)?\n    local second = move first\n    return result.ok(first.len())\nconstant Broken: result<usize, allocError> = comptime(bad())\n",
+    "diagnostic": "compile-time use of a moved value"
+  },
+  {
+    "name": "comptime_array_explicit_move",
+    "source": "comptime def bad(first: array<u32>) returns array<u32>:\n    return first\n",
+    "diagnostic": "an owned compile-time value must be transferred with move"
+  },
+  {
+    "name": "comptime_array_move_while_borrowed",
+    "source": "comptime def bad(items: array<i32>) returns array<i32>:\n    for item in items:\n        return move items\n    return move items\n",
+    "diagnostic": "cannot move a borrowed compile-time array"
+  },
+  {
+    "name": "comptime_array_write_while_borrowed",
+    "source": "comptime def bad() returns result<i32, allocError>:\n    items = array.tryFilled(heap, 2, 0)?\n    for item in items:\n        items[0] = 1\n    return result.ok(0)\n",
+    "diagnostic": "cannot write a borrowed compile-time array"
+  },
+  {
+    "name": "comptime_text_byte_bounds",
+    "source": "constant Broken: u8 = comptime(\"å\".bytes()[2])\n",
+    "diagnostic": "compile-time byte index out of bounds"
+  },
+  {
+    "name": "comptime_array_pure_allocation",
+    "source": "pure comptime def bad() returns result<array<i32>, allocError>:\n    return array.tryFilled(heap, 1, 0)\n",
+    "diagnostic": "compile-time allocation requires the heap effect"
+  },
+  {
+    "name": "comptime_array_pure_transitive_allocation",
+    "source": "comptime def direct() returns result<i32, allocError> uses heap:\n    local items = array.tryFilled(heap, 1, 4)?\n    return result.ok(items[0])\ncomptime def indirect() returns result<i32, allocError>:\n    return direct()\npure comptime def bad() returns result<i32, allocError>:\n    return indirect()\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
+    "diagnostic": "compile-time call would allocate outside its caller's heap effect"
+  },
+  {
     "name": "second_mode_must_bind_input",
     "source": "pure def invalid<mode L: locality, mode M: multiplicity>(name: text @ L) returns usize:\n    return name.byteLen()\n",
     "diagnostic": "a mode parameter must be bound by a function input"

@@ -1,0 +1,57 @@
+def makeScores(length: usize) returns result<array<u32>, allocError> uses heap:
+    local mutable scores = array.tryFilled(heap, length, 0u32)?
+    for index in (0usize, scores.len()):
+        scores[index] = 7
+    return result.ok(move scores)
+
+comptime def sumScores(scores: array<u32>) returns u32:
+    sum = 0u32
+    for score in scores:
+        if score == 0:
+            continue
+        sum = wrappingAdd(sum, score)
+    return sum
+
+comptime def measure(length: usize) returns result<(u32, usize), allocError> uses heap:
+    scores = makeScores(length)?
+    local count = scores.len()
+    local total = sumScores(move scores)
+    scores = makeScores(1)?
+    if scores[0] != 7:
+        return result.ok((0, 0))
+    return result.ok((total, count))
+
+comptime def pairScore() returns u32 uses heap:
+    match array.tryFilled(heap, 2, (17u32, true)):
+        case result.ok(array):
+            if array.len() == 2:
+                return array[1].0
+            return 0
+        case result.err(error):
+            return 0
+
+comptime def overflowIsError() returns bool uses heap:
+    match array.tryFilled(heap, 18446744073709551615usize, 0u32):
+        case result.ok(scores):
+            return false
+        case result.err(error):
+            return true
+
+constant OurScores: result<(u32, usize), allocError> = comptime(measure(6))
+constant EmptyScores: result<(u32, usize), allocError> = comptime(measure(0))
+comptime(meta.require(pairScore() == 17, "array projections preserve aggregate element types"))
+comptime(meta.require(overflowIsError(), "an unrepresentable allocation size must return allocError"))
+
+def main():
+    match OurScores:
+        case result.ok(measurement):
+            if measurement.0 != 42 or measurement.1 != 6:
+                return 1
+        case result.err(error):
+            return 2
+    match EmptyScores:
+        case result.ok(measurement):
+            if measurement.0 != 0 or measurement.1 != 0:
+                return 3
+        case result.err(error):
+            return 4
