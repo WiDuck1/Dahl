@@ -55,6 +55,7 @@ $examples = [ordered]@{
     'cavern-file' = 'examples/shared-bundles/cavern/src/main.dahl'
     bundles = 'examples/bundles'
     'loops-tuples' = 'bootstrap/examples/loops-tuples.dahl'
+    bindings = 'examples/bindings.dahl'
     comments = 'bootstrap/examples/comments.dahl'
     'formatted-strings' = 'bootstrap/examples/formatted-strings.dahl'
     'error-handling' = 'examples/error-handling.dahl'
@@ -62,6 +63,7 @@ $examples = [ordered]@{
     'nominal-effect-rows' = 'examples/nominal-effect-rows.dahl'
     'effect-handlers' = 'examples/effect-handlers.dahl'
     reflection = 'examples/reflection.dahl'
+    'runtime-reflection' = 'examples/runtime-reflection.dahl'
     parallel = 'examples/parallel.dahl'
     'advanced-language' = 'bootstrap/tests/advanced-language.dahl'
     comptime = 'examples/comptime.dahl'
@@ -113,7 +115,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
+    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -234,6 +236,16 @@ if ($graphCode -match 'verifyImports|axisMetadata' -or $graphCode -notmatch '(?m
 }
 Write-Output 'Verified compile-time metadata and builder erasure'
 
+$reflectedIR = Join-Path $build 'runtime-reflection.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['runtime-reflection']), '--emit', 'llvm', '-o', $reflectedIR)
+$reflectedCode = Get-Content -Raw -LiteralPath $reflectedIR
+if ([regex]::Matches($reflectedCode, '(?m)^@dahl\.typeinfo\.\d+ = private constant').Count -ne 3 -or
+    $reflectedCode -match 'hiddenScore|hiddenFlag|hiddenFromDescriptor' -or
+    $reflectedCode -notmatch 'icmp uge i64') {
+    throw 'Runtime reflection must emit only opted-in descriptors, omit private names, and check member indexes'
+}
+Write-Output 'Verified runtime descriptor selection, privacy, and index guards in LLVM IR'
+
 $fusedIR = Join-Path $build 'parallel-fusion.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-fusion']), '--emit', 'optimized-llvm', '-o', $fusedIR)
 $fused = [regex]::Match((Get-Content -Raw -LiteralPath $fusedIR), '(?m)^define[^\r\n]*@dahl_m0_fused\([\s\S]*?^\}')
@@ -327,7 +339,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes', 'owned-handler-payload', 'parallel-indexed', 'owned-handler-arrays', 'parallel-structured', 'borrowed-handler-text', 'parallel-tree') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes', 'owned-handler-payload', 'parallel-indexed', 'owned-handler-arrays', 'parallel-structured', 'borrowed-handler-text', 'parallel-tree', 'bindings', 'runtime-reflection') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii

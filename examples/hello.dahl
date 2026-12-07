@@ -1,10 +1,10 @@
-def healthAfterHit(health: u32, damage):
+def healthAfterHit(health, damage):
     if damage >= health:
-        return 0
+        return 0u32
     return health - damage
 
 def showHealth(health, damage):
-    local remaining = healthAfterHit(health, damage)
+    remaining = healthAfterHit(health, damage)
     print("Health:", remaining)
 
 def main():

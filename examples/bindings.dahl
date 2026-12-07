@@ -1,0 +1,33 @@
+pure def total(first, stop):
+    sum = 0
+    for index in (first, stop):
+        sum = wrappingAdd(sum, index)
+    return sum
+
+pure def nested():
+    score = 10
+    if true:
+        score = score + 2
+        scope:
+            local mutable score = 27
+            score = score + 3
+        temporary = 30
+        score = score + temporary
+    return score
+
+def replaceOwners() returns result<bool, allocError>:
+    message = string.tryCopy(heap, "first")?
+    original = move message
+    message = string.tryCopy(heap, "second")?
+    message = string.tryCopy(heap, "third")?
+    return result.ok(original.asText() == "first" and message.asText() == "third")
+
+def main():
+    if total(1, 5) != 10 or nested() != 42:
+        return 1
+    match replaceOwners():
+        case result.ok(valid):
+            if not valid:
+                return 2
+        case result.err(error):
+            return 3

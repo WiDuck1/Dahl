@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.38**
+**Draft specification 0.39**
 
 ## 1. Purpose and scope
 
@@ -22,7 +22,9 @@ The initial target is a native desktop game loop. This draft covers local bundle
 - Source files use UTF-8 and the extension `.dahl`. Identifiers match `[A-Za-z_][A-Za-z0-9_]*` and are case sensitive. A newline separates statements. Inside parentheses, brackets, or braces, newlines are whitespace and continuation lines can be aligned for readability.
 - Keywords are lowercase, such as `def`, `with`, and `await`. Built-in names and example identifiers use lower camel case, such as `array`, `tryFilled`, `mutableSlice`, and `healthAfterHit`. For multiword names, the first word starts with a lowercase letter and each later word starts with a capital. User-defined identifiers follow the identifier rules above.
 - A block header ends with `:`. The next line with code must be indented further than the header. Sibling lines in a block start at the same indentation level, and top-level declarations start at the left margin. Dedenting must return to an existing enclosing level, and the compiler closes any open blocks at the end of the file. Indent with spaces. The examples use four spaces per level. An unexpected indent, an unmatched dedent, or a tab in indentation is a compile error. Use `pass` for a statement block that intentionally does nothing.
-- `local name = value` introduces an immutable binding. `local mutable name = value` lets you assign to it or its value fields. An optional type annotation follows the name, as in `local speed: f32 = 4.0`. Every binding starts with a value.
+- `name = value` introduces a mutable local when no local binding of that name is visible. The compiler infers its type and scopes it to the current block. The initializer is checked before the binding becomes visible.
+- If a local binding is visible, `name = value` assigns to that binding. It must be mutable, and the new value must have its type. This also reinitializes a mutable binding after a move. Assignment never writes a module declaration.
+- `local name = value` explicitly introduces an immutable binding. `local mutable name = value` explicitly introduces a mutable one. Either form can shadow an outer binding or specify a type, as in `local mutable speed: f32 = 4.0`. Every binding starts with a value. Tuple patterns retain the explicit `local` forms.
 - In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` requires a `unit` result. Falling through the function body is allowed for `unit` functions and the executable entry point (§3). An expression of type `unit` can be a statement on its own.
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
 - `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
@@ -54,14 +56,20 @@ Iteration starts at `start`. A positive step visits values strictly below `stop`
 The iteration binding is immutable and scoped to the body. Use `for (x, y) in points:` to bind each element of a sequence of pairs by position. `continue` ends the current iteration and advances to the next one. `break` leaves the innermost loop. Both perform normal cleanup for the scopes they leave. Iteration itself allocates no heap memory and contributes no effects. Any effects from evaluating or cleaning up the source, and from running the body, follow the ordinary rules. The loop test proves each element access in bounds, so iteration needs no separate element bounds check.
 
 ```dahl
-pure def countdownTotal() returns i32:
-    local mutable total = 0
+pure def countdownTotal():
+    total = 0
     for value in (7, 0, -2):
         total = total + value
     return total
 
-pure def total(values: slice<u32>) returns u32:
-    local mutable sum = 0u32
+pure def total(first, stop):
+    sum = 0
+    for value in (first, stop):
+        sum = wrappingAdd(sum, value)
+    return sum
+
+pure def totalSlice(values: slice<u32>):
+    sum = 0
     for value in values:
         sum = wrappingAdd(sum, value)
     return sum
@@ -221,6 +229,7 @@ Rename `package.toml` to `bundle.toml` and change `[package]` to `[bundle]`. The
 | `ref itemType`, `ref mutable itemType` | A shared read-only reference or an exclusive mutable reference. |
 | `slice<itemType>`, `mutableSlice<itemType>` | Shared and exclusive views of a contiguous sequence with a runtime length. |
 | `text`, `string` | An immutable UTF-8 view and a move-only owner of UTF-8 data, respectively. |
+| `typeInfo` | A copyable handle to an immutable runtime type descriptor. |
 | `option<itemType>`, `result<itemType, errorType>` | Built-in tagged unions with `option.some(itemType)` and `option.none`, or `result.ok(itemType)` and `result.err(errorType)`. |
 | `def(itemType) returns outputType uses io` | A callable type. Calling it may perform any stated effect. |
 | `mutex<itemType>` | A move-only owner of data accessed through a lock. |
@@ -763,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.38 draft
+## 11. Advanced language features in the 0.39 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -822,13 +831,15 @@ The compiler emits native LLVM blocks and explicit saved program counters. `hand
 
 `comptime(expression)` evaluates a typed expression in the compiler and can embed an integer, `bool`, or `unit` result. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these scalar types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, integer `for` ranges, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and division by zero during evaluation also produce compile errors.
 
-`for index in (start, stop, step):` evaluates the bounds and step once, from left to right, and binds an immutable integer for the block. As at runtime, the stop is exclusive, the omitted step is one, and signed negative steps count down. A zero step is a compile error, even if the range is empty. Advancing past the integer type's limit ends the range. Compile-time ranges in this draft accept an integer binding and ordinary body statements. Array iteration and loop-control statements `break` and `continue` remain unavailable in the evaluator.
+`for index in (start, stop, step):` evaluates the bounds and step once, from left to right, and binds an immutable integer for the block. As at runtime, the stop is exclusive, the omitted step is one, and signed negative steps count down. A zero step is a compile error, even if the range is empty. Advancing past the integer type's limit ends the range. In compile-time `for` and `while` loops, `break` exits the innermost loop and `continue` starts its next iteration. The evaluator supports integer ranges. Array iteration remains outside this draft.
 
 At module level, `comptime(expression)` must yield `unit`. `meta.require(condition, "message")` checks a compile-time assertion. In runtime function bodies, `comptime if condition:` selects an indented body before type checking it. An optional `else:` supplies the other body. The discarded block is skipped. Generic functions may declare explicitly supplied integer or Boolean parameters such as `const Limit: u32`. Place type parameters first, then constant parameters, then effect parameters. A const-generic function has a complete value signature. Its body is checked at specialization, and each const argument is a scalar literal or a compatible compile-time expression.
 
 `meta.sizeOf<T>()` and `meta.alignOf<T>()` report the Windows x64 target layout. `meta.fieldCount<T>()` counts visible record fields or tuple elements, and `meta.caseCount<T>()` counts enum cases. `meta.type<T>()` returns an opaque `meta.Type` handle. Use `==` and `!=` to compare canonical type identities. `meta.typeOf(expression)` type-checks a scalar evaluator expression without running it.
 
 On a type handle, `fields().typeAt(index)` returns the type of a visible field in declaration order. `cases().arityAt(index)` returns a case's payload count, and `cases().payloadAt(caseIndex, payloadIndex)` returns a payload type. `elements().typeAt(index)` queries tuples. `arguments().typeAt(index)` queries instantiated nominal type arguments. These collections have `len()`, use zero-based indices of type `usize`, and diagnose out-of-range access during compilation. Their handles stay in the evaluator.
+
+`fields().offsetAt(index)` and `elements().offsetAt(index)` return a visible record field or tuple element's byte offset for the target layout. Record indices count visible fields. Offsets include the space occupied by intervening fields and padding.
 
 ```dahl
 comptime def actorFields(info: meta.Type) returns meta.Declarations:
@@ -845,6 +856,14 @@ emit meta.code.constant("ActorBytes", meta.type<Actor>().size())
 Derives on concrete records and enums run in declaration order, then module-level compile-time actions run in source order. `meta.code.constant` makes one module-local typed constant from a literal identifier and a reifiable scalar. `meta.code.getter(name, type, index)` makes one module-local pure function over a shared reference to a concrete record. The zero-based index selects a visible numeric or Boolean field, and that field determines the function's result type. `emit` or a derive inserts the typed declaration subject to ordinary name-collision rules.
 
 `meta.code.concat(first, second)` combines two immutable `meta.Declarations` batches and inserts their declarations left to right. `meta.code.exported(batch)` requests public visibility for each declaration in a batch. An exported generated getter requires an exported nongeneric record defined in the emitting module. Module imports can refer to generated exports when their declarations are available in the required phase. Declaration batches can nest up to 64 levels and share the existing generated-declaration quota.
+
+### Runtime type reflection
+
+Mark a nongeneric record or enum with `@reflect` to opt in to a runtime descriptor. `reflect<T>()` returns a copyable `typeInfo` handle in an ordinary runtime expression. The referenced type must be visible and marked with the attribute.
+
+The descriptor reports target size and alignment in bytes with `size()` and `align()`. A record reports its exported fields in declaration order through `fieldCount()`, `fieldName(index)`, and `fieldOffset(index)`. Offsets use the physical layout, including any padding or private fields that precede an exported field. An enum reports its cases in declaration order through `tagCount()`, `tagName(index)`, and `tagArity(index)`. Records have zero tags. Enums have zero fields. Indexed queries use zero-based `usize` indices and trap when out of bounds.
+
+Names are immutable program-lifetime `text`. Runtime descriptors live in read-only compiled data. Requesting and reading them requires no heap allocation, mutable state, or compile-time evaluator. Ordinary type declarations and compile-time metadata queries alone produce no runtime descriptors.
 
 ### Build validation
 

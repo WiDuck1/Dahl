@@ -1,8 +1,18 @@
 # Native Dahl compiler verification
 
+## Dahl 0.39 local bindings and runtime reflection
+
+The Windows x64 migration suite passed 148 native example runs, 177 rejection fixtures, and 38 allocation and concurrency audit runs. The new examples ran at `-O0` through `-O3`. The floating-point suite passed 297 cases at each of `-O0` and `-O2`. All 26 marked website snippets compiled, and the book's hello program ran. [Draft 0.39 specification](../dahl-language-spec-0.39.md) · [Regression driver](tests/migration.ps1)
+
+The inferred accumulator emitted identical LLVM IR with `sum = 0` and `local mutable sum = 0`. The ownership audit balanced three allocations and three frees through a move, reinitialization, and reassignment. The rejection cases cover assignment to an immutable name, an escaping block name, self-reference at initialization, and reassignment with the wrong type. The compile-time example checks `break` and `continue` in nested `for` and `while` loops. [Bindings](../examples/bindings.dahl) · [Compile-time loops](../examples/comptime.dahl)
+
+The runtime reflection fixture verifies record and tuple offsets, enum tags, and program-lifetime field names. The compiler's direct LLVM IR contains descriptors only for the three annotated types, omits private field names, and checks descriptor indices. The reflection fixture allocated no heap storage. [Runtime reflection](../examples/runtime-reflection.dahl)
+
+Successive self-hosted generations agreed on LLVM IR and reproduced the compiler and runtime archive byte-for-byte using only Windows system directories on `PATH`. The portable package ran the three updated examples and passed the simulated updater checks.
+
 ## Dahl 0.38 advanced language features
 
-The Windows x64 migration suite passed 140 native example runs, 170 rejection fixtures, and 34 allocation and concurrency audit runs. Advanced examples ran at `-O0` through `-O3`. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. All 25 marked website snippets compiled. [Draft 0.38 specification](../dahl-language-spec-0.38.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 140 native example runs, 170 rejection fixtures, and 34 allocation and concurrency audit runs. Advanced examples ran at `-O0` through `-O3`. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. All 25 marked website snippets compiled. [Draft 0.38 specification](https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/dahl-language-spec-0.38.md) · [Regression driver](tests/migration.ps1)
 
 Compile-time integer range tests cover positive and negative steps, default steps, empty ranges, shadowing, signed and unsigned limits, and rejection of a zero step. Bundled examples verify canonical module aliases, visible function enumeration, nominal effect membership, and imports of an exported generated constant and getter. The direct LLVM IR check confirms that validation and generation code erase. [Compile-time example](../examples/comptime.dahl) · [Shared bundles](../examples/shared-bundles) · [Nominal rows](../examples/nominal-effect-rows.dahl)
 

@@ -1,0 +1,44 @@
+comptime def playerMetadata(info: meta.Type) returns meta.Declarations:
+    return meta.code.constant("ExpectedPlayerSize", info.size())
+
+@reflect
+@derive(playerMetadata)
+record Player:
+    export alive: bool
+    hiddenScore: u32
+    export position: usize
+
+@reflect
+enum Move:
+    case wait
+    case advance(distance: u32, sprint: bool)
+
+@reflect
+record Secret:
+    hiddenFlag: bool
+
+record Unreflected:
+    export hiddenFromDescriptor: u32
+
+constant PositionOffset: usize = comptime(meta.type<Player>().fields().offsetAt(2))
+comptime(meta.require(meta.type<(u8, usize)>().elements().offsetAt(1) == 8, "tuple field offset includes alignment padding"))
+comptime(meta.require(meta.type<Unreflected>().size() == 4, "compile-time reflection also works without @reflect"))
+
+pure def describeField(info: typeInfo, index: usize) returns text:
+    return info.fieldName(index)
+
+pure def verify() returns bool:
+    player = reflect<Player>()
+    actions = reflect<Move>()
+    secret = reflect<Secret>()
+    if player.size() != ExpectedPlayerSize or ExpectedPlayerSize != 16 or player.align() != 8 or player.tagCount() != 0 or player.fieldCount() != 2:
+        return false
+    if describeField(player, 0) != "alive" or describeField(player, 1) != "position" or player.fieldOffset(1) != PositionOffset or PositionOffset != 8:
+        return false
+    if actions.fieldCount() != 0 or actions.tagCount() != 2 or actions.tagName(1) != "advance":
+        return false
+    return actions.tagArity(0) == 0 and actions.tagArity(1) == 2 and secret.fieldCount() == 0
+
+def main():
+    if not verify():
+        return 1

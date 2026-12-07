@@ -788,5 +788,40 @@
     "name": "generated_export_private_type",
     "source": "record Hidden:\n    value: u32\nemit meta.code.exported(meta.code.getter(\"valueOfHidden\", meta.type<Hidden>(), 0))\n",
     "diagnostic": "an exported generated getter requires an exported nongeneric record"
+  },
+  {
+    "name": "short_binding_immutable",
+    "source": "def main():\n    local count = 1\n    count = 2\n",
+    "diagnostic": "a mutable local is required for assignment"
+  },
+  {
+    "name": "short_binding_block_lifetime",
+    "source": "def main():\n    if true:\n        inside = 1\n    print(inside)\n",
+    "diagnostic": "unknown value 'inside'"
+  },
+  {
+    "name": "short_binding_initialization",
+    "source": "def main():\n    count = count + 1\n",
+    "diagnostic": "unknown value 'count'"
+  },
+  {
+    "name": "short_binding_preserves_type",
+    "source": "def main():\n    count = 1u32\n    count = true\n",
+    "diagnostic": "type mismatch: expected u32, found bool"
+  },
+  {
+    "name": "comptime_break_outside_loop",
+    "source": "comptime def invalid():\n    break\ncomptime(invalid())\n",
+    "diagnostic": "compile-time loop control requires a loop"
+  },
+  {
+    "name": "runtime_reflection_opt_in",
+    "source": "record Player:\n    export position: usize\ndef main():\n    print(reflect<Player>().size())\n",
+    "diagnostic": "runtime reflection requires an @reflect record or enum"
+  },
+  {
+    "name": "runtime_reflection_generic_record",
+    "source": "@reflect\nrecord Holder<T>:\n    export value: T\n",
+    "diagnostic": "reflect requires a nongeneric record or enum"
   }
 ]
