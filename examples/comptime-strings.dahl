@@ -1,0 +1,74 @@
+record LabelView:
+    title: text
+
+comptime def copyLabel(title: text) returns result<string, allocError> uses heap:
+    local owned = string.tryCopy(heap, title)?
+    return result.ok(move owned)
+
+pure def suffix(view: text) returns option<text>:
+    return view.sliceBytes(2, view.byteLen())
+
+pure comptime def forward(value: string) returns string:
+    return move value
+
+comptime def count(value: string) returns usize uses heap:
+    return value.scalarLen()
+
+comptime def measure() returns result<usize, allocError> uses heap:
+    label = copyLabel("åDahl\0")?
+    scope:
+        local view = LabelView { title = label.asText() }
+        match suffix(view.title):
+            case option.some(tail):
+                local (bytes, size) = (tail.bytes(), tail.byteLen())
+                meta.require(bytes.len() == 5 and size == 5 and bytes[4] == 0, "derived text and bytes share the string storage")
+            case option.none:
+                meta.require(false, "the suffix starts on a UTF-8 boundary")
+        local other = string.tryConcat(heap, "å", "Dahl\0")?
+        meta.require(other == label and "åDahl\0" == other, "named string comparison borrows its operands")
+    local original = count(move label)
+    label = string.tryCopy(heap, "🙂")?
+    label = forward(move label)
+    return result.ok(original + label.scalarLen())
+
+comptime def decode(bytes: slice<u8>) returns result<usize, textError> uses heap:
+    local value = string.tryFromUtf8(heap, bytes)?
+    return result.ok(value.scalarLen())
+
+comptime def fromBytes() returns result<bool, allocError> uses heap:
+    bytes = array.tryFilled(heap, 2, 0u8)?
+    bytes[0] = 195
+    bytes[1] = 165
+    match decode(bytes.asSlice()):
+        case result.ok(length):
+            meta.require(length == 1, "two UTF-8 bytes decode to one scalar")
+        case result.err(error):
+            return result.ok(false)
+    bytes[0] = 192
+    bytes[1] = 128
+    match decode(bytes.asSlice()):
+        case result.ok(length):
+            return result.ok(false)
+        case result.err(error):
+            match error:
+                case textError.invalidUtf8:
+                    return result.ok(true)
+                else:
+                    return result.ok(false)
+
+constant LabelLength: result<usize, allocError> = comptime(measure())
+constant Validated: result<bool, allocError> = comptime(fromBytes())
+
+def main():
+    match LabelLength:
+        case result.ok(length):
+            if length != 7:
+                return 1
+        case result.err(error):
+            return 2
+    match Validated:
+        case result.ok(valid):
+            if not valid:
+                return 3
+        case result.err(error):
+            return 4

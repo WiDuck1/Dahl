@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.44 evaluator-owned strings and borrowed views
+
+The Windows x64 migration suite passed 180 native example runs, 220 rejection fixtures, and 40 allocation and concurrency audits. The new strings example ran at `-O0` through `-O3`. All 36 marked book snippets compiled, and six executable snippets produced their documented output. The floating-point suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.44 specification](../dahl-language-spec-0.44.md) · [Regression driver](tests/migration.ps1)
+
+The strings fixture exercises allocation, concatenation, UTF-8 decoding, string comparisons, `move`, forwarded views, embedded zero bytes, and reuse of owners after a borrowing scope. Rejection fixtures cover escapes through aggregates, calls, and `?`, replacement and moves during live borrows, writes to borrowed byte arrays, generated constants, and allocation and cleanup effect bounds. A differential probe compared the evaluator with native code on 784 UTF-8 inputs at both `-O0` and `-O2`, including every single byte, boundary encodings, and seeded multibyte sequences. [Compile-time strings](../examples/comptime-strings.dahl) · [Rejection cases](tests/rejections.json)
+
+A scalar calculated from an owned string produced the same optimized LLVM function body as a handwritten constant. The unoptimized module contained no string or allocation calls for the calculation. A rejected borrowed return left a previously built executable byte-for-byte intact. The compiler rebuilt from the 0.43 seed, successive generations agreed on LLVM IR, and the compiler and runtime archive reproduced byte-for-byte. The portable Windows compiler ran the new example and passed simulated updater and cache checks.
+
 ## Dahl 0.43 evaluator-owned arrays and UTF-8 text
 
-The Windows x64 migration suite ran 176 native examples, 207 rejection fixtures, and 40 allocation and concurrency audits. The two new examples ran at `-O0` through `-O3`. All 35 marked book snippets compiled, and five executable snippets produced their documented output. The floating-point suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.43 specification](../dahl-language-spec-0.43.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite ran 176 native examples, 207 rejection fixtures, and 40 allocation and concurrency audits. The two new examples ran at `-O0` through `-O3`. All 35 marked book snippets compiled, and five executable snippets produced their documented output. The floating-point suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.43 specification](https://github.com/WiDuck1/Dahl/blob/1bfa5f2c2017c36abdd6546b4e2a47eef6aeb5d2/dahl-language-spec-0.43.md) · [Regression driver](tests/migration.ps1)
 
 The array example checks a function shared by native and compile-time code, mutation, zero-length allocations, aggregate elements, array iteration, moving through calls, reinitialization, and allocation size overflow. The rejection fixtures cover read and write bounds, evaluation order, heap limits, immutable and borrowed writes, escaped owners, missing moves, use after move, and heap effect bounds. A separate probe confirmed that successive evaluations have independent allocation budgets. [Compile-time arrays](../examples/comptime-arrays.dahl)
 

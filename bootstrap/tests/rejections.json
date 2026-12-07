@@ -973,5 +973,70 @@
     "name": "second_mode_must_bind_input",
     "source": "pure def invalid<mode L: locality, mode M: multiplicity>(name: text @ L) returns usize:\n    return name.byteLen()\n",
     "diagnostic": "a mode parameter must be bound by a function input"
+  },
+  {
+    "name": "comptime_owned_string_escape",
+    "source": "def main():\n    local value = comptime(string.tryCopy(heap, \"Dahl\"))\n",
+    "diagnostic": "owned compile-time values cannot escape evaluation"
+  },
+  {
+    "name": "comptime_string_view_escapes_through_record",
+    "source": "record View:\n    label: text\ncomptime def bad() returns View uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            return View { label = owned.asText() }\n        case result.err(error):\n            return View { label = \"\" }\n",
+    "diagnostic": "borrowed compile-time value would escape its local owner"
+  },
+  {
+    "name": "comptime_string_view_escapes_through_call",
+    "source": "pure def borrowFrom(value: text) returns option<text>:\n    return value.sliceBytes(0, 1)\ncomptime def bad() returns option<text> uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            return borrowFrom(owned.asText())\n        case result.err(error):\n            return option.none\n",
+    "diagnostic": "borrowed compile-time value would escape its local owner"
+  },
+  {
+    "name": "comptime_string_view_escapes_through_propagation",
+    "source": "comptime def bad() returns result<i32, text> uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            local error: result<i32, text> = result.err(owned.asText())\n            return result.ok(error?)\n        case result.err(error):\n            return result.ok(0)\n",
+    "diagnostic": "borrowed compile-time value would escape its local owner"
+  },
+  {
+    "name": "comptime_string_move_while_borrowed",
+    "source": "comptime def bad(owned: string) returns string uses heap:\n    local view = owned.asText()\n    return move owned\n",
+    "diagnostic": "cannot move an owner while a compile-time view is live"
+  },
+  {
+    "name": "comptime_string_move_during_argument_borrow",
+    "source": "comptime def measure(view: text, owned: string) returns usize uses heap:\n    return view.byteLen() + owned.byteLen()\ncomptime def bad(owned: string) returns usize uses heap:\n    return measure(owned.asText(), move owned)\n",
+    "diagnostic": "cannot move an owner while a compile-time view is live"
+  },
+  {
+    "name": "comptime_string_replace_while_borrowed",
+    "source": "comptime def bad() returns result<usize, allocError> uses heap:\n    value = string.tryCopy(heap, \"Dahl\")?\n    local borrowed = value.bytes()\n    value = string.tryCopy(heap, \"another\")?\n    return result.ok(borrowed.len())\n",
+    "diagnostic": "cannot replace an owner while a compile-time view is live"
+  },
+  {
+    "name": "comptime_byte_view_blocks_mutation",
+    "source": "comptime def bad() returns result<usize, allocError> uses heap:\n    bytes = array.tryFilled(heap, 1, 1u8)?\n    local view = bytes.asSlice()\n    bytes[0] = 255\n    return result.ok(view.len())\n",
+    "diagnostic": "cannot write a borrowed compile-time array"
+  },
+  {
+    "name": "comptime_byte_view_assignment_escape",
+    "source": "comptime def bad() returns result<usize, allocError> uses heap:\n    view = \"\".bytes()\n    scope:\n        local bytes = array.tryFilled(heap, 1, 0u8)?\n        view = bytes.asSlice()\n    return result.ok(view.len())\n",
+    "diagnostic": "compile-time assignment would change a borrowed value's origin"
+  },
+  {
+    "name": "comptime_string_view_cannot_make_constant",
+    "source": "comptime def bad() returns meta.Declarations uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            return meta.code.constant(\"Leaked\", owned.asText())\n        case result.err(error):\n            return meta.code.constant(\"Leaked\", \"\")\nemit bad()\n",
+    "diagnostic": "a generated constant cannot contain a borrowed compile-time view"
+  },
+  {
+    "name": "comptime_string_allocation_effect",
+    "source": "pure comptime def bad() returns result<string, allocError>:\n    return string.tryCopy(heap, \"Dahl\")\n",
+    "diagnostic": "compile-time allocation requires the heap effect"
+  },
+  {
+    "name": "comptime_string_cleanup_effect",
+    "source": "pure comptime def bad(value: string) returns usize:\n    return value.byteLen()\ncomptime def run() returns result<usize, allocError> uses heap:\n    local owned = string.tryCopy(heap, \"Dahl\")?\n    return result.ok(bad(move owned))\nconstant Broken: result<usize, allocError> = comptime(run())\n",
+    "diagnostic": "compile-time owner cleanup requires the heap effect"
+  },
+  {
+    "name": "comptime_string_pending_argument_cleanup",
+    "source": "pure comptime def first(value: string, number: i32) returns result<string, bool>:\n    return result.ok(move value)\npure comptime def rejected() returns result<i32, bool>:\n    return result.err(true)\npure comptime def bad(owned: string) returns result<string, bool>:\n    return first(move owned, rejected()?)\ncomptime def run() returns usize uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            match bad(move owned):\n                case result.ok(value):\n                    return value.byteLen()\n                case result.err(error):\n                    return 0\n        case result.err(error):\n            return 0\nconstant Broken: usize = comptime(run())\n",
+    "diagnostic": "compile-time owner cleanup requires the heap effect"
   }
 ]

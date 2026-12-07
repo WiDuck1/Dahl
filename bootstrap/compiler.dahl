@@ -354,7 +354,10 @@ constant ctTextOriginLane: i32 = 304
 constant ctTextOffsetLane: i32 = 305
 constant ctTextStartLane: i32 = 306
 constant ctTextByteLane: i32 = 307
-constant tableStride: i32 = 308
+constant ctBindingOriginLane: i32 = 308
+constant ctTemporaryOriginLane: i32 = 309
+constant ctLoopLocalsLane: i32 = 310
+constant tableStride: i32 = 311
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -467,6 +470,10 @@ constant quoteDepthKey: i32 = 109
 constant ctMatchDepthKey: i32 = 110
 constant ctHeapKey: i32 = 111
 constant ctTextBytesKey: i32 = 112
+constant ctOriginKey: i32 = 113
+constant ctTemporaryOriginsKey: i32 = 114
+constant ctTemporaryBaseKey: i32 = 115
+constant ctHeapBaseKey: i32 = 116
 constant buildDiscover: i32 = 1
 constant buildValidate: i32 = 2
 constant kindRecord: i32 = 1
@@ -573,6 +580,10 @@ constant ctTextScalarLength: i32 = 56
 constant ctTextSlice: i32 = 57
 constant ctTextByte: i32 = 58
 constant ctTextBytes: i32 = 59
+constant ctStringCopy: i32 = 60
+constant ctStringConcat: i32 = 61
+constant ctStringFromUtf8: i32 = 62
+constant ctArrayByteView: i32 = 63
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
@@ -616,6 +627,7 @@ constant ctDataLimit: i32 = 65536
 constant ctHeapWords: i32 = 32768
 constant ctTextLimit: i32 = 65536
 constant ctBytesType: i32 = comptime(100 + tyU8)
+constant ctTextCompareHint: i32 = -1
 constant effectFamilyLimit: i32 = 16
 constant effectOperations: i32 = 8
 
@@ -8346,8 +8358,11 @@ def scalarComptime(typ: i32) returns bool:
 def ctArrayType(typ: i32) returns bool:
     return isArray(typ) and reifiableComptime(element(typ), 0)
 
+def ctBufferOwner(typ: i32) returns bool:
+    return typ == tyString or ctArrayType(typ)
+
 def ctOwnedType(typ: i32) returns bool:
-    return ctArrayType(typ) or (isResult(typ) and ctArrayType(typeArgument(typ, 0)) and reifiableComptime(typeArgument(typ, 1), 0))
+    return ctBufferOwner(typ) or (isResult(typ) and ctBufferOwner(typeArgument(typ, 0)) and reifiableComptime(typeArgument(typ, 1), 0))
 
 def runtimeComptime(typ: i32) returns bool:
     return effectScalar(typ) or typ == tyUnit or typ == tyAllocError
@@ -8448,7 +8463,8 @@ def storeCtWord(row: i32, lane: i32, value: usize):
 
 def reserveCtHeap(count: i32, site: i32) returns i32:
     local used = state(ctHeapKey)
-    if count > ctHeapWords - used:
+    local usedByEvaluation = used - state(ctHeapBaseKey)
+    if count > ctHeapWords - usedByEvaluation:
         bootFail(cell(site, startLane), "compile-time evaluator heap limit exceeded")
     set(ctHeapKey, used + count)
     return ctDataLimit + used + 1
@@ -8602,12 +8618,37 @@ def ctBind(name: i32, typ: i32, writable: bool) returns i32:
     put(row, ctNameLane, name)
     put(row, ctTypeLane, typ)
     put(row, ctBorrowLane, 0)
+    put(row, ctBindingOriginLane, 0)
     local mutable flag = 0
     if writable:
         flag = 1
     put(row, ctMutableLane, flag)
     set(ctBindingsKey, row + 1)
     return row
+
+def ctBorrowedOrigin(typ: i32, source: i32) returns i32:
+    if source != 0 and borrowedView(typ):
+        return source
+    return 0
+
+def ctProtectOrigin(source: i32):
+    if source > 0:
+        local row = state(ctTemporaryOriginsKey)
+        put(row, ctTemporaryOriginLane, source)
+        set(ctTemporaryOriginsKey, row + 1)
+
+def ctHasLiveBorrow(owner: i32) returns bool:
+    for row in (owner + 1, state(ctBindingsKey)):
+        if cell(row, ctBindingOriginLane) == owner + 1:
+            return true
+    for row in (state(ctTemporaryBaseKey), state(ctTemporaryOriginsKey)):
+        if cell(row, ctTemporaryOriginLane) == owner + 1:
+            return true
+    return false
+
+def ctRequireNoLocalEscape(typ: i32, site: i32):
+    if ctBorrowedOrigin(typ, state(ctOriginKey)) > 0:
+        bootFail(cell(site, startLane), "borrowed compile-time value would escape its local owner")
 
 def ctType(actual: i32, expected: i32, site: i32):
     if expected != 0 and actual != expected:
@@ -8624,25 +8665,31 @@ def ctNamedConstant(index: i32) returns i32:
     local generated = cell(index, generatedConstLane)
     if generated != 0:
         ctInstructionAt(ctGenerated, generated, 0, position())
+        set(ctOriginKey, 0)
         return typ
     local after = position()
     local owner = state(moduleKey)
     local declaration = state(typeFunctionKey)
     local bindings = state(ctBindingsKey)
     local functionResult = state(ctResultKey)
+    local base = state(ctTemporaryBaseKey)
     put(index, ctConstantActiveLane, 1)
     set(moduleKey, cell(index, constModuleLane))
     set(typeFunctionKey, 0)
     set(ctBindingsKey, 0)
     set(ctResultKey, 0)
+    set(ctTemporaryBaseKey, state(ctTemporaryOriginsKey))
     set(posKey, cell(index, constValueLane))
     ctType(ctExpression(1, typ), typ, position())
+    ctRequireNoLocalEscape(typ, position())
     expect(tkLine, "expected end of the compile-time constant")
     put(index, ctConstantActiveLane, 0)
     set(moduleKey, owner)
     set(typeFunctionKey, declaration)
     set(ctBindingsKey, bindings)
     set(ctResultKey, functionResult)
+    set(ctTemporaryBaseKey, base)
+    set(ctOriginKey, 0)
     set(posKey, after)
     return typ
 
@@ -8655,6 +8702,13 @@ def ctNamedCall(fn: i32, name: i32) returns i32:
     if not scalarComptime(result) and not ctOwnedType(result):
         bootFail(cell(name, startLane), "unsupported compile-time function result type")
     local count = cell(fn, fnParamsLane)
+    local borrows = state(ctTemporaryOriginsKey)
+    local mark = state(ctBindingsKey)
+    local mutable stageArguments = false
+    for i in (0, count):
+        if ctOwnedType(param(fn, i, argTypeLane)):
+            stageArguments = true
+    local mutable origin = 0
     for i in (0, count):
         if i != 0:
             expect(44, "expected another compile-time call argument")
@@ -8663,8 +8717,27 @@ def ctNamedCall(fn: i32, name: i32) returns i32:
             fail("unsupported compile-time function parameter type")
         local site = position()
         ctType(ctExpression(1, typ), typ, site)
+        local source = state(ctOriginKey)
+        ctProtectOrigin(source)
+        origin = combineOrigins(origin, ctBorrowedOrigin(result, source))
+        if stageArguments:
+            # A later argument can return early through '?'. Keep earlier owners in
+            # locals so the same cleanup handles parameters and pending arguments.
+            local slot = ctBind(-1, typ, false)
+            put(slot, ctBindingOriginLane, source)
+            ctInstructionAt(ctStore, slot, typ, site)
     expect(41, "expected end of compile-time call arguments")
+    if stageArguments:
+        for i in (0, count):
+            local typ = param(fn, i, argTypeLane)
+            local mutable operation = ctRead
+            if ctOwnedType(typ):
+                operation = ctMoveOwner
+            ctInstructionAt(operation, mark + i, typ, name)
+        set(ctBindingsKey, mark)
     ctInstructionAt(ctCall, fn, count, name)
+    set(ctTemporaryOriginsKey, borrows)
+    set(ctOriginKey, origin)
     return result
 
 def ctRuntimeEffects(fn: i32) returns bool:
@@ -8713,7 +8786,10 @@ def ctPrefix(hint: i32) returns i32:
                 bootFail(cell(name, startLane), "compile-time move requires an owned local or parameter")
             if cell(row, ctBorrowLane) != 0:
                 bootFail(cell(name, startLane), "cannot move a borrowed compile-time array")
+            if ctHasLiveBorrow(row):
+                bootFail(cell(name, startLane), "cannot move an owner while a compile-time view is live")
             local typ = cell(row, ctTypeLane)
+            set(ctOriginKey, cell(row, ctBindingOriginLane))
             ctInstructionAt(ctMoveOwner, row, typ, name)
             return typ
         if current() == tkText:
@@ -8824,9 +8900,19 @@ def ctPrefix(hint: i32) returns i32:
         if state(regionFamilyKey) == 0 and ctOwnedType(typ):
             if isArray(typ) and (current() == 91 or current() == 46):
                 return ctArrayAccess(binding, typ, first)
+            if typ == tyString:
+                if accept(46):
+                    ctInstructionAt(ctRead, binding, typ, first)
+                    set(ctOriginKey, binding + 1)
+                    return ctTextMember(tyText, true)
+                if hint == ctTextCompareHint or current() == tkEq or current() == tkNe:
+                    ctInstructionAt(ctRead, binding, typ, first)
+                    set(ctOriginKey, binding + 1)
+                    return tyText
             bootFail(cell(first, startLane), "an owned compile-time value must be transferred with move")
         if resumableOwner(typ):
             bootFail(cell(first, startLane), "an owned value must be transferred explicitly with move")
+        set(ctOriginKey, cell(binding, ctBindingOriginLane))
         ctInstructionAt(ctRead, binding, typ, first)
         return typ
     if state(regionFamilyKey) != 0 and state(regionCallDepthKey) == 0:
@@ -8848,6 +8934,8 @@ def ctPrefix(hint: i32) returns i32:
     local requester = state(moduleKey)
     if state(regionFamilyKey) == 0 and owner == requester and atWord(name, "array") and accept(46):
         return ctArrayConstructor(hint, name)
+    if state(regionFamilyKey) == 0 and owner == requester and atWord(name, "string") and accept(46):
+        return ctStringConstructor(name)
     if state(regionFamilyKey) == 0 and accept(123):
         return ctRecord(typeInModule(owner, name), hint, name)
     if state(regionFamilyKey) == 0 and current() == 46:
@@ -8925,6 +9013,8 @@ def ctReadCodeBuilder(site: i32) returns i32:
             local typ = ctExpression(1, 0)
             if (not runtimeComptime(typ) and typ != tyText) or typ == tyUnit:
                 fail("a generated constant requires a scalar or text")
+            if state(ctOriginKey) != 0:
+                bootFail(cell(name, startLane), "a generated constant cannot contain a borrowed compile-time view")
             ctInstructionAt(ctMakeConstant, name, typ, site)
         else:
             bootFail(cell(builder, startLane), "unknown typed code builder")
@@ -8938,6 +9028,8 @@ def ctTuple(hint: i32, site: i32) returns i32:
     set(typeParseKey, depth + 1)
     local mutable count = 0
     local mutable more = true
+    local borrows = state(ctTemporaryOriginsKey)
+    local mutable origin = 0
     while more:
         if count == 8:
             fail("a compile-time tuple has at most eight elements")
@@ -8947,6 +9039,9 @@ def ctTuple(hint: i32, site: i32) returns i32:
         ctInstructionAt(ctSmall, count, tyUsize, site)
         local typ = ctExpression(1, expected)
         ctType(typ, expected, site)
+        local source = state(ctOriginKey)
+        ctProtectOrigin(source)
+        origin = combineOrigins(origin, source)
         if not reifiableComptime(typ, 0):
             bootFail(cell(site, startLane), "compile-time tuple elements require reifiable data")
         put(scratch + count, typeScratchLane, typ)
@@ -8956,6 +9051,8 @@ def ctTuple(hint: i32, site: i32) returns i32:
     local typ = internType(tupleTemplate(count), scratch)
     set(typeParseKey, depth)
     ctInstructionAt(ctAggregate, typ, count, site)
+    set(ctTemporaryOriginsKey, borrows)
+    set(ctOriginKey, origin)
     return typ
 
 def ctRecord(base: i32, hint: i32, site: i32) returns i32:
@@ -8974,6 +9071,8 @@ def ctRecord(base: i32, hint: i32, site: i32) returns i32:
         put(scratch + i, ctRecordSeenLane, 0)
     local mutable initialized = 0
     local mutable more = current() != 125
+    local borrows = state(ctTemporaryOriginsKey)
+    local mutable origin = 0
     while more:
         local fieldName = readName()
         local field = findMember(typ, fieldName, fieldNameLane)
@@ -8987,12 +9086,17 @@ def ctRecord(base: i32, hint: i32, site: i32) returns i32:
         ctInstructionAt(ctSmall, field, tyUsize, fieldName)
         local expected = fieldType(typ, field)
         ctType(ctExpression(1, expected), expected, fieldName)
+        local source = state(ctOriginKey)
+        ctProtectOrigin(source)
+        origin = combineOrigins(origin, source)
         initialized = initialized + 1
         more = accept(44) and current() != 125
     expect(125, "expected end of the compile-time record literal")
     if initialized != count:
         bootFail(cell(site, startLane), "compile-time record literal must initialize every field")
     ctInstructionAt(ctAggregate, typ, count, site)
+    set(ctTemporaryOriginsKey, borrows)
+    set(ctOriginKey, origin)
     return typ
 
 def ctEnumBase(owner: i32, name: i32) returns i32:
@@ -9019,17 +9123,24 @@ def ctVariantValue(base: i32, hint: i32, site: i32) returns i32:
     if variant < 0:
         fail("unknown compile-time enum variant")
     local count = payloadCount(typ, variant)
+    local borrows = state(ctTemporaryOriginsKey)
+    local mutable origin = 0
     if accept(40):
         for i in (0, count):
             if i != 0:
                 expect(44, "expected another compile-time enum argument")
             local field = payloadType(typ, variant, i)
             ctType(ctExpression(1, field), field, site)
+            local source = state(ctOriginKey)
+            ctProtectOrigin(source)
+            origin = combineOrigins(origin, source)
         expect(41, "wrong number of compile-time enum arguments")
     elseif count != 0:
         fail("compile-time enum constructor requires payload values")
     local row = ctInstruction(ctVariant, typ, count, site)
     put(row, ctLiteralTypeLane, variant)
+    set(ctTemporaryOriginsKey, borrows)
+    set(ctOriginKey, origin)
     return typ
 
 def ctArrayConstructor(hint: i32, site: i32) returns i32:
@@ -9038,9 +9149,7 @@ def ctArrayConstructor(hint: i32, site: i32) returns i32:
     expect(40, "expected compile-time array arguments")
     if not eat("heap"):
         fail("compile-time array allocation requires heap")
-    local fn = state(typeFunctionKey) - 1
-    if fn >= 0 and state(ctResultKey) != 0 and not ctAllowsHeap(fn):
-        bootFail(cell(site, startLane), "compile-time allocation requires the heap effect")
+    ctCheckAllocationEffect(site)
     expect(44, "expected the compile-time array length")
     ctType(ctExpression(1, tyUsize), tyUsize, site)
     expect(44, "expected the compile-time array initializer")
@@ -9054,6 +9163,42 @@ def ctArrayConstructor(hint: i32, site: i32) returns i32:
     expect(41, "expected end of compile-time array arguments")
     local typ = builtinInstance(state(resultKey), arrayBase + item, tyAllocError)
     ctInstructionAt(ctArrayFill, item, typ, site)
+    return typ
+
+def ctCheckAllocationEffect(site: i32):
+    local fn = state(typeFunctionKey) - 1
+    if fn >= 0 and state(ctResultKey) != 0 and not ctAllowsHeap(fn):
+        bootFail(cell(site, startLane), "compile-time allocation requires the heap effect")
+
+def ctStringConstructor(site: i32) returns i32:
+    local utf8 = eat("tryFromUtf8")
+    local concat = not utf8 and eat("tryConcat")
+    if not utf8 and not concat and not eat("tryCopy"):
+        fail("expected tryCopy(), tryConcat(), or tryFromUtf8()")
+    expect(40, "expected compile-time string constructor arguments")
+    if not eat("heap"):
+        fail("compile-time string construction requires heap")
+    ctCheckAllocationEffect(site)
+    expect(44, "expected a compile-time string constructor input")
+    local mutable input = tyText
+    local mutable errorType = tyAllocError
+    local mutable op = ctStringCopy
+    if utf8:
+        input = ctBytesType
+        errorType = state(textErrorKey)
+        op = ctStringFromUtf8
+    ctType(ctExpression(1, input), input, site)
+    if concat:
+        local borrows = state(ctTemporaryOriginsKey)
+        ctProtectOrigin(state(ctOriginKey))
+        expect(44, "expected a second text argument")
+        ctType(ctExpression(1, tyText), tyText, site)
+        set(ctTemporaryOriginsKey, borrows)
+        op = ctStringConcat
+    expect(41, "expected the end of the compile-time string constructor")
+    local typ = builtinInstance(state(resultKey), tyString, errorType)
+    ctInstructionAt(op, 0, typ, site)
+    set(ctOriginKey, 0)
     return typ
 
 def ctArrayIndex(binding: i32, typ: i32, site: i32):
@@ -9072,8 +9217,17 @@ def ctArrayAccess(binding: i32, typ: i32, site: i32) returns i32:
         ctInstructionAt(ctArrayRead, 0, item, site)
         return item
     expect(46, "expected a compile-time array operation")
+    if eat("asSlice"):
+        if element(typ) != tyU8:
+            bootFail(cell(site, startLane), "compile-time asSlice() currently requires an array<u8>")
+        expect(40, "expected asSlice arguments")
+        expect(41, "asSlice() takes no arguments")
+        ctInstructionAt(ctRead, binding, typ, site)
+        ctInstructionAt(ctArrayByteView, 0, ctBytesType, site)
+        set(ctOriginKey, binding + 1)
+        return ctBytesType
     if not eat("len"):
-        fail("compile-time arrays support indexing and len()")
+        fail("compile-time arrays support indexing, len(), and byte views")
     expect(40, "expected compile-time array length arguments")
     expect(41, "len() takes no arguments")
     ctInstructionAt(ctRead, binding, typ, site)
@@ -9085,7 +9239,7 @@ def ctStoreElement(site: i32, afterIndex: i32):
     local binding = ctBinding(name)
     if binding < 0 or not ctArrayType(cell(binding, ctTypeLane)) or cell(binding, ctMutableLane) == 0:
         bootFail(cell(site, startLane), "element assignment requires a mutable compile-time array")
-    if cell(binding, ctBorrowLane) != 0:
+    if cell(binding, ctBorrowLane) != 0 or ctHasLiveBorrow(binding):
         bootFail(cell(site, startLane), "cannot write a borrowed compile-time array")
     local typ = cell(binding, ctTypeLane)
     local item = element(typ)
@@ -9115,7 +9269,7 @@ def ctMetadataMember(typ: i32) returns i32:
     if typ == tyMetaModule or typ == tyMetaBundle:
         return ctGraphMember(typ)
     if state(regionFamilyKey) == 0 and (typ == tyText or typ == ctBytesType):
-        return ctTextMember(typ)
+        return ctTextMember(typ, false)
     if typ != tyMetaType:
         fail("metadata queries require a compile-time type handle")
     local name = readName()
@@ -9147,19 +9301,26 @@ def ctMetadataMember(typ: i32) returns i32:
         return tyBool
     return tyUsize
 
-def ctTextMember(typ: i32) returns i32:
+def ctTextMember(typ: i32, owned: bool) returns i32:
     local name = readName()
     expect(40, "expected arguments for the compile-time text or byte operation")
     if typ == tyText and atWord(name, "sliceBytes"):
+        local origin = state(ctOriginKey)
+        local borrows = state(ctTemporaryOriginsKey)
+        ctProtectOrigin(origin)
         ctType(ctExpression(1, tyUsize), tyUsize, name)
         expect(44, "expected a stop offset")
         ctType(ctExpression(1, tyUsize), tyUsize, name)
         expect(41, "expected the end of sliceBytes arguments")
         local result = builtinInstance(state(optionKey), tyText, 0)
         ctInstructionAt(ctTextSlice, 0, result, name)
+        set(ctTemporaryOriginsKey, borrows)
+        set(ctOriginKey, origin)
         return result
     expect(41, "the compile-time text or byte operation takes no arguments")
     if typ == tyText:
+        if owned and atWord(name, "asText"):
+            return tyText
         if atWord(name, "bytes"):
             ctInstructionAt(ctTextBytes, 0, ctBytesType, name)
             return ctBytesType
@@ -9474,7 +9635,7 @@ def checkedBodyNodeType(fn: i32, row: i32, opcode: i32) returns i32:
         return cell(row, ctOperandLane)
     if opcode == ctArrayFill or opcode == ctArrayLength or opcode == ctArrayRead or opcode == ctMoveOwner:
         return cell(row, ctExtraLane)
-    if opcode >= ctTextLiteral and opcode <= ctTextBytes:
+    if opcode >= ctTextLiteral and opcode <= ctArrayByteView:
         return cell(row, ctExtraLane)
     if opcode == ctLiteral:
         return cell(row, ctLiteralTypeLane)
@@ -9582,13 +9743,18 @@ def ctExpression(minimum: i32, hint: i32) returns i32:
     if depth >= 96:
         fail("compile-time expression exceeds the nesting limit")
     set(ctParseDepthKey, depth + 1)
+    set(ctOriginKey, 0)
     local mutable typ = ctPrefix(hint)
     while current() == 46 or (state(regionFamilyKey) == 0 and (current() == 63 or (typ == ctBytesType and current() == 91))):
+        set(ctOriginKey, ctBorrowedOrigin(typ, state(ctOriginKey)))
         if accept(46):
             typ = ctMetadataMember(typ)
         elseif current() == 91:
             local site = take()
+            local borrows = state(ctTemporaryOriginsKey)
+            ctProtectOrigin(state(ctOriginKey))
             ctType(ctExpression(1, tyUsize), tyUsize, site)
+            set(ctTemporaryOriginsKey, borrows)
             expect(93, "expected the end of the compile-time byte index")
             ctInstructionAt(ctTextByte, 0, tyU8, site)
             typ = tyU8
@@ -9618,11 +9784,18 @@ def ctExpression(minimum: i32, hint: i32) returns i32:
             local textComparison = typ == tyText and state(regionFamilyKey) == 0
             if not isInt(typ) and not isFloat(typ) and not ((typ == tyBool or textComparison or typ == tyMetaType or typ == tyMetaFunction or typ == tyMetaBody or typ == tyMetaModule or typ == tyMetaBundle) and (op == tkEq or op == tkNe)):
                 bootFail(cell(site, startLane), "compile-time operator requires matching scalar operands")
-            ctType(ctExpression(priority + 1, typ), typ, site)
+            local borrows = state(ctTemporaryOriginsKey)
+            ctProtectOrigin(ctBorrowedOrigin(typ, state(ctOriginKey)))
+            local mutable expected = typ
+            if textComparison:
+                expected = ctTextCompareHint
+            ctType(ctExpression(priority + 1, expected), typ, site)
+            set(ctTemporaryOriginsKey, borrows)
             ctInstructionAt(ctBinary, op, typ, site)
             if priority == 3:
                 typ = tyBool
     set(ctParseDepthKey, depth)
+    set(ctOriginKey, ctBorrowedOrigin(typ, state(ctOriginKey)))
     return typ
 
 def ctPropagateResult(typ: i32, site: i32) returns i32:
@@ -9633,8 +9806,13 @@ def ctPropagateResult(typ: i32, site: i32) returns i32:
         bootFail(cell(site, startLane), "compile-time '?' requires a result-returning function")
     if typeArgument(typ, 1) != typeArgument(result, 1):
         typeDiagnostic(site, "compile-time '?' error type mismatch: expected ", typeArgument(result, 1), ", found ", typeArgument(typ, 1))
+    ctRequireNoLocalEscape(typeArgument(typ, 1), site)
     local success = typeArgument(typ, 0)
     ctInstructionAt(ctTryResult, success, result, site)
+    local successJump = ctInstruction(ctJump, 0, 0, site)
+    ctCleanupBindings(0, site)
+    ctInstructionAt(ctReturn, 0, result, site)
+    put(successJump, ctOperandLane, state(ctCodeKey))
     return success
 
 def ctBlock() returns bool:
@@ -9655,9 +9833,17 @@ def ctStatements() returns bool:
         for row in (state(ctBindingsKey) - 1, mark - 1, -1):
             if resumableOwner(cell(row, ctTypeLane)):
                 ctInstructionAt(ctDropOwner, row, 0, position())
+    else:
+        ctCleanupBindings(mark, position())
     skip()
     set(ctBindingsKey, mark)
     return returns
+
+def ctCleanupBindings(mark: i32, site: i32):
+    for row in (state(ctBindingsKey) - 1, mark - 1, -1):
+        local typ = cell(row, ctTypeLane)
+        if ctOwnedType(typ):
+            ctInstructionAt(ctDropOwner, row, typ, site)
 
 def ctConditional(site: i32) returns bool:
     ctType(ctExpression(1, tyBool), tyBool, site)
@@ -9908,6 +10094,7 @@ def beginCtLoop(anchor: i32) returns i32:
     local previous = state(ctLoopKey)
     put(anchor, ctLoopBreakLane, 0)
     put(anchor, ctLoopContinueLane, 0)
+    put(anchor, ctLoopLocalsLane, state(ctBindingsKey))
     set(ctLoopKey, anchor + 1)
     return previous
 
@@ -9934,6 +10121,7 @@ def ctLoopControl(site: i32):
         lane = ctLoopBreakLane
     else:
         skip()
+    ctCleanupBindings(cell(anchor, ctLoopLocalsLane), site)
     local jump = ctInstruction(ctJump, 0, 0, site)
     put(jump, ctJumpLinkLane, cell(anchor, lane))
     put(anchor, lane, jump + 1)
@@ -9947,6 +10135,7 @@ def ctMatch(site: i32) returns bool:
         bootFail(cell(site, startLane), "compile-time match requires an enum value")
     local mark = state(ctBindingsKey)
     local value = ctBind(-1, typ, false)
+    put(value, ctBindingOriginLane, state(ctOriginKey))
     ctInstructionAt(ctStore, value, typ, site)
     expect(58, "expected compile-time match body")
     expect(tkLine, "expected end of compile-time match header")
@@ -9983,6 +10172,7 @@ def ctMatch(site: i32) returns bool:
             ctMatchPayload(typ, variant, value)
         local returned = ctBlock()
         allReturn = allReturn and returned
+        ctCleanupBindings(value, armSite)
         set(ctBindingsKey, value + 1)
         local exitJump = ctInstruction(ctJump, 0, 0, armSite)
         put(exitJump, ctJumpLinkLane, exits)
@@ -10007,9 +10197,14 @@ def ctMatchPayload(typ: i32, variant: i32, value: i32):
             if ctBinding(name) > value:
                 bootFail(cell(name, startLane), "duplicate compile-time enum payload binding")
             local field = payloadType(typ, variant, i)
-            ctInstructionAt(ctRead, value, typ, name)
+            local mutable operation = ctRead
+            if ctOwnedType(field):
+                operation = ctMoveOwner
+            ctInstructionAt(operation, value, typ, name)
             ctInstructionAt(ctProject, i, field, name)
-            ctInstructionAt(ctStore, ctBind(name, field, false), field, name)
+            local binding = ctBind(name, field, false)
+            put(binding, ctBindingOriginLane, ctBorrowedOrigin(field, cell(value, ctBindingOriginLane)))
+            ctInstructionAt(ctStore, binding, field, name)
         expect(41, "wrong number of names in compile-time enum pattern")
     elseif count != 0:
         fail("compile-time pattern must bind the enum payload")
@@ -10061,10 +10256,13 @@ def ctStatement() returns bool:
         else:
             typ = ctExpression(1, expected)
         ctType(typ, expected, site)
+        ctRequireNoLocalEscape(typ, site)
         if state(regionFamilyKey) != 0 and expected == 0:
             if not resumableValue(typ):
                 fail("unsupported answer type for this resumable handler")
             set(ctResultKey, typ)
+        if state(regionFamilyKey) == 0:
+            ctCleanupBindings(0, site)
         ctInstructionAt(ctReturn, 0, typ, site)
         if not quotation:
             expect(tkLine, "expected end of the compile-time return")
@@ -10086,6 +10284,13 @@ def ctStatement() returns bool:
             skip()
             local typ = cell(row, ctTypeLane)
             ctType(ctExpression(1, typ), typ, site)
+            if ctHasLiveBorrow(row):
+                bootFail(cell(name, startLane), "cannot replace an owner while a compile-time view is live")
+            local origin = state(ctOriginKey)
+            if origin != 0 and origin != cell(row, ctBindingOriginLane):
+                bootFail(cell(name, startLane), "compile-time assignment would change a borrowed value's origin")
+            if state(regionFamilyKey) == 0 and ctOwnedType(typ):
+                ctInstructionAt(ctDropOwner, row, typ, site)
             ctInstructionAt(ctStore, row, typ, site)
             expect(tkLine, "expected end of compile-time assignment")
     else:
@@ -10105,6 +10310,7 @@ def ctTuplePattern(site: i32, writable: bool):
         bootFail(cell(site, startLane), "compile-time tuple pattern needs a tuple of the same length")
     expect(tkLine, "expected end of the compile-time tuple binding")
     ctInstructionAt(ctUnpackTuple, count, 0, site)
+    local origin = state(ctOriginKey)
     local after = position()
     set(posKey, names)
     for i in (0, count):
@@ -10113,7 +10319,9 @@ def ctTuplePattern(site: i32, writable: bool):
             if same(name, names + previous * 2):
                 bootFail(cell(name, startLane), "duplicate compile-time tuple binding")
         local item = fieldType(typ, i)
-        ctInstructionAt(ctStore, ctBind(name, item, writable), item, name)
+        local binding = ctBind(name, item, writable)
+        put(binding, ctBindingOriginLane, ctBorrowedOrigin(item, origin))
+        ctInstructionAt(ctStore, binding, item, name)
         local separator = accept(44)
     set(posKey, after)
 
@@ -10123,7 +10331,9 @@ def ctDeclareLocal(name: i32, annotation: i32, writable: bool, site: i32):
     expect(61, "expected a compile-time initializer")
     local typ = ctExpression(1, annotation)
     ctType(typ, annotation, site)
-    ctInstructionAt(ctStore, ctBind(name, typ, writable), typ, site)
+    local binding = ctBind(name, typ, writable)
+    put(binding, ctBindingOriginLane, state(ctOriginKey))
+    ctInstructionAt(ctStore, binding, typ, site)
     expect(tkLine, "expected end of the compile-time local")
 
 def ctCompileFunction(fn: i32):
@@ -10141,6 +10351,9 @@ def ctCompileFunction(fn: i32):
     local bindings = state(ctBindingsKey)
     local outerLoop = state(ctLoopKey)
     local result = state(ctResultKey)
+    local origin = state(ctOriginKey)
+    local borrows = state(ctTemporaryOriginsKey)
+    local borrowBase = state(ctTemporaryBaseKey)
     local typ = cell(fn, fnResultLane)
     if not scalarComptime(typ) and not ctOwnedType(typ):
         bootFail(cell(site, startLane), "unsupported compile-time function result type")
@@ -10151,12 +10364,22 @@ def ctCompileFunction(fn: i32):
     set(ctBindingsKey, 0)
     set(ctLoopKey, 0)
     set(ctResultKey, typ)
+    set(ctOriginKey, 0)
+    set(ctTemporaryBaseKey, borrows)
+    local mutable borrowedParameters = 0
     for i in (0, cell(fn, fnParamsLane)):
-        local row = ctBind(param(fn, i, argNameLane), param(fn, i, argTypeLane), false)
+        local argument = param(fn, i, argTypeLane)
+        local row = ctBind(param(fn, i, argNameLane), argument, false)
+        if borrowedView(argument):
+            borrowedParameters = borrowedParameters + 1
+            put(row, ctBindingOriginLane, -i - 1)
+    if borrowedParameters > 1 and borrowedView(typ):
+        bootFail(cell(site, startLane), "a borrowed compile-time result permits at most one borrowed parameter")
     put(fn, ctEntryLane, state(ctCodeKey) + 1)
     if not ctStatements():
         if typ != tyUnit:
             bootFail(cell(site, startLane), "non-unit compile-time function can fall through")
+        ctCleanupBindings(0, site)
         ctInstructionAt(ctSmall, 0, 0, site)
         ctInstructionAt(ctReturn, 0, 0, site)
     put(fn, ctFunctionEndLane, state(ctCodeKey))
@@ -10167,6 +10390,9 @@ def ctCompileFunction(fn: i32):
     set(ctBindingsKey, bindings)
     set(ctLoopKey, outerLoop)
     set(ctResultKey, result)
+    set(ctOriginKey, origin)
+    set(ctTemporaryOriginsKey, borrows)
+    set(ctTemporaryBaseKey, borrowBase)
 
 def ctCompileReachable(start: i32):
     local mutable row = start
@@ -10353,6 +10579,17 @@ def ctNewText(origin: i32, offset: i32, start: i32, length: i32) returns i32:
     storeCtValue(row, ctWord(length))
     return row
 
+def ctHeapText(start: i32, length: usize, site: i32) returns i32:
+    local row = reserveCtHeap(2, site)
+    ctHeapWrite(row, length)
+    ctHeapWrite(row + 1, ctWord(start))
+    return row
+
+def ctTextAt(row: i32, index: i32) returns i32:
+    if row > ctDataLimit:
+        return ctIndex(ctDataRead(ctIndex(ctDataRead(row + 1)) + index))
+    return cell(cell(row, ctTextStartLane) + index, ctTextByteLane)
+
 def ctReadTextLiteral(site: i32) returns usize:
     local cached = cell(site, ctTextCacheLane)
     if cached != 0:
@@ -10371,36 +10608,85 @@ def ctReadTextLiteral(site: i32) returns usize:
     return ctWord(row)
 
 def ctTextEqual(first: i32, second: i32, size: i32) returns bool:
-    local left = cell(first, ctTextStartLane)
-    local right = cell(second, ctTextStartLane)
     for index in (0, size):
-        if cell(left + index, ctTextByteLane) != cell(right + index, ctTextByteLane):
+        if ctTextAt(first, index) != ctTextAt(second, index):
             return false
     return true
 
-def ctTextBoundary(start: i32, offset: i32, length: i32) returns bool:
-    return offset == length or cell(start + offset, ctTextByteLane) / 64 != 2
+def ctTextBoundary(row: i32, offset: i32, length: i32) returns bool:
+    return offset == length or ctTextAt(row, offset) / 64 != 2
 
 def ctSliceText(typ: i32, row: i32, first: usize, last: usize, site: i32) returns usize:
-    local length = ctGeneratedValue(row)
+    local length = ctDataRead(row)
     if first > last or last > length:
         return ctTextOption(typ, 1, 0, site)
-    local start = cell(row, ctTextStartLane)
     local from = ctIndex(first)
     local to = ctIndex(last)
     local size = ctIndex(length)
-    if not ctTextBoundary(start, from, size) or not ctTextBoundary(start, to, size):
+    if not ctTextBoundary(row, from, size) or not ctTextBoundary(row, to, size):
         return ctTextOption(typ, 1, 0, site)
+    if row > ctDataLimit:
+        local view = ctHeapText(ctIndex(ctDataRead(row + 1)) + from, last - first, site)
+        return ctTextOption(typ, 0, view, site)
+    local start = cell(row, ctTextStartLane)
     local view = ctNewText(cell(row, ctTextOriginLane), cell(row, ctTextOffsetLane) + from, start + from, to - from)
     return ctTextOption(typ, 0, view, site)
 
 def ctTextOption(typ: i32, tag: i32, view: i32, site: i32) returns usize:
     local fields = 1 - tag
+    if view > ctDataLimit:
+        local row = reserveCtHeap(2, site)
+        ctHeapWrite(row, 0)
+        ctHeapWrite(row + 1, ctWord(view))
+        return ctWord(row)
     local row = ctNewVariant(typ, fields, site)
     storeCtValue(row, ctWord(tag))
     if fields != 0:
         storeCtValue(row + 1, ctWord(view))
     return ctWord(row)
+
+def ctUtf8Valid(row: i32, length: i32) returns bool:
+    local mutable index = 0
+    while index < length:
+        local lead = ctTextAt(row, index)
+        index = index + 1
+        if lead < 128:
+            continue
+        if lead < 194 or lead > 244:
+            return false
+        local mutable width = 1
+        if lead >= 240:
+            width = 3
+        elseif lead >= 224:
+            width = 2
+        if width > length - index:
+            return false
+        local first = ctTextAt(row, index)
+        if (lead == 224 and first < 160) or (lead == 237 and first >= 160) or (lead == 240 and first < 144) or (lead == 244 and first >= 144):
+            return false
+        for tail in (index, index + width):
+            if ctTextAt(row, tail) / 64 != 2:
+                return false
+        index = index + width
+    return true
+
+def ctCopyText(source: i32, destination: i32, length: i32):
+    for index in (0, length):
+        ctHeapWrite(destination + index, ctWord(ctTextAt(source, index)))
+
+def ctBuildString(typ: i32, first: i32, second: i32, firstLength: i32, secondLength: i32, site: i32) returns usize:
+    local size = firstLength + secondLength
+    local row = reserveCtHeap(size + 2, site)
+    ctHeapWrite(row, ctWord(size))
+    ctHeapWrite(row + 1, ctWord(row + 2))
+    ctCopyText(first, row + 2, firstLength)
+    ctCopyText(second, row + 2 + firstLength, secondLength)
+    return ctMakeResult(typ, 0, ctWord(row), site)
+
+def ctInvalidUtf8(result: i32, site: i32) returns usize:
+    local error = ctNewVariant(state(textErrorKey), 0, site)
+    storeCtValue(error, 0)
+    return ctMakeResult(result, 1, ctWord(error), site)
 
 def ctSpend(fuel: i32, cost: i32, site: i32) returns i32:
     if cost > fuel:
@@ -10444,6 +10730,12 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             memory[slot] = 0
             memory[stack] = value
             stack = stack + 1
+        elseif op == ctDropOwner:
+            local slot = base + ctWord(operand)
+            local value = memory[slot]
+            if not heapAllowed and value != 0 and (ctBufferOwner(extra) or ctDataRead(ctIndex(value)) == 0):
+                bootFail(cell(site, startLane), "compile-time owner cleanup requires the heap effect")
+            memory[slot] = 0
         elseif op == ctStore:
             stack = stack - 1
             memory[base + ctWord(operand)] = memory[stack]
@@ -10473,8 +10765,11 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             local row = ctIndex(memory[stack - 1])
             local payload = ctDataRead(row + 1)
             if ctDataRead(row) != 0:
-                return (ctMakeResult(extra, 1, payload, site), move memory, fuel)
-            memory[stack - 1] = payload
+                memory[stack - 1] = ctMakeResult(extra, 1, payload, site)
+                # The jump immediately after this instruction is for success.
+                pc = pc + 1
+            else:
+                memory[stack - 1] = payload
         elseif op == ctArrayFill:
             if not heapAllowed:
                 bootFail(cell(site, startLane), "compile-time call would allocate outside its caller's heap effect")
@@ -10488,19 +10783,39 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
         elseif op == ctArrayWrite:
             stack = stack - 3
             ctHeapWrite(ctArrayPlace(memory[stack + 1], memory[stack + 2], site), memory[stack])
+        elseif op == ctArrayByteView:
+            local row = ctIndex(memory[stack - 1])
+            memory[stack - 1] = ctWord(ctHeapText(row + 1, ctDataRead(row), site))
+        elseif op == ctStringCopy or op == ctStringConcat or op == ctStringFromUtf8:
+            if not heapAllowed:
+                bootFail(cell(site, startLane), "compile-time call would allocate outside its caller's heap effect")
+            local mutable second = 0
+            local mutable secondLength = 0
+            if op == ctStringConcat:
+                stack = stack - 1
+                second = ctIndex(memory[stack])
+                secondLength = ctIndex(ctDataRead(second))
+            local first = ctIndex(memory[stack - 1])
+            local firstLength = ctIndex(ctDataRead(first))
+            if op == ctStringFromUtf8:
+                fuel = ctSpend(fuel, firstLength, site)
+            if op == ctStringFromUtf8 and not ctUtf8Valid(first, firstLength):
+                memory[stack - 1] = ctInvalidUtf8(extra, site)
+            else:
+                fuel = ctSpend(fuel, firstLength + secondLength, site)
+                memory[stack - 1] = ctBuildString(extra, first, second, firstLength, secondLength, site)
         elseif op == ctTextLiteral:
             memory[stack] = ctReadTextLiteral(operand)
             stack = stack + 1
         elseif op == ctTextLength:
-            memory[stack - 1] = ctGeneratedValue(ctIndex(memory[stack - 1]))
+            memory[stack - 1] = ctDataRead(ctIndex(memory[stack - 1]))
         elseif op == ctTextScalarLength:
             local row = ctIndex(memory[stack - 1])
-            local length = ctIndex(ctGeneratedValue(row))
+            local length = ctIndex(ctDataRead(row))
             fuel = ctSpend(fuel, length, site)
-            local start = cell(row, ctTextStartLane)
             local mutable count = 0usize
             for index in (0, length):
-                if ctTextBoundary(start, index, length):
+                if ctTextBoundary(row, index, length):
                     count = count + 1
             memory[stack - 1] = count
         elseif op == ctTextSlice:
@@ -10509,9 +10824,9 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
         elseif op == ctTextByte:
             stack = stack - 1
             local row = ctIndex(memory[stack - 1])
-            if memory[stack] >= ctGeneratedValue(row):
+            if memory[stack] >= ctDataRead(row):
                 bootFail(cell(site, startLane), "compile-time byte index out of bounds")
-            memory[stack - 1] = ctWord(cell(cell(row, ctTextStartLane) + ctIndex(memory[stack]), ctTextByteLane))
+            memory[stack - 1] = ctWord(ctTextAt(row, ctIndex(memory[stack])))
         elseif op == ctTextBytes:
             # A byte view keeps the same immutable backing storage and length.
             pass
@@ -10528,11 +10843,11 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             if extra == tyText:
                 local first = ctIndex(memory[stack - 1])
                 local second = ctIndex(memory[stack])
-                local length = ctGeneratedValue(first)
+                local length = ctDataRead(first)
                 local mutable equal = false
                 if first == second:
                     equal = true
-                elseif length == ctGeneratedValue(second):
+                elseif length == ctDataRead(second):
                     local size = ctIndex(length)
                     fuel = ctSpend(fuel, size, site)
                     equal = ctTextEqual(first, second, size)
@@ -10715,9 +11030,12 @@ def ctExecuteWith(start: i32, first: usize, heapAllowed: bool) returns usize:
         case result.ok(values):
             local mutable initialized = move values
             initialized[0] = first
-            set(ctHeapKey, 0)
+            local heap = state(ctHeapKey)
+            local base = state(ctHeapBaseKey)
+            set(ctHeapBaseKey, heap)
             local (answer, storage, remaining) = ctRun(start, 0, move initialized, 100000, heapAllowed)
-            set(ctHeapKey, 0)
+            set(ctHeapKey, heap)
+            set(ctHeapBaseKey, base)
             return answer
         case result.err(error):
             fail("could not allocate the compile-time operand stack")
@@ -10730,12 +11048,18 @@ def readConstArgument(expected: i32) returns i32:
     local start = state(ctCodeKey)
     local bindings = state(ctBindingsKey)
     local functionResult = state(ctResultKey)
+    local origin = state(ctOriginKey)
+    local base = state(ctTemporaryBaseKey)
     local site = position()
     set(ctBindingsKey, 0)
     set(ctResultKey, 0)
+    set(ctOriginKey, 0)
+    set(ctTemporaryBaseKey, state(ctTemporaryOriginsKey))
     ctType(ctPrefix(expected), expected, site)
     set(ctBindingsKey, bindings)
     set(ctResultKey, functionResult)
+    set(ctOriginKey, origin)
+    set(ctTemporaryBaseKey, base)
     ctInstructionAt(ctReturn, 0, 0, site)
     ctCompileReachable(start)
     local value = ctExecute(start)
@@ -10748,14 +11072,20 @@ def ctReadRoot(hint: i32, delimiter: i32) returns (usize, i32):
     local start = state(ctCodeKey)
     local mark = state(ctBindingsKey)
     local functionResult = state(ctResultKey)
+    local origin = state(ctOriginKey)
+    local base = state(ctTemporaryBaseKey)
     local site = position()
     set(ctBindingsKey, 0)
     set(ctResultKey, 0)
+    set(ctTemporaryBaseKey, state(ctTemporaryOriginsKey))
     local typ = ctExpression(1, hint)
     if ctOwnedType(typ):
         bootFail(cell(site, startLane), "owned compile-time values cannot escape evaluation")
+    ctRequireNoLocalEscape(typ, site)
     set(ctBindingsKey, mark)
     set(ctResultKey, functionResult)
+    set(ctOriginKey, origin)
+    set(ctTemporaryBaseKey, base)
     expect(delimiter, "expected end of the compile-time expression")
     ctInstructionAt(ctReturn, 0, 0, site)
     ctCompileReachable(start)
@@ -10938,6 +11268,8 @@ def applyBodyRewrites():
 def ctEmitValue(value: usize, typ: i32) returns i32:
     if typ == tyText or typ == ctBytesType:
         local row = ctIndex(value)
+        if row > ctDataLimit:
+            fail("borrowed compile-time views cannot be embedded in a program")
         return literalTextDescriptor(cell(row, ctTextOriginLane), cell(row, ctTextOffsetLane), ctIndex(ctGeneratedValue(row)), typ)
     if typeKind(typ) == kindEnum:
         local row = ctIndex(value)
