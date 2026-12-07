@@ -1,8 +1,18 @@
 # Native Dahl compiler verification
 
+## Dahl 0.42 compile-time enums, error propagation, and floating-point arithmetic
+
+The Windows x64 migration suite passed 168 native example runs, 194 rejection fixtures, and 40 allocation and concurrency audits. Both new examples ran at `-O0` through `-O3`. All 33 marked website snippets compiled, and the two new snippets and the hello example produced their documented output. [Draft 0.42 specification](../dahl-language-spec-0.42.md) · [Regression driver](tests/migration.ps1)
+
+The enum fixture exercises nested payloads, exhaustive matches, scoped bindings, an `option` match inside a loop, and `?` on both success and error paths. The floating-point fixture checks halfway rounding, signed zero, subnormals, and NaNs. A differential probe compared 297 literals and 3,070 arithmetic and comparison expressions with their runtime equivalents at both `-O0` and `-O2`. The existing floating-point suite also passed all 297 round trips at each level. [Compile-time enums](../examples/comptime-enums.dahl) · [Compile-time floats](../examples/comptime-floats.dahl)
+
+An enum with a scalar payload and a binary32 result produced the same optimized LLVM function bodies as their handwritten equivalents. The unoptimized user module contained no compile-time evaluation routines. The C, C++, and Rust comparison kernels retained their instruction counts and matched the existing output and trap checks. [Benchmark driver](tests/performance.ps1)
+
+Successive self-hosted generations agreed on LLVM IR. The checked-in compiler and runtime archive reproduced byte-for-byte with only Windows system directories on `PATH` and the LLVM library supplied explicitly. An intermediate seed introduced the floating-point operations used by the new compiler source. The portable Windows package built and ran both examples and passed the simulated updater checks.
+
 ## Dahl 0.41 compile-time aggregates, expression splicing, and modes
 
-The Windows x64 migration suite passed 160 native example runs, 187 rejection fixtures, and 40 allocation and concurrency audit runs. The changed examples ran at `-O0` through `-O3`. All 31 marked website snippets compiled. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. [Draft 0.41 specification](../dahl-language-spec-0.41.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 160 native example runs, 187 rejection fixtures, and 40 allocation and concurrency audit runs. The changed examples ran at `-O0` through `-O3`. All 31 marked website snippets compiled. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. [Draft 0.41 specification](https://github.com/WiDuck1/Dahl/blob/75fb0581f735cb0448ecaeede6126b65630501ea/dahl-language-spec-0.41.md) · [Regression driver](tests/migration.ps1)
 
 The evaluator example checks ordered record initialization, tuple destructuring and projection, generic record construction, aggregate constants, and typed aggregate instructions in checked body snapshots. Reified aggregates use ordinary LLVM values without runtime evaluator or heap calls. An optimized function returning a staged tuple produced the same LLVM body as its handwritten literal equivalent. [Compile-time aggregates](../examples/comptime-aggregates.dahl)
 

@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.41**
+**Draft specification 0.42**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.41 draft
+## 11. Advanced language features in the 0.42 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -831,15 +831,19 @@ The compiler emits native LLVM blocks and explicit saved program counters. `hand
 
 ### Compile-time execution, generation, and metadata
 
-`comptime(expression)` evaluates a typed expression in the compiler and can embed integers, `bool`, `unit`, and tuples or records made from those types. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, integer `for` ranges, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and division by zero during evaluation also produce compile errors.
+`comptime(expression)` evaluates a typed expression in the compiler and can embed integers, `f32`, `f64`, `bool`, `unit`, and tuples, records, or enums composed of these values. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, integer `for` ranges, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and integer division by zero during evaluation also produce compile errors.
 
-Tuple and record literals evaluate member expressions in source order. Tuples support positional projection and `local (first, second) = value` destructuring. Record fields follow ordinary visibility rules. A record literal must initialize each field once. A generic record constructor uses a concrete type supplied by context. Aggregate values can pass through evaluator calls or be embedded as ordinary inline values in runtime code. Aggregate evaluation supports up to 64 levels of nested data and shares the 65,536-entry allocation limit for values and generated declarations. Array and enum evaluation and floating-point arithmetic in the evaluator remain outside this draft.
+Tuple, record, and enum constructors evaluate their operands in source order. Tuples support positional projection and `local (first, second) = value` destructuring. Record fields follow ordinary visibility rules. A record literal must initialize each field once. A generic record or enum constructor uses a concrete type supplied by context. All cases of a compile-time enum must have copyable payloads supported by the evaluator. Aggregates can pass through evaluator calls or be embedded with their ordinary native layout. Evaluation supports up to 64 levels of nested data and shares the 65,536-entry allocation limit for values and generated declarations. Arrays and owning values remain outside compile-time evaluation in this draft.
+
+`match` evaluates its enum operand once. Each arm exposes its payload bindings in that arm's block. A match must cover all cases or end with an `else` arm. A case may appear only once. `option<T>` and `result<T, E>` follow the same rules as user-defined enums. Inside a result-returning compile-time function, postfix `?` evaluates a result operand once. It yields the success payload or returns the original error from that function. The operand and function must have the same error type. Their success types may differ.
+
+Floating-point literals and operators use the result width inferred by the usual numeric rules. The evaluator supports `+`, unary and binary `-`, `*`, `/`, `==`, `!=`, `<`, `<=`, `>`, and `>=` for both widths. Literals round to nearest with ties to even, and a literal that overflows its type is a compile error. Each arithmetic operation rounds at its own width and follows IEEE 754 behavior for signed zero, subnormals, infinities, and NaNs. Compile-time floating-point division can produce infinities or NaNs. Embedding a floating-point result preserves the resulting bits. Runtime code needs no evaluator to use these values.
 
 `for index in (start, stop, step):` evaluates the bounds and step once, from left to right, and binds an immutable integer for the block. As at runtime, the stop is exclusive, the omitted step is one, and signed negative steps count down. A zero step is a compile error, even if the range is empty. Advancing past the integer type's limit ends the range. In compile-time `for` and `while` loops, `break` exits the innermost loop and `continue` starts its next iteration. The evaluator supports integer ranges. Array iteration remains outside this draft.
 
 At module level, `comptime(expression)` must yield `unit`. `meta.require(condition, "message")` checks a compile-time assertion. In runtime function bodies, `comptime if condition:` selects an indented body before type checking it. An optional `else:` supplies the other body. The discarded block is skipped. Generic functions may declare explicitly supplied integer or Boolean parameters such as `const Limit: u32`. Place type parameters first, then constant parameters, then effect parameters. A const-generic function has a complete value signature. Its body is checked at specialization, and each const argument is a scalar literal or a compatible compile-time expression.
 
-`meta.sizeOf<T>()` and `meta.alignOf<T>()` report the Windows x64 target layout. `meta.fieldCount<T>()` counts visible record fields or tuple elements, and `meta.caseCount<T>()` counts enum cases. `meta.type<T>()` returns an opaque `meta.Type` handle. Use `==` and `!=` to compare canonical type identities. `meta.typeOf(expression)` type-checks a scalar evaluator expression without running it.
+`meta.sizeOf<T>()` and `meta.alignOf<T>()` report the Windows x64 target layout. `meta.fieldCount<T>()` counts visible record fields or tuple elements, and `meta.caseCount<T>()` counts enum cases. `meta.type<T>()` returns an opaque `meta.Type` handle. Use `==` and `!=` to compare canonical type identities. `meta.typeOf(expression)` checks the type of an expression whose value could be embedded in runtime code, without running the expression.
 
 On a type handle, `fields().typeAt(index)` returns the type of a visible field in declaration order. `cases().arityAt(index)` returns a case's payload count, and `cases().payloadAt(caseIndex, payloadIndex)` returns a payload type. `elements().typeAt(index)` queries tuples. `arguments().typeAt(index)` queries instantiated nominal type arguments. These collections have `len()`, use zero-based indices of type `usize`, and diagnose out-of-range access during compilation. Their handles stay in the evaluator.
 

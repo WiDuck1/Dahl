@@ -346,7 +346,8 @@ constant ctRecordSeenLane: i32 = 294
 constant fnModeCountLane: i32 = 295
 constant fnForwardInputLane: i32 = 296
 constant ctValueHeightLane: i32 = 297
-constant tableStride: i32 = 298
+constant ctMatchSeenLane: i32 = 298
+constant tableStride: i32 = 299
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -456,6 +457,7 @@ constant stackTreeKey: i32 = 106
 constant ctLoopKey: i32 = 107
 constant quotesKey: i32 = 108
 constant quoteDepthKey: i32 = 109
+constant ctMatchDepthKey: i32 = 110
 constant buildDiscover: i32 = 1
 constant buildValidate: i32 = 2
 constant kindRecord: i32 = 1
@@ -549,6 +551,9 @@ constant ctQuoteSplice: i32 = 43
 constant ctQuoteBuild: i32 = 44
 constant ctQuoteCall: i32 = 45
 constant ctUnpackTuple: i32 = 46
+constant ctVariant: i32 = 47
+constant ctTag: i32 = 48
+constant ctTryResult: i32 = 49
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
@@ -4078,17 +4083,20 @@ def floatingLiteral(row: i32, typ: i32, negative: bool) returns i32:
     write("select i1 true, ")
     irType(typ)
     write(" ")
+    if state(outputKey) != 0:
+        bootFloat(start, size, floatLiteralFlags(typ, negative))
+    write(", ")
+    irType(typ)
+    write(" 0.0\n")
+    return result
+
+def floatLiteralFlags(typ: i32, negative: bool) returns i32:
     local mutable flags = 0
     if typ == tyF32:
         flags = 1
     if negative:
         flags = flags + 2
-    if state(outputKey) != 0:
-        bootFloat(start, size, flags)
-    write(", ")
-    irType(typ)
-    write(" 0.0\n")
-    return result
+    return flags
 
 def escape(byte: i32) returns i32:
     if byte == 110:
@@ -6576,6 +6584,10 @@ def hostId(row: i32) returns i32:
         return 11
     if atWord(row, "bootFile"):
         return 12
+    if atWord(row, "bootFloatBits"):
+        return 13
+    if atWord(row, "bootFloatOperation"):
+        return 14
     return 0
 
 def hostSymbol(id: i32) returns unit:
@@ -6601,13 +6613,17 @@ def hostSymbol(id: i32) returns unit:
         write("@dahl_boot_mode")
     elseif id == 11:
         write("@dahl_boot_float")
-    else:
+    elseif id == 12:
         write("@dahl_boot_file")
+    elseif id == 13:
+        write("@dahl_boot_float_bits")
+    else:
+        write("@dahl_boot_float_operation")
 
 def hostArity(id: i32) returns i32:
-    if id == 12:
+    if id == 12 or id == 14:
         return 4
-    if id == 2 or id == 3 or id == 11:
+    if id == 2 or id == 3 or id == 11 or id == 13:
         return 3
     if id == 6 or id == 7 or id == 9:
         return 2
@@ -6616,11 +6632,17 @@ def hostArity(id: i32) returns i32:
     return 1
 
 def hostArgument(id: i32, index: i32) returns i32:
+    if id == 14 and index == 1:
+        return tyBool
+    if id == 14 and index >= 2:
+        return tyUsize
     if id == 4 or (id == 2 and index == 2) or (id == 7 and index == 1):
         return tyText
     return tyI32
 
 def hostReturn(id: i32) returns i32:
+    if id == 13 or id == 14:
+        return tyUsize
     if id == 1 or id == 8 or id == 10 or id == 12:
         return tyI32
     if id == 2 or id == 3:
@@ -6680,6 +6702,10 @@ def platformPrimitive(name: i32) returns i32:
         return 25
     if atWord(name, "rawCCall"):
         return 26
+    if atWord(name, "rawF32"):
+        return 27
+    if atWord(name, "rawF64"):
+        return 28
     return 0
 
 def platformStack() returns i32:
@@ -6809,6 +6835,14 @@ def callPlatform(id: i32) returns i32:
         return platformCast(id)
     if id == 26:
         return callForeign()
+    if id == 27:
+        local bits = argumentOf(tyU32)
+        expect(41, "expected end of rawF32")
+        return bitcastValue(bits, tyF32)
+    if id == 28:
+        local bits = argumentOf(tyUsize)
+        expect(41, "expected end of rawF64")
+        return bitcastValue(bits, tyF64)
     if id == 17:
         local name = readName()
         local fn = findFn(name)
@@ -8273,7 +8307,7 @@ def scalarComptime(typ: i32) returns bool:
     return reifiableComptime(typ, 0) or typ == tyMetaExpression or (typ >= tyMetaType and typ <= tyMetaBundle and typ != tyBulkPlan)
 
 def runtimeComptime(typ: i32) returns bool:
-    return isInt(typ) or typ == tyBool or typ == tyUnit
+    return effectScalar(typ) or typ == tyUnit
 
 def reifiableComptime(typ: i32, depth: i32) returns bool:
     local height = ctValueHeight(typ, depth)
@@ -8282,7 +8316,8 @@ def reifiableComptime(typ: i32, depth: i32) returns bool:
 def ctValueHeight(typ: i32, depth: i32) returns i32:
     if runtimeComptime(typ):
         return 1
-    if typeKind(typ) != kindRecord or unresolvedType(typ):
+    local kind = typeKind(typ)
+    if kind == 0 or unresolvedType(typ):
         return 0
     if depth >= 64:
         return 65
@@ -8296,20 +8331,35 @@ def ctValueHeight(typ: i32, depth: i32) returns i32:
             return 0
         put(row, ctValueHeightLane, -1)
     local mutable height = 1
-    for member in (0, typeCount(typ)):
-        local memberHeight = ctValueHeight(fieldType(typ, member), depth + 1)
+    local mutable first = -1
+    local mutable end = 0
+    if kind == kindEnum:
+        first = 0
+        end = typeCount(typ)
+    for variant in (first, end):
+        local memberHeight = ctMembersHeight(typ, variant, depth)
         if memberHeight == 0:
             return 0
         if memberHeight >= 65:
             if memo:
                 put(row, ctValueHeightLane, 0)
             return 65
-        if memberHeight >= height:
-            height = memberHeight + 1
+        if memberHeight > height:
+            height = memberHeight
     if memo and height <= 64:
         put(row, ctValueHeightLane, height)
     elseif memo:
         put(row, ctValueHeightLane, 0)
+    return height
+
+def ctMembersHeight(typ: i32, variant: i32, depth: i32) returns i32:
+    local mutable height = 1
+    for member in (0, memberCount(typ, variant)):
+        local item = ctValueHeight(memberType(typ, variant, member), depth + 1)
+        if item == 0 or item >= 65:
+            return item
+        if item >= height:
+            height = item + 1
     return height
 
 def ctWord(input: i32) returns usize:
@@ -8443,7 +8493,7 @@ def ctPushLiteral(hint: i32, negative: bool) returns i32:
     local mutable typ = suffix(site)
     if typ == 0:
         typ = numericAnnotation(site)
-    if typ == 0 and state(regionFamilyKey) != 0:
+    if typ == 0:
         if isFloat(hint):
             typ = hint
         elseif decimal(site):
@@ -8454,8 +8504,12 @@ def ctPushLiteral(hint: i32, negative: bool) returns i32:
         typ = tyI32
     if isInt(typ):
         local checkedValue = ctNumber(site, typ, negative)
-    elseif not isFloat(typ) or state(regionFamilyKey) == 0:
-        bootFail(cell(site, startLane), "compile-time evaluation currently requires integer or bool values")
+    elseif not isFloat(typ):
+        bootFail(cell(site, startLane), "compile-time evaluation requires a numeric literal")
+    elseif state(regionFamilyKey) == 0:
+        local bits = bootFloatBits(cell(site, startLane), literalWidth(site), floatLiteralFlags(typ, negative))
+        ctInstructionAt(ctGenerated, ctIndex(ctMake(0, typ, bits)), 0, site)
+        return typ
     local mutable flag = 0
     if negative:
         flag = 1
@@ -8510,10 +8564,12 @@ def ctNamedConstant(index: i32) returns i32:
     local owner = state(moduleKey)
     local declaration = state(typeFunctionKey)
     local bindings = state(ctBindingsKey)
+    local functionResult = state(ctResultKey)
     put(index, ctConstantActiveLane, 1)
     set(moduleKey, cell(index, constModuleLane))
     set(typeFunctionKey, 0)
     set(ctBindingsKey, 0)
+    set(ctResultKey, 0)
     set(posKey, cell(index, constValueLane))
     ctType(ctExpression(1, typ), typ, position())
     expect(tkLine, "expected end of the compile-time constant")
@@ -8521,6 +8577,7 @@ def ctNamedConstant(index: i32) returns i32:
     set(moduleKey, owner)
     set(typeFunctionKey, declaration)
     set(ctBindingsKey, bindings)
+    set(ctResultKey, functionResult)
     set(posKey, after)
     return typ
 
@@ -8589,8 +8646,8 @@ def ctPrefix(hint: i32) returns i32:
         if current() == tkNumber:
             return ctPushLiteral(hint, true)
         local typ = ctExpression(6, hint)
-        if not isInt(typ) and not (state(regionFamilyKey) != 0 and isFloat(typ)):
-            bootFail(cell(site, startLane), "compile-time negation requires an integer")
+        if not isInt(typ) and not isFloat(typ):
+            bootFail(cell(site, startLane), "compile-time negation requires a number")
         ctInstructionAt(ctNegate, 0, typ, site)
         return typ
     if current() == tkNumber:
@@ -8671,7 +8728,7 @@ def ctPrefix(hint: i32) returns i32:
     if current() != tkName:
         if state(regionFamilyKey) != 0:
             fail("expected a scalar expression in the resumable handler")
-        fail("expected an integer, bool, or call in the compile-time expression")
+        fail("expected a compile-time expression")
     local first = readName()
     local binding = ctBinding(first)
     if binding >= 0:
@@ -8685,7 +8742,7 @@ def ctPrefix(hint: i32) returns i32:
         local capture = lookupLocal(first)
         if capture >= 0:
             local typ = cell(capture, varTypeLane)
-            if not runtimeComptime(typ) and not isFloat(typ):
+            if not runtimeComptime(typ):
                 bootFail(cell(first, startLane), "resumable handlers can capture only scalar locals")
             ctInstructionAt(ctCapture, capture, typ, first)
             return typ
@@ -8698,6 +8755,11 @@ def ctPrefix(hint: i32) returns i32:
     local requester = state(moduleKey)
     if state(regionFamilyKey) == 0 and accept(123):
         return ctRecord(typeInModule(owner, name), hint, name)
+    if state(regionFamilyKey) == 0 and current() == 46:
+        local base = ctEnumBase(owner, name)
+        if typeKind(base) == kindEnum:
+            skip()
+            return ctVariantValue(base, hint, name)
     if accept(40):
         local fn = resolveSymbol(requester, owner, name, symbolFunction)
         if fn >= 0:
@@ -8767,7 +8829,7 @@ def ctReadCodeBuilder(site: i32) returns i32:
         elseif atWord(builder, "constant"):
             local typ = ctExpression(1, 0)
             if not runtimeComptime(typ) or typ == tyUnit:
-                fail("a generated constant requires a runtime integer or bool")
+                fail("a generated constant requires an integer, float, or bool")
             ctInstructionAt(ctMakeConstant, name, typ, site)
         else:
             bootFail(cell(builder, startLane), "unknown typed code builder")
@@ -8836,6 +8898,43 @@ def ctRecord(base: i32, hint: i32, site: i32) returns i32:
     if initialized != count:
         bootFail(cell(site, startLane), "compile-time record literal must initialize every field")
     ctInstructionAt(ctAggregate, typ, count, site)
+    return typ
+
+def ctEnumBase(owner: i32, name: i32) returns i32:
+    if owner == state(moduleKey):
+        if atWord(name, "option"):
+            return state(optionKey)
+        if atWord(name, "result"):
+            return state(resultKey)
+        if atWord(name, "textError"):
+            return state(textErrorKey)
+        if atWord(name, "parError"):
+            return parErrorType()
+    return typeInModule(owner, name)
+
+def ctVariantValue(base: i32, hint: i32, site: i32) returns i32:
+    local mutable typ = base
+    if typeGenerics(base) != 0:
+        if not isNominal(hint) or typeBase(hint) != base or hint == base:
+            bootFail(cell(site, startLane), "a compile-time generic enum requires a concrete type annotation")
+        typ = hint
+    if not reifiableComptime(typ, 0):
+        bootFail(cell(site, startLane), "compile-time enum payloads require reifiable data")
+    local variant = variantNumber(typ, readName())
+    if variant < 0:
+        fail("unknown compile-time enum variant")
+    local count = payloadCount(typ, variant)
+    if accept(40):
+        for i in (0, count):
+            if i != 0:
+                expect(44, "expected another compile-time enum argument")
+            local field = payloadType(typ, variant, i)
+            ctType(ctExpression(1, field), field, site)
+        expect(41, "wrong number of compile-time enum arguments")
+    elseif count != 0:
+        fail("compile-time enum constructor requires payload values")
+    local row = ctInstruction(ctVariant, typ, count, site)
+    put(row, ctLiteralTypeLane, variant)
     return typ
 
 def ctMetadataMember(typ: i32) returns i32:
@@ -9171,10 +9270,14 @@ def checkedBodyInfo(fn: i32, query: i32, index: usize, requester: i32, site: i32
     return ctWord(checkedBodyNodeType(fn, row, opcode))
 
 def checkedBodyNodeType(fn: i32, row: i32, opcode: i32) returns i32:
-    if opcode == ctAggregate:
+    if opcode == ctAggregate or opcode == ctVariant:
         return cell(row, ctOperandLane)
     if opcode == ctProject:
         return cell(row, ctExtraLane)
+    if opcode == ctTag:
+        return tyUsize
+    if opcode == ctTryResult:
+        return cell(row, ctOperandLane)
     if opcode == ctLiteral:
         return cell(row, ctLiteralTypeLane)
     if opcode == ctCall:
@@ -9282,8 +9385,11 @@ def ctExpression(minimum: i32, hint: i32) returns i32:
         fail("compile-time expression exceeds the nesting limit")
     set(ctParseDepthKey, depth + 1)
     local mutable typ = ctPrefix(hint)
-    while accept(46):
-        typ = ctMetadataMember(typ)
+    while current() == 46 or (current() == 63 and state(regionFamilyKey) == 0):
+        if accept(46):
+            typ = ctMetadataMember(typ)
+        else:
+            typ = ctPropagateResult(typ, take())
     while precedence() >= minimum:
         local priority = precedence()
         local site = take()
@@ -9305,7 +9411,7 @@ def ctExpression(minimum: i32, hint: i32) returns i32:
             typ = tyBool
         else:
             local op = cell(site, kindLane)
-            if not isInt(typ) and not (state(regionFamilyKey) != 0 and isFloat(typ)) and not ((typ == tyBool or typ == tyMetaType or typ == tyMetaFunction or typ == tyMetaBody or typ == tyMetaModule or typ == tyMetaBundle) and (op == tkEq or op == tkNe)):
+            if not isInt(typ) and not isFloat(typ) and not ((typ == tyBool or typ == tyMetaType or typ == tyMetaFunction or typ == tyMetaBody or typ == tyMetaModule or typ == tyMetaBundle) and (op == tkEq or op == tkNe)):
                 bootFail(cell(site, startLane), "compile-time operator requires matching scalar operands")
             ctType(ctExpression(priority + 1, typ), typ, site)
             ctInstructionAt(ctBinary, op, typ, site)
@@ -9313,6 +9419,18 @@ def ctExpression(minimum: i32, hint: i32) returns i32:
                 typ = tyBool
     set(ctParseDepthKey, depth)
     return typ
+
+def ctPropagateResult(typ: i32, site: i32) returns i32:
+    if not isResult(typ):
+        bootFail(cell(site, startLane), "compile-time '?' requires a result operand")
+    local result = state(ctResultKey)
+    if not isResult(result):
+        bootFail(cell(site, startLane), "compile-time '?' requires a result-returning function")
+    if typeArgument(typ, 1) != typeArgument(result, 1):
+        typeDiagnostic(site, "compile-time '?' error type mismatch: expected ", typeArgument(result, 1), ", found ", typeArgument(typ, 1))
+    local success = typeArgument(typ, 0)
+    ctInstructionAt(ctTryResult, success, result, site)
+    return success
 
 def ctBlock() returns bool:
     expect(58, "expected a compile-time block")
@@ -9555,7 +9673,7 @@ def beginCtLoop(anchor: i32) returns i32:
     set(ctLoopKey, anchor + 1)
     return previous
 
-def patchCtLoopJumps(link: i32, target: i32):
+def patchCtJumps(link: i32, target: i32):
     local mutable cursor = link
     while cursor != 0:
         local row = cursor - 1
@@ -9563,8 +9681,8 @@ def patchCtLoopJumps(link: i32, target: i32):
         cursor = cell(row, ctJumpLinkLane)
 
 def endCtLoop(anchor: i32, advance: i32, enclosing: i32):
-    patchCtLoopJumps(cell(anchor, ctLoopBreakLane), state(ctCodeKey))
-    patchCtLoopJumps(cell(anchor, ctLoopContinueLane), advance)
+    patchCtJumps(cell(anchor, ctLoopBreakLane), state(ctCodeKey))
+    patchCtJumps(cell(anchor, ctLoopContinueLane), advance)
     set(ctLoopKey, enclosing)
 
 def ctLoopControl(site: i32):
@@ -9583,6 +9701,81 @@ def ctLoopControl(site: i32):
     put(anchor, lane, jump + 1)
     expect(tkLine, "expected end of compile-time loop control")
 
+def ctMatch(site: i32) returns bool:
+    if state(regionFamilyKey) != 0:
+        bootFail(cell(site, startLane), "enum matching requires compile-time evaluation outside a resumable handler")
+    local typ = ctExpression(1, 0)
+    if typeKind(typ) != kindEnum:
+        bootFail(cell(site, startLane), "compile-time match requires an enum value")
+    local mark = state(ctBindingsKey)
+    local value = ctBind(-1, typ, false)
+    ctInstructionAt(ctStore, value, typ, site)
+    expect(58, "expected compile-time match body")
+    expect(tkLine, "expected end of compile-time match header")
+    expect(tkIndent, "expected compile-time match arms")
+    local depth = state(ctMatchDepthKey)
+    set(ctMatchDepthKey, depth + 1)
+    local scratch = depth * 32
+    for variant in (0, typeCount(typ)):
+        put(scratch + variant, ctMatchSeenLane, 0)
+    local mutable covered = 0
+    local mutable allReturn = true
+    local mutable otherwise = false
+    local mutable exits = 0
+    while current() != tkDedent:
+        local armSite = position()
+        if otherwise:
+            bootFail(cell(armSite, startLane), "else must be the last compile-time match arm")
+        local mutable next = -1
+        if eat("else"):
+            otherwise = true
+        else:
+            if not eat("case"):
+                bootFail(cell(armSite, startLane), "expected case or else in compile-time match")
+            local variant = readPatternVariant(typ)
+            if cell(scratch + variant, ctMatchSeenLane) != 0:
+                bootFail(cell(armSite, startLane), "duplicate compile-time match arm")
+            put(scratch + variant, ctMatchSeenLane, 1)
+            covered = covered + 1
+            ctInstructionAt(ctRead, value, typ, armSite)
+            ctInstructionAt(ctTag, 0, 0, armSite)
+            ctInstructionAt(ctSmall, variant, tyUsize, armSite)
+            ctInstructionAt(ctBinary, tkEq, tyUsize, armSite)
+            next = ctInstruction(ctBranch, 0, 0, armSite)
+            ctMatchPayload(typ, variant, value)
+        local returned = ctBlock()
+        allReturn = allReturn and returned
+        set(ctBindingsKey, value + 1)
+        local exitJump = ctInstruction(ctJump, 0, 0, armSite)
+        put(exitJump, ctJumpLinkLane, exits)
+        exits = exitJump + 1
+        if next >= 0:
+            put(next, ctOperandLane, state(ctCodeKey))
+    if not otherwise and covered != typeCount(typ):
+        bootFail(cell(site, startLane), "non-exhaustive compile-time match")
+    skip()
+    patchCtJumps(exits, state(ctCodeKey))
+    set(ctBindingsKey, mark)
+    set(ctMatchDepthKey, depth)
+    return allReturn
+
+def ctMatchPayload(typ: i32, variant: i32, value: i32):
+    local count = payloadCount(typ, variant)
+    if accept(40):
+        for i in (0, count):
+            if i != 0:
+                expect(44, "expected another compile-time payload binding")
+            local name = readName()
+            if ctBinding(name) > value:
+                bootFail(cell(name, startLane), "duplicate compile-time enum payload binding")
+            local field = payloadType(typ, variant, i)
+            ctInstructionAt(ctRead, value, typ, name)
+            ctInstructionAt(ctProject, i, field, name)
+            ctInstructionAt(ctStore, ctBind(name, field, false), field, name)
+        expect(41, "wrong number of names in compile-time enum pattern")
+    elseif count != 0:
+        fail("compile-time pattern must bind the enum payload")
+
 def ctStatement() returns bool:
     local site = position()
     if eat("local"):
@@ -9599,6 +9792,8 @@ def ctStatement() returns bool:
         return ctConditional(site)
     elseif eat("for"):
         ctRange(site)
+    elseif eat("match"):
+        return ctMatch(site)
     elseif eat("while"):
         if state(regionFamilyKey) != 0 and state(regionContinuationKey) == 0:
             if state(regionMayGrowKey) == 0:
@@ -9830,9 +10025,42 @@ def ctComparison(op: i32, typ: i32, left: usize, right: usize) returns usize:
     return 0
 
 def ctBinaryValue(op: i32, typ: i32, first: usize, second: usize, site: i32) returns usize:
+    if isFloat(typ):
+        return bootFloatOperation(ctFloatOperator(op), typ == tyF32, first, second)
     if op == tkEq or op == tkNe or op == tkLe or op == tkGe or op == 60 or op == 62:
         return ctComparison(op, typ, first, second)
     return ctArithmetic(op, typ, first, second, site)
+
+def ctFloatOperator(op: i32) returns i32:
+    if op == 43:
+        return 0
+    if op == 45:
+        return 1
+    if op == 42:
+        return 2
+    if op == 47:
+        return 3
+    if op == tkEq:
+        return 4
+    if op == tkNe:
+        return 5
+    if op == 60:
+        return 6
+    if op == tkLe:
+        return 7
+    if op == 62:
+        return 8
+    return 9
+
+def ctNegatedValue(typ: i32, value: usize, site: i32) returns usize:
+    if not isFloat(typ):
+        return ctArithmetic(45, typ, 0usize, value, site)
+    local mutable sign = 9223372036854775808usize
+    if typ == tyF32:
+        sign = 2147483648usize
+    if value >= sign:
+        return value - sign
+    return value + sign
 
 def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32) returns (usize, array<usize>, i32):
     local mutable memory = move buffer
@@ -9874,8 +10102,29 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32) returns (usi
                 storeCtValue(row + field + 1, memory[start + 1])
             memory[stack] = ctWord(row)
             stack = stack + 1
+        elseif op == ctVariant:
+            stack = stack - ctWord(extra)
+            local row = reserveCtValues(extra + 1)
+            put(row, compileTypeLane, operand)
+            storeCtValue(row, ctWord(cell(pc, ctLiteralTypeLane)))
+            for member in (0usize, ctWord(extra)):
+                storeCtValue(row + ctIndex(member) + 1, memory[stack + member])
+            memory[stack] = ctWord(row)
+            stack = stack + 1
         elseif op == ctProject:
             memory[stack - 1] = ctGeneratedValue(ctIndex(memory[stack - 1]) + operand + 1)
+        elseif op == ctTag:
+            memory[stack - 1] = ctGeneratedValue(ctIndex(memory[stack - 1]))
+        elseif op == ctTryResult:
+            local row = ctIndex(memory[stack - 1])
+            local payload = ctGeneratedValue(row + 1)
+            if ctGeneratedValue(row) != 0:
+                local failure = reserveCtValues(2)
+                put(failure, compileTypeLane, extra)
+                storeCtValue(failure, 1)
+                storeCtValue(failure + 1, payload)
+                return (ctWord(failure), move memory, fuel)
+            memory[stack - 1] = payload
         elseif op == ctUnpackTuple:
             stack = stack - 1
             local row = ctIndex(memory[stack])
@@ -9888,7 +10137,7 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32) returns (usi
             stack = stack - 1
             memory[stack - 1] = ctBinaryValue(operand, extra, memory[stack - 1], memory[stack], site)
         elseif op == ctNegate:
-            memory[stack - 1] = ctArithmetic(45, extra, 0usize, memory[stack - 1], site)
+            memory[stack - 1] = ctNegatedValue(extra, memory[stack - 1], site)
         elseif op == ctNot:
             memory[stack - 1] = 1usize - memory[stack - 1]
         elseif op == ctAssert:
@@ -10073,10 +10322,13 @@ def ctExecute(start: i32) returns usize:
 def readConstArgument(expected: i32) returns i32:
     local start = state(ctCodeKey)
     local bindings = state(ctBindingsKey)
+    local functionResult = state(ctResultKey)
     local site = position()
     set(ctBindingsKey, 0)
+    set(ctResultKey, 0)
     ctType(ctPrefix(expected), expected, site)
     set(ctBindingsKey, bindings)
+    set(ctResultKey, functionResult)
     ctInstructionAt(ctReturn, 0, 0, site)
     ctCompileReachable(start)
     local value = ctExecute(start)
@@ -10088,10 +10340,13 @@ def readConstArgument(expected: i32) returns i32:
 def ctReadRoot(hint: i32, delimiter: i32) returns (usize, i32):
     local start = state(ctCodeKey)
     local mark = state(ctBindingsKey)
+    local functionResult = state(ctResultKey)
     local site = position()
     set(ctBindingsKey, 0)
+    set(ctResultKey, 0)
     local typ = ctExpression(1, hint)
     set(ctBindingsKey, mark)
+    set(ctResultKey, functionResult)
     expect(delimiter, "expected end of the compile-time expression")
     ctInstructionAt(ctReturn, 0, 0, site)
     ctCompileReachable(start)
@@ -10272,6 +10527,14 @@ def applyBodyRewrites():
         effects()
 
 def ctEmitValue(value: usize, typ: i32) returns i32:
+    if typeKind(typ) == kindEnum:
+        local row = ctIndex(value)
+        local variant = ctIndex(ctGeneratedValue(row))
+        local slot = variantSlot(typ, variant)
+        for member in (0, payloadCount(typ, variant)):
+            local field = ctEmitValue(ctGeneratedValue(row + member + 1), payloadType(typ, variant, member))
+            storePointer(field, payloadPointer(slot, typ, variant, member))
+        return loadSlot(slot, typ)
     if typeKind(typ) == kindRecord:
         local row = ctIndex(value)
         local mutable aggregate = 0
@@ -10283,6 +10546,19 @@ def ctEmitValue(value: usize, typ: i32) returns i32:
         fail("compile-time metadata and declarations cannot become runtime values")
     if typ == tyBool:
         return boolean(value != 0)
+    if isFloat(typ):
+        local mutable wordType = tyUsize
+        if typ == tyF32:
+            wordType = tyU32
+        local word = valueOf(wordType)
+        lhs(word)
+        write("add ")
+        irType(wordType)
+        write(" 0, ")
+        if state(outputKey) != 0:
+            ctWriteNumber(value)
+        write("\n")
+        return bitcastValue(word, typ)
     local emitted = valueOf(typ)
     lhs(emitted)
     write("add ")
@@ -12686,14 +12962,7 @@ def pattern(typ: i32, slot: i32, bind: bool, source: i32, loan: i32) returns i32
         return -1
     if not eat("case"):
         fail("expected case or else")
-    local name = qualifiedName(readName())
-    local builtin = builtinName(typ, name)
-    if not builtin and typeInModule(state(lookupModuleKey), name) != typeBase(typ):
-        fail("pattern must name the matched enum")
-    expect(46, "expected enum variant in pattern")
-    local variant = variantNumber(typ, readName())
-    if variant < 0:
-        fail("unknown variant in enum pattern")
+    local variant = readPatternVariant(typ)
     local count = payloadCount(typ, variant)
     if accept(40):
         local mutable i = 0
@@ -12715,6 +12984,17 @@ def pattern(typ: i32, slot: i32, bind: bool, source: i32, loan: i32) returns i32
         expect(41, "wrong number of names in enum pattern")
     elseif count != 0:
         fail("pattern must bind the enum payload")
+    return variant
+
+def readPatternVariant(typ: i32) returns i32:
+    local name = qualifiedName(readName())
+    local builtin = builtinName(typ, name)
+    if not builtin and typeInModule(state(lookupModuleKey), name) != typeBase(typ):
+        fail("pattern must name the matched enum")
+    expect(46, "expected enum variant in pattern")
+    local variant = variantNumber(typ, readName())
+    if variant < 0:
+        fail("unknown variant in enum pattern")
     return variant
 
 def emitArm(typ: i32, slot: i32, row: i32, join: i32, source: i32, loan: i32) returns bool:
@@ -14187,7 +14467,7 @@ def intrinsics(typ: i32, prefix: text) returns unit:
 
 def hostDeclarations() returns unit:
     local mutable id = 1
-    while id <= 12:
+    while id <= 14:
         write("declare ")
         irType(hostReturn(id))
         write(" ")

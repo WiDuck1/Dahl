@@ -1,0 +1,74 @@
+record Packet:
+    id: u32
+
+enum Failure:
+    case missing(code: u32)
+    case invalid
+
+enum Decision:
+    case wait
+    case ready(packet: Packet, active: bool)
+
+comptime def decode(valid: bool) returns result<Decision, Failure>:
+    if valid:
+        return result.ok(Decision.ready(Packet { id = 21 }, true))
+    return result.err(Failure.missing(7))
+
+comptime def total(valid: bool) returns result<u32, Failure>:
+    local decision = decode(valid)?
+    match decision:
+        case Decision.ready(packet, active):
+            if active:
+                return result.ok(wrappingMul(packet.id, 2))
+            return result.err(Failure.invalid)
+        case Decision.wait:
+            return result.ok(0)
+
+comptime def inspect(value: result<u32, Failure>) returns u32:
+    match value:
+        case result.ok(total):
+            return total
+        case result.err(error):
+            match error:
+                case Failure.missing(code):
+                    return code
+                else:
+                    return 0
+
+comptime def optionalScore(active: bool) returns option<u32>:
+    if active:
+        return option.some(3)
+    return option.none
+
+comptime def sumScores() returns u32:
+    sum = 0u32
+    for index in (0, 4):
+        match optionalScore(index != 1):
+            case option.some(score):
+                sum = wrappingAdd(sum, score)
+            case option.none:
+                continue
+    return sum
+
+constant Good: result<u32, Failure> = comptime(total(true))
+constant Bad: result<u32, Failure> = comptime(total(false))
+comptime(meta.require(inspect(Good) == 42 and inspect(Bad) == 7, "both result paths must agree with the match"))
+comptime(meta.require(sumScores() == 9, "option matches must preserve loop control"))
+
+def main():
+    match Good:
+        case result.ok(value):
+            if value != 42:
+                return 1
+        case result.err(error):
+            return 2
+    match Bad:
+        case result.ok(value):
+            return 3
+        case result.err(error):
+            match error:
+                case Failure.missing(code):
+                    if code != 7:
+                        return 4
+                else:
+                    return 5

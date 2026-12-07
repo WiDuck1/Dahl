@@ -870,6 +870,41 @@
     "diagnostic": "compile-time type mismatch: expected i32, found bool"
   },
   {
+    "name": "comptime_match_nonexhaustive",
+    "source": "enum Flag:\n    case on\n    case off\ncomptime def select(flag: Flag) returns i32:\n    match flag:\n        case Flag.on:\n            return 1\nconstant Answer: i32 = comptime(select(Flag.on))\n",
+    "diagnostic": "non-exhaustive compile-time match"
+  },
+  {
+    "name": "comptime_match_duplicate",
+    "source": "enum Flag:\n    case on\n    case off\ncomptime def select(flag: Flag) returns i32:\n    match flag:\n        case Flag.on:\n            return 1\n        case Flag.on:\n            return 2\n        else:\n            return 0\nconstant Answer: i32 = comptime(select(Flag.on))\n",
+    "diagnostic": "duplicate compile-time match arm"
+  },
+  {
+    "name": "comptime_try_error_type",
+    "source": "comptime def read() returns result<i32, bool>:\n    return result.err(false)\ncomptime def outer() returns result<i32, i32>:\n    return result.ok(read()?)\nconstant Answer: result<i32, i32> = comptime(outer())\n",
+    "diagnostic": "compile-time '?' error type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "comptime_try_requires_result_return",
+    "source": "comptime def read() returns result<i32, bool>:\n    return result.ok(1)\ncomptime def outer() returns i32:\n    return read()?\nconstant Answer: i32 = comptime(outer())\n",
+    "diagnostic": "compile-time '?' requires a result-returning function"
+  },
+  {
+    "name": "comptime_try_requires_result_operand",
+    "source": "comptime def outer() returns result<i32, bool>:\n    return result.ok(1?)\nconstant Answer: result<i32, bool> = comptime(outer())\n",
+    "diagnostic": "compile-time '?' requires a result operand"
+  },
+  {
+    "name": "comptime_float_literal_overflow",
+    "source": "constant Broken: f32 = comptime(1e100f32)\n",
+    "diagnostic": "invalid or out-of-range floating literal"
+  },
+  {
+    "name": "comptime_float_literal_overflow_in_short_circuit",
+    "source": "constant Broken: bool = comptime(false and (1e100f32 == 1.0f32))\n",
+    "diagnostic": "invalid or out-of-range floating literal"
+  },
+  {
     "name": "second_mode_must_bind_input",
     "source": "pure def invalid<mode L: locality, mode M: multiplicity>(name: text @ L) returns usize:\n    return name.byteLen()\n",
     "diagnostic": "a mode parameter must be bound by a function input"

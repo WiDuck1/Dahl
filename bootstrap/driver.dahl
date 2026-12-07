@@ -327,14 +327,20 @@ export def dahl_boot_fail(position: i32, description: pointer, size: usize) retu
     endDiagnostic()
     return 0u8
 
-export def dahl_boot_float(start: i32, size: i32, flags: i32) returns u8:
+def parseFloatBits(start: i32, size: i32, flags: i32) returns usize:
     if not validSpan(start, size):
         fatal("floating literal span is out of range")
     local result = rawStack(8)
     if not dahl_parse_float(at(ptr(state(), sourcePtr), rawUsize(start)), rawUsize(size), flags, result):
         local diagnostic = "invalid or out-of-range floating literal"
-        return dahl_boot_fail(start, z(diagnostic), diagnostic.byteLen())
-    local mutable bits = rawSize(result)
+        local failed = dahl_boot_fail(start, z(diagnostic), diagnostic.byteLen())
+    return rawSize(result)
+
+export def dahl_boot_float_bits(start: i32, size: i32, flags: i32) returns usize:
+    return parseFloatBits(start, size, flags + 4)
+
+export def dahl_boot_float(start: i32, size: i32, flags: i32) returns u8:
+    local mutable bits = parseFloatBits(start, size, flags)
     local out = rawStack(18)
     rawStore(out, 48u8)
     rawStore(at(out, 1), 120u8)
@@ -342,6 +348,53 @@ export def dahl_boot_float(start: i32, size: i32, flags: i32) returns u8:
         rawStore(at(out, rawUsize(i)), rawByte(at(z("0123456789ABCDEF"), rawAnd(bits, 15usize))))
         bits = rawShiftRight(bits, 4)
     return dahl_boot_write(out, 18)
+
+def evaluateSingle(operation: i32, left: f32, right: f32) returns usize:
+    if operation == 0:
+        return rawUsize(left + right)
+    if operation == 1:
+        return rawUsize(left - right)
+    if operation == 2:
+        return rawUsize(left * right)
+    if operation == 3:
+        return rawUsize(left / right)
+    if operation == 4:
+        return rawUsize(left == right)
+    if operation == 5:
+        return rawUsize(left != right)
+    if operation == 6:
+        return rawUsize(left < right)
+    if operation == 7:
+        return rawUsize(left <= right)
+    if operation == 8:
+        return rawUsize(left > right)
+    return rawUsize(left >= right)
+
+def evaluateDouble(operation: i32, left: f64, right: f64) returns usize:
+    if operation == 0:
+        return rawUsize(left + right)
+    if operation == 1:
+        return rawUsize(left - right)
+    if operation == 2:
+        return rawUsize(left * right)
+    if operation == 3:
+        return rawUsize(left / right)
+    if operation == 4:
+        return rawUsize(left == right)
+    if operation == 5:
+        return rawUsize(left != right)
+    if operation == 6:
+        return rawUsize(left < right)
+    if operation == 7:
+        return rawUsize(left <= right)
+    if operation == 8:
+        return rawUsize(left > right)
+    return rawUsize(left >= right)
+
+export def dahl_boot_float_operation(operation: i32, single: bool, left: usize, right: usize) returns usize:
+    if single:
+        return evaluateSingle(operation, rawF32(rawU32(left)), rawF32(rawU32(right)))
+    return evaluateDouble(operation, rawF64(left), rawF64(right))
 
 export def dahl_boot_get(index: i32) returns i32:
     if index < 0:

@@ -904,6 +904,9 @@ export def dahl_parse_float(source: pointer, length: usize, flags: i32, output: 
             cursor = cursor + 1
         if negative:
             exponent = -exponent
+    local singleTarget = rawAnd(rawUsize(flags), 1) != 0
+    local negativeTarget = rawAnd(rawUsize(flags), 2) != 0
+    local rawSingle = singleTarget and rawAnd(rawUsize(flags), 4) != 0
     local mutable bits: usize = 0
     if first >= 0:
         local digitsPoint = point - first + exponent
@@ -911,17 +914,23 @@ export def dahl_parse_float(source: pointer, length: usize, flags: i32, output: 
             return false
         if digitsPoint > -330:
             local input = decimal { bytes = digitsBuffer, length = saved, scale = digitsPoint - saved }
-            if flags == 1 or flags == 3:
+            if singleTarget:
                 local single = nearestEncoding(input, sticky, 23, 2139095040usize, 127)
                 if single == 2139095040usize:
                     return false
-                bits = widenSingle(single)
+                if rawSingle:
+                    bits = single
+                else:
+                    bits = widenSingle(single)
             else:
                 bits = nearestEncoding(input, sticky, 52, 9218868437227405312usize, 1023)
                 if bits == 9218868437227405312usize:
                     return false
-    if flags >= 2:
-        bits = bits + 9223372036854775808usize
+    if negativeTarget:
+        if rawSingle:
+            bits = bits + 2147483648usize
+        else:
+            bits = bits + 9223372036854775808usize
     rawStore(output, bits)
     return true
 
