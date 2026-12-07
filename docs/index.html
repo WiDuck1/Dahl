@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.37 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
+  <meta name="description" content="The Dahl 0.38 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.37</title>
+  <title>The Dahl book — Documentation for draft 0.38</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.37 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.38 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -79,7 +79,7 @@
           <h3 id="migrating-toolchain"><a href="#migrating-toolchain">Migrate from Dahl 0.30</a></h3>
           <p>Compare the new portable ZIP’s SHA-256 to the release’s <code>dahl-windows-x64.zip.sha256</code> file. Extract the verified ZIP into a separate folder. Open PowerShell there and point the new updater at your existing installation.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'</code></pre></div>
-          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
+          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
         </section>
 
         <section class="doc-section" id="syntax">
@@ -368,7 +368,7 @@ def main() returns i32:
         </section>
 
         <section class="doc-section" id="advanced-features">
-          <h2><a href="#advanced-features">Advanced features in draft 0.37</a></h2>
+          <h2><a href="#advanced-features">Advanced features in draft 0.38</a></h2>
           <h3 id="effect-rows"><a href="#effect-rows">Propagate a callback’s effects</a></h3>
           <p>A function can declare an effect parameter such as <code>effects E</code> and use <code>uses {..E}</code> to forward its callback’s effects. A call through a pure callback can stay pure. A call through a printing callback requires <code>io</code> and <code>blocking</code>.</p>
           <div class="code-block"><div class="code-header"><span>effect-rows.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="effect-rows">def apply&lt;effects E&gt;(value: i32, callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:
@@ -432,7 +432,16 @@ constant Score: i32 = comptime(twice(21))
 
 pure def currentScore() returns i32:
     return Score</code></pre></div>
+          <p>Compile-time functions can use integer <code>for</code> ranges. An omitted step means one, the stop is exclusive, and a negative signed step counts down.</p>
+          <div class="code-block"><div class="code-header"><span>comptime-range.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-range">comptime def countdownTotal() returns i32:
+    local mutable sum = 0
+    for value in (10, 0, -3):
+        sum = sum + value
+    return sum
+
+constant Total: i32 = comptime(countdownTotal())</code></pre></div>
           <p>Use <code>meta.type&lt;Player&gt;()</code> for a compile-time type handle. Query members with <code>fields().typeAt(index)</code>, <code>cases().payloadAt(caseIndex, payloadIndex)</code>, <code>elements().typeAt(index)</code>, or <code>arguments().typeAt(index)</code>. Their indices start at zero. <code>meta.typeOf(expression)</code> type-checks a scalar evaluator expression without running it. Use <code>meta.code.constant</code> to generate a typed constant or <code>meta.code.getter</code> to generate a pure accessor for a visible numeric or Boolean record field.</p>
+          <p>Combine declarations with <code>meta.code.concat(first, second)</code>. Wrap the batch in <code>meta.code.exported(batch)</code> to make the declarations available to importers. An exported getter takes an exported nongeneric record defined in the emitting module.</p>
           <h3 id="build-validation"><a href="#build-validation">Validate a build</a></h3>
           <p>A <code>comptime build</code> block in the selected target’s entry module can register validators with <code>build.check</code>. Validators run after type and effect checking and before Dahl publishes an artifact. Build blocks in imported modules stay dormant.</p>
           <div class="code-block"><div class="code-header"><span>build-validation.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="build-validation">pure def double(value: u32) returns u32:
@@ -447,8 +456,9 @@ comptime def verifyDouble():
 comptime build:
     build.check(verifyDouble)</code></pre></div>
           <p>In the defining module, <code>info.body()</code> exposes a read-only snapshot of a checked pure scalar function. Use <code>nodeTypeAt(index)</code> to query an instruction’s type and <code>calleeAt(index)</code> to identify the function called by a call instruction.</p>
+          <p>Use <code>meta.module()</code> for the current module or <code>meta.module&lt;alias&gt;()</code> for a visible module. <code>functionAt(index)</code> lists visible concrete functions. <code>module.bundle()</code> gives you the containing bundle and its library. In your own bundle, <code>dependencyAt(index)</code> follows manifest order. A reflected function’s <code>uses&lt;Label&gt;()</code> tests for a built-in or visible nominal effect.</p>
           <p>A root validator can use <code>build.replace(target, implementation)</code> to forward a function to a checked implementation. Use <code>build.rewrite(target, implementation)</code> to install and recheck a handwritten body from the same module under the target’s original signature. The compiler rejects broader effects, conflicting edits, and changes that break a fused or pooled kernel’s totality.</p>
-          <p>When an explicit <code>bundle.toml</code> declares a second executable target, register <code>build.workspace("preview-check", "preview")</code> in the parent’s <code>comptime build</code> block. The child runs its own checks in isolation. A child failure stops publication of the parent artifact. Build the child separately to produce its executable.</p>
+          <p>When an explicit <code>bundle.toml</code> declares a second executable target, register <code>build.workspace("preview-check", "preview")</code> in the parent’s <code>comptime build</code> block. Children can register further isolated checks. Diagnostics show the full workspace path, and a failed check preserves the existing executable. Build a child separately to produce its executable.</p>
           <h3 id="reflection-modes"><a href="#reflection-modes">Modes</a></h3>
           <p>Annotate a shared slice with <code>@ local read</code> or a mutable destination with <code>@ write</code>. A write-only slice supports writes and <code>len()</code>. An <code>@ once</code> callable binding is consumed by its first call.</p>
           <div class="code-block"><div class="code-header"><span>locality.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="locality">pure def forward&lt;mode L: locality&gt;(value: text @ L read) returns text @ L:
@@ -458,6 +468,12 @@ comptime build:
           <p>With <code>mode M: multiplicity</code>, the body can call the bound callable at most once. A result that directly moves that same callable back to the caller preserves its once-only or reusable mode.</p>
           <h3 id="bulk-slices"><a href="#bulk-slices">Bulk slice operations</a></h3>
           <p>Use <code>par.scatterInto</code> for checked writes to distinct indexes, <code>par.segmentedScanInto</code> for prefixes within each segment, or <code>par.treeReduce</code> for fixed pairwise reduction. You supply the destination and any required scratch.</p>
+          <p>A named, provably total scalar kernel can use <code>par.treeReduce(input, identity, combine)</code> with no scratch. Dahl uses a depth-first traversal with logarithmic stack depth and the same fixed pairing. Pass scratch explicitly if the kernel can trap or diverge.</p>
+          <div class="code-block"><div class="code-header"><span>tree-reduction.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="tree-reduction">pure def difference(left: u32, right: u32) returns u32:
+    return wrappingSub(left, right)
+
+pure def fixedDifference(values: slice&lt;u32&gt;) returns u32:
+    return par.treeReduce(values, 0u32, difference)</code></pre></div>
           <p>Bind <code>par.input</code>, <code>par.map</code>, and <code>par.zipMap</code> to immutable locals or compose them inline. <code>par.writeInto</code> and <code>par.reducePlan</code> fuse the reachable plan into one traversal. Named plans retain their input borrows for the binding’s scope.</p>
           <div class="code-block"><div class="code-header"><span>stored-plan.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="stored-plan">pure def add(left: u32, right: u32) returns u32:
     return wrappingAdd(left, right)
@@ -470,7 +486,7 @@ pure def totalTwice(input: slice&lt;u32&gt;) returns u32:
           <p>Use <code>par.reduceOn</code> and <code>par.scanIntoOn</code> with a certified monoid and an existing pool. Nonempty batches need 48 bytes per job slot and scratch with space for one <code>usize</code> per worker. The <code>par.affineU32()</code> monoid composes <code>(u32, u32)</code> pairs in input order, even when jobs finish out of order.</p>
           <p><code>par.gatherIntoOn</code> and <code>par.scatterIntoOn</code> validate indexes before dispatch. A failed scatter leaves the destination intact. Both use 40 bytes per job slot. Use <code>par.scratchNeeded(filter, length, workers, grain)</code> to ask for scratch bytes and alignment for a pooled filter. The query also accepts <code>scan</code>, <code>reduce</code>, and <code>segmentedScan</code>.</p>
           <p><code>par.segmentedScanIntoOn</code> preserves segment boundaries even when segments cross worker chunks. Nonempty scans need 72 bytes per job slot and a <code>usize</code> scratch entry per chunk. <code>par.treeReduceOn</code> combines the same adjacent pairs at every worker count. Its nonempty batches with pairs need 24 bytes per job slot and two caller-supplied scratch slices for alternating tree levels.</p>
-          <p>Runnable examples include <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/examples/nominal-effect-rows.dahl">nominal rows</a>, <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/examples/owned-handler-arrays.dahl">owned arrays</a>, <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/examples/build-validation.dahl">body inspection and rewriting</a>, <a href="https://github.com/WiDuck1/Dahl/tree/1d138201226dda7a06439d205c397d4595fcba98/examples/build-workspaces">isolated target checks</a>, and <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/examples/parallel-structured.dahl">pooled segmented scans and tree reductions</a>.</p>
+          <p>Try the runnable examples for <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/nominal-effect-rows.dahl">nominal rows</a>, <a href="https://github.com/WiDuck1/Dahl/tree/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/shared-bundles">bundle reflection and declaration generation</a>, <a href="https://github.com/WiDuck1/Dahl/tree/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/build-workspaces">nested workspace checks</a>, and <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/parallel-tree.dahl">fixed-tree reductions</a>.</p>
           <p>The broader design still includes higher-order resumable callbacks, general borrowed payloads, typed quotation and splicing, broader mode inference, and build workspaces that publish artifacts.</p>
         </section>
 
@@ -493,14 +509,14 @@ pure def totalTwice(input: slice&lt;u32&gt;) returns u32:
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.37.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/dahl-language-spec-0.37.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.38.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/dahl-language-spec-0.38.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
