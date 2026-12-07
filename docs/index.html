@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.38 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
+  <meta name="description" content="The Dahl 0.39 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.38</title>
+  <title>The Dahl book — Documentation for draft 0.39</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.38 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.39 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -79,23 +79,23 @@
           <h3 id="migrating-toolchain"><a href="#migrating-toolchain">Migrate from Dahl 0.30</a></h3>
           <p>Compare the new portable ZIP’s SHA-256 to the release’s <code>dahl-windows-x64.zip.sha256</code> file. Extract the verified ZIP into a separate folder. Open PowerShell there and point the new updater at your existing installation.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'</code></pre></div>
-          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
+          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
         </section>
 
         <section class="doc-section" id="syntax">
           <h2><a href="#syntax">Syntax and control flow</a></h2>
           <p>Dahl source is UTF-8 with a <code>.dahl</code> extension. Use spaces for indentation. A block header ends in a colon. A line break inside parentheses, brackets, or braces is whitespace.</p>
-          <p>A <code>local</code> binding is immutable unless declared <code>local mutable</code>. Use <code>if</code>, <code>elseif</code>, and <code>else</code> for branches. A <code>while</code> loop requires a Boolean condition. Both kinds of loop support <code>break</code> and <code>continue</code>.</p>
-          <div class="code-block"><div class="code-header"><span>control.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="control">pure def countDown(start: u32) returns u32:
-    local mutable left = start
+          <p>The first <code>name = value</code> in a block creates a mutable local if the name has no visible local binding. Later assignments update the nearest visible mutable binding. Write <code>local name = value</code> for an immutable binding, or <code>local mutable name: i32 = value</code> to spell out mutability and type. A new binding lasts until its block ends.</p>
+          <div class="code-block"><div class="code-header"><span>control.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="control">pure def countDown(start):
+    left = start
     while left &gt; 0:
         left = left - 1
     return left</code></pre></div>
-          <p>Arguments and record fields evaluate from left to right. <code>and</code> and <code>or</code> short-circuit. <code>scope:</code> introduces a nested lifetime, and <code>pass</code> fills an intentionally empty block.</p>
+          <p>Use <code>if</code>, <code>elseif</code>, and <code>else</code> for branches. A <code>while</code> condition is Boolean. Both kinds of loop support <code>break</code> and <code>continue</code>. Arguments and record fields evaluate from left to right, and <code>and</code> and <code>or</code> short-circuit.</p>
           <h3 id="comments"><a href="#comments">Comments</a></h3>
           <p>Use <code>#</code> for a comment through the end of the line. Use <code>##</code> to open and close a block comment. Blocks can span several lines, and the next <code>##</code> closes the block. Hashes inside quoted text are part of the text.</p>
           <div class="code-block"><div class="code-header"><span>comments.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comments"># Grant a fixed bonus to this score.
-pure def bonus(score: u32) returns u32:
+pure def bonus(score):
     ##
     This adjustment applies to every score.
     ##
@@ -103,20 +103,20 @@ pure def bonus(score: u32) returns u32:
           <p>Comment-only lines do not affect indentation. Code can resume after a closing <code>##</code> on the same line, and newlines still follow normal statement rules.</p>
           <h3 id="for-loops"><a href="#for-loops">For loops</a></h3>
           <p><code>for index in (start, stop):</code> visits integers with a step of <code>1</code>. Add a third argument to choose a different step. A positive step visits values below <code>stop</code>, and a negative step visits values above it. Dahl evaluates the arguments once from left to right. The iteration binding is immutable and local to the body.</p>
-          <div class="code-block"><div class="code-header"><span>loops.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="loops">pure def total(first: u32, stop: u32) returns u32:
-    local mutable sum = 0u32
+          <div class="code-block"><div class="code-header"><span>loops.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="loops">pure def total(first, stop):
+    sum = 0
     for index in (first, stop):
         sum = wrappingAdd(sum, index)
     return sum
 
-pure def countdownTotal() returns i32:
-    local mutable total = 0
+pure def countdownTotal():
+    total = 0
     for value in (7, 0, -2):
         total = total + value
     return total
 
-pure def totalSlice(values: slice&lt;u32&gt;) returns u32:
-    local mutable sum = 0u32
+pure def totalSlice(values: slice&lt;u32&gt;):
+    sum = 0
     for value in values:
         sum = wrappingAdd(sum, value)
     return sum</code></pre></div>
@@ -138,21 +138,21 @@ pure def totalSlice(values: slice&lt;u32&gt;) returns u32:
             </tbody></table>
           </div>
           <h3 id="inference"><a href="#inference">Inference and arithmetic</a></h3>
-          <p>Parameter and result types can be omitted when the body determines them. Outside the executable entry point, a function returning a value must return one on every path that exits normally. An unconstrained integer literal defaults to <code>i32</code>, and a decimal defaults to <code>f64</code>. A recursive group whose signatures cannot be resolved needs annotations.</p>
+          <p>Parameter and result types can be omitted when the compiler can infer them from use. An unconstrained integer literal defaults to <code>i32</code>, and a decimal defaults to <code>f64</code>. Keep annotations when they specify an interface, a numeric width, or a required signature for features such as compile-time functions and generic callables.</p>
           <p>Ordinary integer arithmetic traps on overflow or division by zero. Use <code>wrappingAdd</code>, <code>wrappingSub</code>, or <code>wrappingMul</code> when wraparound is intentional. Indexing also checks bounds.</p>
           <h3 id="numeric-literals"><a href="#numeric-literals">Typed numeric literals</a></h3>
           <p><code>10: u32</code>, <code>10:u32</code>, and <code>10u32</code> all produce the same value and type. The annotation applies to the literal on its left. It works with arithmetic, range endpoints, and negative literals such as <code>-128: i8</code>.</p>
-          <div class="code-block"><div class="code-header"><span>literals.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="numeric-literals">pure def offset(count: u32) returns u32:
+          <div class="code-block"><div class="code-header"><span>literals.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="numeric-literals">pure def offset(count):
     if count == 10: u32:
         return count + 2: u32
     return 0u32</code></pre></div>
           <p>In the <code>if</code> header, the first colon types the literal and the second opens the block. Use parentheses such as <code>(10: u32)</code> to mark the annotation explicitly.</p>
           <h3 id="tuples"><a href="#tuples">Tuples</a></h3>
           <p>A tuple groups one to eight values with a fixed layout. Write <code>(x, y)</code> to construct a pair, <code>(x,)</code> for one element, and <code>position.0</code> to select the first element. Tuple elements evaluate left to right. A <code>local (x, y)</code> declaration binds its elements in order.</p>
-          <div class="code-block"><div class="code-header"><span>tuples.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="tuples">pure def spawnPoint() returns (f32, f32):
+          <div class="code-block"><div class="code-header"><span>tuples.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="tuples">pure def spawnPoint():
     return (2.0, 5.0)
 
-pure def spawnHeight() returns f32:
+pure def spawnHeight():
     local (x, y) = spawnPoint()
     return y</code></pre></div>
           <p>Use <code>move</code> when destructuring a named tuple whose elements include an owner. Tuples store their elements inline and carry no runtime tag.</p>
@@ -169,7 +169,7 @@ enum hitResult:
 pure def identity&lt;T: copy&gt;(value: T) returns T:
     return value
 
-pure def remaining(resultValue: hitResult) returns u32:
+pure def remaining(resultValue: hitResult):
     match resultValue:
         case hitResult.alive(health):
             return identity(health)
@@ -225,11 +225,11 @@ def main():
           </ul>
           <h3 id="formatted-strings"><a href="#formatted-strings">Formatted strings</a></h3>
           <p><code>f"..."</code> builds an owned <code>string</code>. Each <code>{expression}</code> is evaluated once, in order, using the same text representation as <code>print</code>. Use <code>.Nf</code> for a fixed number of decimal places. It rounds ties to even, pads with zeros, and writes no decimal point for <code>.0f</code>. Use <code>{{</code> and <code>}}</code> to put literal braces in the output.</p>
-          <div class="code-block"><div class="code-header"><span>formatting.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="formatted-strings">def describe(number: f64) returns string uses heap:
+          <div class="code-block"><div class="code-header"><span>formatting.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="formatted-strings">def describe(number):
     return f"Value: {number:.2f}"
 
 def showValue():
-    local message = describe(3.14159: f64)
+    message = describe(3.14159)
     print(message)                             # Value: 3.14
     print(f"The number is: {(2.453:f64):.2f}") # The number is: 2.45
     print(f"The number is: {1.7865:.4f}")      # The number is: 1.7865
@@ -240,10 +240,10 @@ def showValue():
           <h3 id="printing"><a href="#printing">Printing</a></h3>
           <p><code>print</code> writes text, strings, Booleans, and numbers separated by ASCII spaces and followed by a line feed. It uses <code>io</code> and <code>blocking</code>. The print primitive performs no heap allocation or free.</p>
           <div class="code-block"><div class="code-header"><span>printing.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="printing">def simplePrint():
-    local value = 34
+    value = 34
   # You can also specify the type of the variable
   # local value:i32 = 34
-    local text = "Example string"
+    text = "Example string"
     print(value)       # 34
     print(10)          # 10
     print("A")         # A
@@ -258,7 +258,7 @@ def showValue():
     if items.len() &gt; 0:
         items[0] = 0
 
-pure def keepBuffer(items: array&lt;u32&gt;) returns array&lt;u32&gt;:
+pure def keepBuffer(items: array&lt;u32&gt;):
     return move items</code></pre></div>
           <p>A caller with a writable <code>items</code> binding can run <code>clearFirst(borrow mutable items)</code>. The temporary borrow ends with the call. <code>keepBuffer</code> transfers the existing owner to its caller.</p>
         </section>
@@ -286,16 +286,16 @@ pure def keepBuffer(items: array&lt;u32&gt;) returns array&lt;u32&gt;:
           <p><code>array.tryFilled(heap, length, initial)</code> allocates and initializes a fixed-length buffer of copyable elements. A successful allocation returns <code>result.ok(array)</code>. Allocation failure or capacity overflow returns <code>result.err(allocError)</code>. An empty array needs no backing allocation.</p>
           <h3 id="in-place"><a href="#in-place">In-place updates</a></h3>
           <p><code>mapInPlace</code> consumes the owner, applies a pure transform, and returns the original address and length. A <code>lambda</code> can capture copyable values. The operation itself performs no allocation or free.</p>
-          <div class="code-block"><div class="code-header"><span>particles.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="particles">pure def advance(positions: array&lt;f32&gt;, velocity: f32, dt: f32) returns array&lt;f32&gt;:
-    local dx = velocity * dt
+          <div class="code-block"><div class="code-header"><span>particles.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="particles">pure def advance(positions: array&lt;f32&gt;, velocity, dt):
+    dx = velocity * dt
     return array.mapInPlace(move positions, lambda position: position + dx)</code></pre></div>
           <h3 id="indexed"><a href="#indexed">Validated indexing</a></h3>
           <p><code>with tiles.indexed() as grid</code> opens an exclusive view. <code>grid.validate(destination)</code> checks an index against that view once. Each later use of the validated index with the same view needs no further bounds check. An index from another view is a static error.</p>
-          <div class="code-block"><div class="code-header"><span>tiles.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="indexed">def addCredits(tiles: ref mutable array&lt;u32&gt;, destination: usize, ticks: usize) uses mutation:
+          <div class="code-block"><div class="code-header"><span>tiles.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="indexed">def addCredits(tiles: ref mutable array&lt;u32&gt;, destination, ticks) uses mutation:
     with tiles.indexed() as grid:
         match grid.validate(destination):
             case option.some(index):
-                local mutable remaining = ticks
+                remaining = ticks
                 while remaining &gt; 0:
                     grid[index] = grid[index] + 1
                     remaining = remaining - 1
@@ -312,7 +312,7 @@ pure def keepBuffer(items: array&lt;u32&gt;) returns array&lt;u32&gt;:
           <div class="code-block"><div class="code-header"><span>threads.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="threads">pure def step(value: u32) returns u32:
     return value + 1
 
-def onWorker(value: u32) returns u32 uses threads, heap:
+def onWorker(value):
     with threads as workers:
         local job = workers.start(step, value)
         return workers.join(move job)</code></pre></div>
@@ -325,7 +325,7 @@ def onWorker(value: u32) returns u32 uses threads, heap:
     await sleepMs(milliseconds)
     return value
 
-def waitForValue() returns i32 uses schedule, heap, io, blocking:
+def waitForValue():
     return run(delayed(42, 20))</code></pre></div>
           <p>Async functions cannot perform thread operations, synchronization, or blocking calls. References, mutable or shared slices, views of owned text, and arena frames cannot stay live across a suspension.</p>
         </section>
@@ -368,7 +368,7 @@ def main() returns i32:
         </section>
 
         <section class="doc-section" id="advanced-features">
-          <h2><a href="#advanced-features">Advanced features in draft 0.38</a></h2>
+          <h2><a href="#advanced-features">Advanced features in draft 0.39</a></h2>
           <h3 id="effect-rows"><a href="#effect-rows">Propagate a callback’s effects</a></h3>
           <p>A function can declare an effect parameter such as <code>effects E</code> and use <code>uses {..E}</code> to forward its callback’s effects. A call through a pure callback can stay pure. A call through a printing callback requires <code>io</code> and <code>blocking</code>.</p>
           <div class="code-block"><div class="code-header"><span>effect-rows.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="effect-rows">def apply&lt;effects E&gt;(value: i32, callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:
@@ -430,22 +430,33 @@ pure def answer() returns text:
 
 constant Score: i32 = comptime(twice(21))
 
-pure def currentScore() returns i32:
+pure def currentScore():
     return Score</code></pre></div>
-          <p>Compile-time functions can use integer <code>for</code> ranges. An omitted step means one, the stop is exclusive, and a negative signed step counts down.</p>
+          <p>Compile-time functions can use integer <code>for</code> ranges and <code>while</code> loops with <code>break</code> and <code>continue</code>. An omitted range step means one, the stop is exclusive, and a negative signed step counts down.</p>
           <div class="code-block"><div class="code-header"><span>comptime-range.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-range">comptime def countdownTotal() returns i32:
-    local mutable sum = 0
+    sum = 0
     for value in (10, 0, -3):
         sum = sum + value
     return sum
 
 constant Total: i32 = comptime(countdownTotal())</code></pre></div>
-          <p>Use <code>meta.type&lt;Player&gt;()</code> for a compile-time type handle. Query members with <code>fields().typeAt(index)</code>, <code>cases().payloadAt(caseIndex, payloadIndex)</code>, <code>elements().typeAt(index)</code>, or <code>arguments().typeAt(index)</code>. Their indices start at zero. <code>meta.typeOf(expression)</code> type-checks a scalar evaluator expression without running it. Use <code>meta.code.constant</code> to generate a typed constant or <code>meta.code.getter</code> to generate a pure accessor for a visible numeric or Boolean record field.</p>
+          <p>Use <code>meta.type&lt;Player&gt;()</code> for a compile-time type handle. Query members with <code>fields().typeAt(index)</code>, <code>cases().payloadAt(caseIndex, payloadIndex)</code>, <code>elements().typeAt(index)</code>, or <code>arguments().typeAt(index)</code>. <code>fields().offsetAt(index)</code> and <code>elements().offsetAt(index)</code> give byte offsets in the target layout. Indices start at zero. <code>meta.typeOf(expression)</code> type-checks a scalar evaluator expression without running it. Use <code>meta.code.constant</code> to generate a typed constant or <code>meta.code.getter</code> to generate a pure accessor for a visible numeric or Boolean record field.</p>
           <p>Combine declarations with <code>meta.code.concat(first, second)</code>. Wrap the batch in <code>meta.code.exported(batch)</code> to make the declarations available to importers. An exported getter takes an exported nongeneric record defined in the emitting module.</p>
+          <h3 id="runtime-reflection"><a href="#runtime-reflection">Runtime reflection</a></h3>
+          <p>Mark a nongeneric record or enum with <code>@reflect</code> to embed its read-only descriptor. <code>reflect&lt;Type&gt;()</code> returns a <code>typeInfo</code> value with layout, exported field names and offsets, or enum tag names and payload counts. The names have program lifetime.</p>
+          <div class="code-block"><div class="code-header"><span>runtime-reflection.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="runtime-reflection">@reflect
+record Player:
+    export alive: bool
+    stamina: u32
+    export x: f32
+
+pure def firstField():
+    info = reflect&lt;Player&gt;()
+    return info.fieldName(0)</code></pre></div>
           <h3 id="build-validation"><a href="#build-validation">Validate a build</a></h3>
           <p>A <code>comptime build</code> block in the selected target’s entry module can register validators with <code>build.check</code>. Validators run after type and effect checking and before Dahl publishes an artifact. Build blocks in imported modules stay dormant.</p>
-          <div class="code-block"><div class="code-header"><span>build-validation.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="build-validation">pure def double(value: u32) returns u32:
-    return wrappingAdd(value, value)
+          <div class="code-block"><div class="code-header"><span>build-validation.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="build-validation">pure def double(value):
+    return wrappingMul(value, 2u32)
 
 comptime def verifyDouble():
     local info = meta.function&lt;double&gt;()
@@ -472,13 +483,13 @@ comptime build:
           <div class="code-block"><div class="code-header"><span>tree-reduction.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="tree-reduction">pure def difference(left: u32, right: u32) returns u32:
     return wrappingSub(left, right)
 
-pure def fixedDifference(values: slice&lt;u32&gt;) returns u32:
+pure def fixedDifference(values: slice&lt;u32&gt;):
     return par.treeReduce(values, 0u32, difference)</code></pre></div>
           <p>Bind <code>par.input</code>, <code>par.map</code>, and <code>par.zipMap</code> to immutable locals or compose them inline. <code>par.writeInto</code> and <code>par.reducePlan</code> fuse the reachable plan into one traversal. Named plans retain their input borrows for the binding’s scope.</p>
           <div class="code-block"><div class="code-header"><span>stored-plan.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="stored-plan">pure def add(left: u32, right: u32) returns u32:
     return wrappingAdd(left, right)
 
-pure def totalTwice(input: slice&lt;u32&gt;) returns u32:
+pure def totalTwice(input: slice&lt;u32&gt;):
     local source = par.input(input)
     local doubled = par.zipMap(source, source, add)
     return par.reducePlan(doubled, par.wrappingSum&lt;u32&gt;())</code></pre></div>
@@ -486,7 +497,7 @@ pure def totalTwice(input: slice&lt;u32&gt;) returns u32:
           <p>Use <code>par.reduceOn</code> and <code>par.scanIntoOn</code> with a certified monoid and an existing pool. Nonempty batches need 48 bytes per job slot and scratch with space for one <code>usize</code> per worker. The <code>par.affineU32()</code> monoid composes <code>(u32, u32)</code> pairs in input order, even when jobs finish out of order.</p>
           <p><code>par.gatherIntoOn</code> and <code>par.scatterIntoOn</code> validate indexes before dispatch. A failed scatter leaves the destination intact. Both use 40 bytes per job slot. Use <code>par.scratchNeeded(filter, length, workers, grain)</code> to ask for scratch bytes and alignment for a pooled filter. The query also accepts <code>scan</code>, <code>reduce</code>, and <code>segmentedScan</code>.</p>
           <p><code>par.segmentedScanIntoOn</code> preserves segment boundaries even when segments cross worker chunks. Nonempty scans need 72 bytes per job slot and a <code>usize</code> scratch entry per chunk. <code>par.treeReduceOn</code> combines the same adjacent pairs at every worker count. Its nonempty batches with pairs need 24 bytes per job slot and two caller-supplied scratch slices for alternating tree levels.</p>
-          <p>Try the runnable examples for <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/nominal-effect-rows.dahl">nominal rows</a>, <a href="https://github.com/WiDuck1/Dahl/tree/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/shared-bundles">bundle reflection and declaration generation</a>, <a href="https://github.com/WiDuck1/Dahl/tree/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/build-workspaces">nested workspace checks</a>, and <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/examples/parallel-tree.dahl">fixed-tree reductions</a>.</p>
+          <p>Try the runnable examples for <a href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/examples/nominal-effect-rows.dahl">nominal rows</a>, <a href="https://github.com/WiDuck1/Dahl/tree/abef55a78b3342a05c880baa764c5ecdde002d7c/examples/shared-bundles">bundle reflection and declaration generation</a>, <a href="https://github.com/WiDuck1/Dahl/tree/abef55a78b3342a05c880baa764c5ecdde002d7c/examples/build-workspaces">nested workspace checks</a>, and <a href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/examples/parallel-tree.dahl">fixed-tree reductions</a>.</p>
           <p>The broader design still includes higher-order resumable callbacks, general borrowed payloads, typed quotation and splicing, broader mode inference, and build workspaces that publish artifacts.</p>
         </section>
 
@@ -509,14 +520,14 @@ pure def totalTwice(input: slice&lt;u32&gt;) returns u32:
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.38.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/f338862800eb2bcec64d779b87a6de9b18ad56bc/dahl-language-spec-0.38.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.39.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/dahl-language-spec-0.39.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>

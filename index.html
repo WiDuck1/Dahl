@@ -29,7 +29,7 @@
   <main id="main">
     <section class="shell hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <a class="release-link" href="docs/index.html#advanced-features"><span class="release-dot" aria-hidden="true"></span> Dahl 0.38 draft <span aria-hidden="true">↗</span></a>
+        <a class="release-link" href="docs/index.html#advanced-features"><span class="release-dot" aria-hidden="true"></span> Dahl 0.39 draft <span aria-hidden="true">↗</span></a>
         <h1 id="hero-title">A language for games and simulations.</h1>
         <p>Dahl compiles to native code through LLVM. Ownership and effects make it clear when a game loop can mutate data, allocate, or wait.</p>
         <div class="actions">
@@ -70,9 +70,9 @@
         </div>
         <div class="code-block">
           <div class="code-header"><span>combat.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div>
-          <pre><code class="language-dahl" data-verify="combat">pure def healthAfterHit(health: u32, damage: u32) returns u32:
+          <pre><code class="language-dahl" data-verify="combat">pure def healthAfterHit(health, damage):
     if damage &gt;= health:
-        return 0
+        return 0u32
     return health - damage</code></pre>
         </div>
       </div>
