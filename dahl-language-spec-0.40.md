@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.39**
+**Draft specification 0.40**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.39 draft
+## 11. Advanced language features in the 0.40 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -793,7 +793,7 @@ A callback can carry a user-defined family whose operations use the argument-fre
 
 ### Effect handlers and one-shot continuations
 
-An effect family contains one to eight operations. Operations accept at most eight typed payloads. The supported payload and result types are integer, Boolean, unit, program-lifetime `text`, owned `string`, and owned `array<T>` over supported copyable elements. The tail-resume path also accepts argument-free floating-point operations. Synchronous functions can declare multiple families alongside built-in effects. Effects follow ordinary module visibility and imports. A function's visibility cannot exceed that of an effect in its signature. A `perform` or call forwarding a family requires a matching enclosing handler or declaration. Entry points and worker entry functions must discharge user-defined effects before returning. The compiler accepts at most 16 families in one build.
+An effect family contains one to eight operations. Operations accept at most eight typed payloads. The supported payload and result types are integers, `f32`, `f64`, Boolean, unit, program-lifetime `text`, owned `string`, and owned `array<T>` over supported copyable elements. Synchronous functions can declare multiple families alongside built-in effects. Effects follow ordinary module visibility and imports. A function's visibility cannot exceed that of an effect in its signature. A `perform` or call forwarding a family requires a matching enclosing handler or declaration. Entry points and worker entry functions must discharge user-defined effects before returning. The compiler accepts at most 16 families in one build.
 
 ```dahl
 effect Reader:
@@ -818,6 +818,8 @@ The example returns `50`. Write one clause per operation and one `case return(va
 `cancel(move rest)` consumes the continuation and yields unit. Returning before consuming it cancels it implicitly. The checker rejects use after consumption, including consumption in a branch that can reach a second use. A clause can consume its continuation in either of two mutually exclusive branches.
 
 The resumable path supports scalar captures by value, scalar clause bodies, and concrete scalar calls in the protected expression. It accepts `if`, locals, and scalar arithmetic in those calls. A deep `handle heap` also accepts `while` and recursive calls, including mutual recursion. Its dispatcher grows heap storage for protected calls and waiting cases when needed. Recursive suspension and resumption use that storage instead of nesting native calls. Local and shallow handlers require an acyclic, bounded protected call graph.
+
+Floating-point values can cross a suspension as captures, operation arguments, resume values, and answers. The continuation stores the original bits. Operations in the handler use the same floating-point arithmetic and comparisons as ordinary Dahl code, including signed zero and unordered NaN comparisons.
 
 Clauses run outside the matched handler. A clause can perform an argument-free scalar operation supplied by an outer tail handler or declared tail effect. Active borrows, bulk plans, arena frames, locks, and unfinished worker and task groups prevent suspension.
 
@@ -857,6 +859,20 @@ Derives on concrete records and enums run in declaration order, then module-leve
 
 `meta.code.concat(first, second)` combines two immutable `meta.Declarations` batches and inserts their declarations left to right. `meta.code.exported(batch)` requests public visibility for each declaration in a batch. An exported generated getter requires an exported nongeneric record defined in the emitting module. Module imports can refer to generated exports when their declarations are available in the required phase. Declaration batches can nest up to 64 levels and share the existing generated-declaration quota.
 
+### Typed scalar function quotations
+
+```dahl
+comptime def makeAdder(offset: i32) returns meta.Declarations:
+    return quote def addOffset(value: i32) returns i32:
+        return wrappingAdd(value, splice(offset))
+
+emit makeAdder(14)
+```
+
+`return quote def` in a compile-time function constructs an immutable declaration. It has explicit integer or Boolean parameter and result types and a body with one return expression. The quoted expression supports parameters, scalar literals, arithmetic, comparisons, and short-circuit Boolean operators. `splice(expression)` evaluates its operand in the generator's compile-time scope and inserts its integer or Boolean value. Ordinary quoted names refer to the generated function's parameters. A parameter with the same name as a generator local does not affect that local's lookup inside `splice`.
+
+The compiler checks the generated expression's operand and result types. Runtime evaluation preserves checked arithmetic and short-circuit order. Emitting the quotation installs a pure runtime function in the receiving module under the ordinary visibility and collision rules. Quoted declarations can use `meta.code.concat` and `meta.code.exported` like other generated declarations. Unrestricted quoted statements, references to resolved runtime symbols, and expression or statement code-node splices remain outside this draft.
+
 ### Runtime type reflection
 
 Mark a nongeneric record or enum with `@reflect` to opt in to a runtime descriptor. `reflect<T>()` returns a copyable `typeInfo` handle in an ordinary runtime expression. The referenced type must be visible and marked with the attribute.
@@ -886,11 +902,15 @@ In a validator, `meta.function<name>()` resolves a visible concrete runtime decl
 
 `isExported()` checks a function declaration's visibility. `uses<Label>()` tests its effective effect row for a built-in effect or a visible nominal effect family. Aliases resolve to the same family. `meta.module()` yields the current module and `meta.module<name>()` resolves a visible module or dependency library through its ordinary source spelling. Both yield an opaque `meta.Module` handle. `functionCount()` and `functionAt(index)` enumerate visible concrete runtime definitions in source order with generated definitions appended in generation order. Re-exported functions are accessible by name and are not included as new definitions. In the declaring module, `importCount()` and `importAt(index)` enumerate imports that refer to modules in source order.
 
+`meta.Function.line()` and `column()` locate the declaration's name token. `meta.Body.lineAt(index)` and `columnAt(index)` locate the source token associated with a checked instruction. Coordinates are one-based and relative to the source file that supplied the token. Body coordinates follow the same defining-module restriction as the other body queries.
+
 `module.bundle()` yields its canonical `meta.Bundle` handle. `hasLibrary()` reports whether a library module is available for this build, and `library()` returns that module or issues a compile error. Within the declaring bundle, `dependencyCount()` and `dependencyAt(index)` enumerate direct dependencies in manifest order. Module and bundle handles can be compared for canonical identity. Graph queries run only during post-check validation and use zero-based indices.
 
-`build.replace(target, implementation)` takes two function handles. A validator defined in the selected root module can replace one of that module's synchronous ordinary function bodies with a direct call to a checked implementation. `build.rewrite(target, implementation)` instead installs the handwritten implementation body and its lexical parameter names under the target's original signature. Both rewrite bodies must belong to the selected root module. The compiler rechecks changed bodies, any new specializations, and their effects after validation. Both edits preserve the target symbol and types and require the target's effect bound and kernel-totality guarantees to hold. The validator rejects duplicate edits, replacement cycles, and edits to bodies used by compile-time evaluation or a resumable frame. General typed quotation and splicing, tool capabilities, and opt-in runtime descriptors remain future work.
+`build.replace(target, implementation)` takes two function handles. A validator defined in the selected root module can replace one of that module's synchronous ordinary function bodies with a direct call to a checked implementation. `build.rewrite(target, implementation)` instead installs the handwritten implementation body and its lexical parameter names under the target's original signature. Both rewrite bodies must belong to the selected root module. The compiler rechecks changed bodies, any new specializations, and their effects after validation. Both edits preserve the target symbol and types and require the target's effect bound and kernel-totality guarantees to hold. The validator rejects duplicate edits, replacement cycles, and edits to bodies used by compile-time evaluation or a resumable frame.
 
-Inside the selected root module's `comptime build` block, `build.workspace("preview-check", "preview")` registers an isolated check of another executable declared in the same explicit `bundle.toml`. Both arguments are literals. After the parent validators pass, the compiler checks each child in registration order with a fresh module graph, symbol table, and compile-time state. Children can register further checks. The compiler rejects an attempt to select any active ancestor target. Each workspace can register up to 16 children with unique names and targets. One root build can run at most 64 child checks and nest up to eight levels below the root. Children are check-only. Diagnostics include the slash-separated workspace path, and a failure preserves the prior root artifact.
+Inside the selected root module's `comptime build` block, `build.workspace("preview-check", "preview")` registers an isolated check of another executable declared in the same explicit `bundle.toml`. Both arguments are literals. After the parent validators pass, the compiler checks each child in registration order with a fresh module graph, symbol table, and compile-time state. Children can register further checks. The compiler rejects an attempt to select any active ancestor target. Each workspace can register up to 16 children with unique names and targets. One root build can run at most 64 child checks and nest up to eight levels below the root. Diagnostics include the slash-separated workspace path.
+
+`build --workspace preview-check/inspect-check -o FILE` selects a child artifact by its case-sensitive path of registered labels. The compiler runs the full root and child validation tree before publishing the selected output. The usual `--emit` and `--opt` flags apply to that artifact. Without the flag, the output belongs to the root target. A missing workspace or any validator error preserves the prior output. Each invocation publishes one explicitly selected artifact. Multi-output builds and workspace-specific backend settings remain outside this draft.
 
 ### Mode annotations
 

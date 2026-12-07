@@ -81,6 +81,8 @@ export def dahl_runtime_check(status: i32) returns i32:
         return 118
     if auditMode == 19 and (allocations != 0 or sampleCount(countThreads) != 0):
         return 119
+    if auditMode == 20 and (allocations != 2 or sampleCount(countThreads) != 0):
+        return 120
     return 0
 
 export def memcpy(destination: pointer, source: pointer, count: usize) returns pointer:

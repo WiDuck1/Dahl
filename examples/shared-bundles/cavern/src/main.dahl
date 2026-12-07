@@ -3,6 +3,7 @@ import math.horizontal
 import math.Axis
 import math.AxisCount
 import math.axisValue
+import math.addBonus
 import scenery.wind as weather
 import scenery.wind as windAlias
 
@@ -31,3 +32,5 @@ def main():
     local axis = Axis { value = 42 }
     if AxisCount != 1 or axisValue(borrow axis) != 42:
         return 2
+    if addBonus(40) != 42:
+        return 3

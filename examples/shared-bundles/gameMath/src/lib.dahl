@@ -10,3 +10,9 @@ comptime def axisMetadata(info: meta.Type) returns meta.Declarations:
 @derive(axisMetadata)
 export record Axis:
     export value: u32
+
+comptime def fixedBonus(bonus: u32) returns meta.Declarations:
+    return quote def addBonus(score: u32) returns u32:
+        return wrappingAdd(score, splice(bonus))
+
+emit meta.code.exported(fixedBonus(2))

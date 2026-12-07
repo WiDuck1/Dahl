@@ -7,6 +7,7 @@ comptime def verifyGame():
 comptime build:
     build.check(verifyGame)
     build.workspace("preview-check", "preview")
+    build.workspace("review-check", "review")
 
 def main():
     if score() != 42:

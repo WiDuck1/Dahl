@@ -1,0 +1,18 @@
+comptime def makeAdder(value: i32) returns meta.Declarations:
+    return quote def addOffset(value: i32) returns i32:
+        return wrappingAdd(value, splice(value * 2))
+
+comptime def makePredicate(limit: i32, flag: bool) returns meta.Declarations:
+    return quote def allows(value: i32) returns bool:
+        return value != 0 and (splice(limit) / value < 2) == splice(flag)
+
+emit meta.code.concat(makeAdder(5), makePredicate(12, true))
+
+pure def handwritten(value: i32) returns i32:
+    return wrappingAdd(value, 10)
+
+def main():
+    if addOffset(32) != 42 or addOffset(2147483647) != handwritten(2147483647):
+        return 1
+    if not allows(12) or allows(6) or allows(0):
+        return 2

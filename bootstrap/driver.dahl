@@ -61,7 +61,10 @@ constant workspaceName: usize = 152
 constant workspaceParent: usize = 160
 constant workspaceSource: usize = 168
 constant workspaceBudget: usize = 176
-constant stateSize: usize = 184
+constant workspaceSelector: usize = 184
+constant selectedWorkspaceIR: usize = 192
+constant selectedWorkspaceSize: usize = 200
+constant stateSize: usize = 208
 constant workspaceDepthLimit: usize = 8
 constant workspaceCheckLimit: usize = 64
 constant objectCacheMagic: usize = 3696136833669847364
@@ -148,6 +151,7 @@ def cleanup():
         local closed = CloseHandle(output)
     closeBackend()
     release(ptr(context, outputMemory))
+    release(ptr(context, selectedWorkspaceIR))
     local name = ptr(context, imageTemporary)
     if name != nil() and rawByte(name) != 0u8:
         local deleted = DeleteFileA(name)
@@ -272,7 +276,7 @@ def workspaceDiagnostic(errors: pointer):
         workspacePath(errors, context)
         message(errors, "] ")
 
-def beginDiagnostic(position: i32, severity: i32):
+def sourceLocation(position: i32) returns (pointer, i32, i32):
     local context = state()
     local mutable origin = 0
     local mutable name = ptr(context, sourceName)
@@ -292,6 +296,11 @@ def beginDiagnostic(position: i32, severity: i32):
             column = 1
         elseif byte < 128 or byte >= 192:
             column = column + 1
+    return (name, line, column)
+
+def beginDiagnostic(position: i32, severity: i32):
+    local (name, line, column) = sourceLocation(position)
+    local context = state()
     local errors = GetStdHandle(4294967284u32)
     workspaceDiagnostic(errors)
     local shown = send(errors, name, length(name))
@@ -595,6 +604,11 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
     if operation == 25:
         setPtr(context, workspaceSource, path(a))
         return 0
+    if operation == 26:
+        local (name, line, column) = sourceLocation(a)
+        if b == 0:
+            return line
+        return column
     fatal("unknown filesystem primitive")
     return -1
 
@@ -637,6 +651,8 @@ def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
     setPtr(child, workspaceName, label)
     setPtr(child, workspaceParent, parent)
     setPtr(child, sourceName, source)
+    local selection = workspaceSelectionTail(ptr(parent, workspaceSelector), label, rawUsize(nameLength))
+    setPtr(child, workspaceSelector, selection)
     setPtr(child, outputMemory, allocate(initialIRBytes))
     setNumber(child, outputCapacity, initialIRBytes)
     rawStore(rawCounterBank(), child)
@@ -644,6 +660,10 @@ def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
     setNumber(child, inputPath, rawUsize(intern(source)))
     local result = dahl_m0_bootstrapCompile()
     rawStore(rawCounterBank(), parent)
+    if result == 0 and selection != nil() and rawByte(selection) == 0u8:
+        setPtr(outer, selectedWorkspaceIR, ptr(child, outputMemory))
+        setNumber(outer, selectedWorkspaceSize, number(child, outputPending))
+        setPtr(child, outputMemory, nil())
     release(ptr(child, sourcePtr))
     release(ptr(child, scratchPtr))
     release(ptr(child, paths))
@@ -652,6 +672,49 @@ def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
     if result != 0:
         return 4
     return 0
+
+def workspaceSelectionTail(selection: pointer, label: pointer, size: usize) returns pointer:
+    if selection == nil() or length(selection) < size or memcmp(selection, label, size) != 0:
+        return nil()
+    local tail = at(selection, size)
+    if rawByte(tail) == 47u8:
+        return at(tail, 1)
+    if rawByte(tail) == 0u8:
+        return tail
+    return nil()
+
+def validWorkspaceSelection(selection: pointer) returns bool:
+    local mutable depth = 1usize
+    local mutable part = 0usize
+    for i in (0usize, length(selection)):
+        local byte = rawByte(at(selection, i))
+        if byte == 47u8:
+            if part == 0 or depth == workspaceDepthLimit:
+                return false
+            depth = depth + 1
+            part = 0
+        else:
+            local letter = lower(byte)
+            if not ((letter >= 97u8 and letter <= 122u8) or (byte >= 48u8 and byte <= 57u8) or byte == 45u8 or byte == 95u8):
+                return false
+            part = part + 1
+            if part > 63:
+                return false
+    return part != 0
+
+def selectWorkspaceArtifact(context: pointer):
+    local selection = ptr(context, workspaceSelector)
+    if selection == nil():
+        return
+    local artifact = ptr(context, selectedWorkspaceIR)
+    if artifact == nil():
+        fatal("workspace path was not registered in the selected build")
+    release(ptr(context, outputMemory))
+    setPtr(context, outputMemory, artifact)
+    setNumber(context, outputPending, number(context, selectedWorkspaceSize))
+    setPtr(context, selectedWorkspaceIR, nil())
+    setNumber(context, libraryTarget, 0)
+    setPtr(context, workspaceName, selection)
 
 def tempNextTo(dest: pointer, slot: usize) returns pointer:
     local absolute = rawStack(260)
@@ -945,7 +1008,7 @@ def emitNative(destination: pointer, optimization: u8):
     release(cache)
 
 def usage(handle: pointer):
-    message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
+    message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--workspace PATH] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
     message(handle, "       dahlc-native link -o FILE --entry SYMBOL OBJECT|ARCHIVE ...\n")
     message(handle, "       dahlc-native archive -o FILE OBJECT ...\n")
 
@@ -998,6 +1061,12 @@ def build(argc: usize, args: pointer) returns i32:
         elseif equals(argument, "--target") and i + 1 < argc:
             i = i + 1
             setPtr(context, targetName, ptr(args, i * 8))
+        elseif equals(argument, "--workspace") and i + 1 < argc:
+            i = i + 1
+            local selection = ptr(args, i * 8)
+            if ptr(context, workspaceSelector) != nil() or not validWorkspaceSelection(selection):
+                fatal("expected one slash-separated workspace path")
+            setPtr(context, workspaceSelector, selection)
         elseif equals(argument, "-o") and i + 1 < argc:
             i = i + 1
             destination = ptr(args, i * 8)
@@ -1020,6 +1089,8 @@ def build(argc: usize, args: pointer) returns i32:
         fatal("expected an output file and a valid emission mode")
     if number(context, compilerMode) != 0 and native:
         fatal("compile platform or compiler source to an object")
+    if number(context, compilerMode) != 0 and ptr(context, workspaceSelector) != nil():
+        fatal("workspace artifacts require an ordinary Dahl build")
     if ptr(context, targetName) != nil() and (not bundle or number(context, libraryTarget) != 0):
         fatal("select a bundle executable or library")
     local sourceId = intern(source)
@@ -1044,6 +1115,7 @@ def build(argc: usize, args: pointer) returns i32:
     local status = dahl_m0_bootstrapCompile()
     if status != 0:
         return 1
+    selectWorkspaceArtifact(context)
     if direct:
         writeArtifact(destination, ptr(context, outputMemory), number(context, outputPending))
     elseif native:

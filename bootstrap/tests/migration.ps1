@@ -75,7 +75,9 @@ $examples = [ordered]@{
     'owned-handler-payload' = 'examples/owned-handler-payload.dahl'
     'owned-handler-arrays' = 'examples/owned-handler-arrays.dahl'
     'borrowed-handler-text' = 'examples/borrowed-handler-text.dahl'
+    'floating-handlers' = 'examples/floating-handlers.dahl'
     'build-validation' = 'examples/build-validation.dahl'
+    quotation = 'examples/quotation.dahl'
     'build-fixture' = 'bootstrap/tests/build-fixture/main.dahl'
     'effect-aliases' = 'examples/effect-aliases'
     'write-mode' = 'examples/write-mode.dahl'
@@ -95,7 +97,7 @@ foreach ($optimization in 0, 2) {
         if ($example -eq 'hello' -and $output -cne 'Health: 70') { throw "Unexpected hello output. $output" }
         if ($example -eq 'error-handling' -and ($output -join '|') -cne 'Doubled port: 16160|Invalid port') { throw "Unexpected error handling example output. $output" }
         $allowedImports = @('KERNEL32.DLL')
-        if ($example -in 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text') { $allowedImports += 'KERNELBASE.DLL' }
+        if ($example -in 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers') { $allowedImports += 'KERNELBASE.DLL' }
         $imports = Assert-WindowsImports $path $allowedImports
         Write-Output "Ran $example at -O$optimization with PE imports $imports"
     }
@@ -115,7 +117,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
+    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -178,10 +180,39 @@ $null = Invoke-Checked $workspaceExe @()
 $null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'preview', '-o', $previewExe)
 $null = Invoke-Checked $previewExe @()
 $workspaceHash = (Get-FileHash -LiteralPath $workspaceExe).Hash
+$childTarget = 'preview-check/inspect-check'
+$selectedExe = Join-Path $build 'workspace-selected.exe'
+$selectedIR = Join-Path $build 'workspace-selected.ll'
+$directIR = Join-Path $build 'workspace-direct.ll'
+$null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'game', '--workspace', $childTarget, '-o', $selectedExe)
+if ((Invoke-Checked $selectedExe @()) -cne 'Inspection ready') { throw 'Expected the selected nested executable' }
+$selectedHash = (Get-FileHash -LiteralPath $selectedExe).Hash
+$null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'game', '--workspace', $childTarget, '--emit', 'llvm', '-o', $selectedIR)
+$null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'inspect', '--emit', 'llvm', '-o', $directIR)
+if ((Get-FileHash -LiteralPath $selectedIR).Hash -ne (Get-FileHash -LiteralPath $directIR).Hash) {
+    throw 'Workspace selection produced different IR from building the same target directly'
+}
 $previewFile = Join-Path $workspace 'preview.dahl'
 $previewSource = Get-Content -Raw -LiteralPath $previewFile
-[IO.File]::WriteAllText($previewFile, $previewSource.Replace('== meta.type<u32>()', '== meta.type<i32>()'))
 $workspaceDiagnostic = Join-Path $build 'workspace.stderr'
+& $compilerPath build $workspace --target game --workspace 'preview-check/missing' -o $selectedExe 2> $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $workspaceDiagnostic) -notmatch 'workspace path was not registered') {
+    throw 'Expected a diagnostic for the missing workspace'
+}
+$reviewFile = Join-Path $workspace 'review.dahl'
+$reviewSource = Get-Content -Raw -LiteralPath $reviewFile
+[IO.File]::WriteAllText($reviewFile, $reviewSource.Replace('== meta.type<bool>()', '== meta.type<i32>()'))
+& $compilerPath build $workspace --target game --workspace $childTarget -o $selectedExe 2> $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $workspaceDiagnostic) -notmatch '\[workspace review-check\]') {
+    throw 'Expected the later workspace validator to fail'
+}
+if ((Get-FileHash -LiteralPath $selectedExe).Hash -ne $selectedHash) {
+    throw 'A failed build replaced the previously selected artifact'
+}
+[IO.File]::WriteAllText($reviewFile, $reviewSource)
+Write-Output 'Verified selected workspace artifacts, direct-target IR equality, and preservation on a late validation failure'
+
+[IO.File]::WriteAllText($previewFile, $previewSource.Replace('== meta.type<u32>()', '== meta.type<i32>()'))
 & $compilerPath build $workspace --target game -o $workspaceExe 2> $workspaceDiagnostic
 $workspaceError = Get-Content -Raw -LiteralPath $workspaceDiagnostic
 if ($LASTEXITCODE -eq 0 -or $workspaceError -notmatch '\[workspace preview-check\]' -or $workspaceError -notmatch 'preview uses its own score type') {
@@ -231,8 +262,8 @@ Write-Output 'Verified depth-first tree lowering in direct LLVM IR'
 $graphIR = Join-Path $build 'metadata-graph.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples.cavern), '--emit', 'llvm', '-o', $graphIR)
 $graphCode = Get-Content -Raw -LiteralPath $graphIR
-if ($graphCode -match 'verifyImports|axisMetadata' -or $graphCode -notmatch '(?m)^define [^\r\n]+axisValue\(') {
-    throw 'Compile-time reflection and derive bodies must erase while the generated getter is emitted'
+if ($graphCode -match 'verifyImports|axisMetadata|fixedBonus' -or $graphCode -notmatch '(?m)^define [^\r\n]+axisValue\(' -or $graphCode -notmatch '(?m)^define i32 [^\r\n]+addBonus\(') {
+    throw 'Compile-time validators and generators must erase while their requested exports are emitted'
 }
 Write-Output 'Verified compile-time metadata and builder erasure'
 
@@ -339,7 +370,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes', 'owned-handler-payload', 'parallel-indexed', 'owned-handler-arrays', 'parallel-structured', 'borrowed-handler-text', 'parallel-tree', 'bindings', 'runtime-reflection') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes', 'owned-handler-payload', 'parallel-indexed', 'owned-handler-arrays', 'parallel-structured', 'borrowed-handler-text', 'parallel-tree', 'bindings', 'runtime-reflection', 'floating-handlers') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii
@@ -348,7 +379,7 @@ foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'form
     $source = $examples[$example]
     if ($example -eq 'result-cleanup') { $source = 'bootstrap/tests/error-handling.dahl' }
     $allowedImports = @('KERNEL32.DLL')
-    if ($example -in 'continuations', 'recursive-handlers', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text') { $allowedImports += 'KERNELBASE.DLL' }
+    if ($example -in 'continuations', 'recursive-handlers', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers') { $allowedImports += 'KERNELBASE.DLL' }
     foreach ($optimization in 0, 2) {
         $path = Join-Path $audit "$example-O$optimization.exe"
         $null = Invoke-Checked $auditCompiler @('build', (Join-Path $root $source), '--opt', $optimization, '-o', $path)

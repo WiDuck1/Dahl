@@ -10,3 +10,4 @@ comptime build:
 def main():
     if not score():
         return 1
+    print("Inspection ready")

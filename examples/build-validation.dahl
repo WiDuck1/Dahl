@@ -20,11 +20,13 @@ comptime def verifySignature():
     meta.require(target.result() == meta.type<u32>(), "calculate must return u32")
     meta.require(target.isPure(), "calculate must remain pure")
     meta.require(target.directCallCount() == 1, "calculate must have one direct dependency")
+    meta.require(target.line() == 4 and target.column() == 5, "calculate metadata must locate its declaration name")
     local body = target.body()
     meta.require(body.nodeCount() == 4, "calculate must load two arguments, call, and return")
     meta.require(body.opcodeAt(2) == 8, "the third instruction must be a call")
     meta.require(body.calleeAt(2) == meta.function<add>(), "calculate must call add")
     meta.require(body.nodeTypeAt(2) == meta.type<u32>(), "the call must produce u32")
+    meta.require(body.lineAt(2) == 5 and body.columnAt(2) == 12, "call metadata must locate the original call token")
     build.replace(target, meta.function<optimizedCalculate>())
     build.rewrite(meta.function<rewritten>(), meta.function<replacementBody>())
 

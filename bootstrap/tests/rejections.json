@@ -823,5 +823,20 @@
     "name": "runtime_reflection_generic_record",
     "source": "@reflect\nrecord Holder<T>:\n    export value: T\n",
     "diagnostic": "reflect requires a nongeneric record or enum"
+  },
+  {
+    "name": "quote_unspliced_capture",
+    "source": "comptime def generate(offset: i32) returns meta.Declarations:\n    return quote def shift(value: i32) returns i32:\n        return value + offset\nemit generate(2)\n",
+    "diagnostic": "quoted names must be parameters; use splice for compile-time values"
+  },
+  {
+    "name": "quote_splice_type_mismatch",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def shift() returns i32:\n        return splice(false)\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "quote_duplicate_parameter",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def shift(value: i32, value: i32) returns i32:\n        return value\nemit generate()\n",
+    "diagnostic": "duplicate quoted parameter"
   }
 ]

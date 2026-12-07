@@ -1,0 +1,12 @@
+pure def ready() returns bool:
+    return true
+
+comptime def validateReview():
+    meta.require(meta.function<ready>().result() == meta.type<bool>(), "review expects a readiness flag")
+
+comptime build:
+    build.check(validateReview)
+
+def main():
+    if not ready():
+        return 1

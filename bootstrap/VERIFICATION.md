@@ -1,8 +1,18 @@
 # Native Dahl compiler verification
 
+## Dahl 0.40 quotations, floating handlers, and workspace artifacts
+
+The Windows x64 migration suite passed 156 native example runs, 180 rejection fixtures, and 40 allocation and concurrency audit runs. The quotation and floating-handler examples ran at `-O0` through `-O3`. All 28 marked website snippets compiled. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. [Draft 0.40 specification](../dahl-language-spec-0.40.md) · [Regression driver](tests/migration.ps1)
+
+The quotation examples verify that a parameter and a generator local with the same name resolve in their respective phases, that guarded division short-circuits, and that a generated function can be imported from another bundle. The quoted and handwritten wrapping additions emitted identical optimized LLVM bodies. The metadata validator checks original declaration and call-token positions. [Quotation](../examples/quotation.dahl) · [Build validation](../examples/build-validation.dahl)
+
+The floating-handler examples use `f32` and `f64` as payloads, resume values, and results. They check signed zero and NaN behavior across suspension. The audit counted two heap frames across two heap-handler invocations, with no other allocations. [Floating-point handlers](../examples/floating-handlers.dahl)
+
+The workspace tests build and run a selected grandchild, compare its LLVM IR byte-for-byte with a direct target build, reject a missing workspace, and preserve the previous executable when a later sibling validator fails. The portable package ran all three feature examples and passed the simulated updater checks. The compiler and runtime archive reproduced byte-for-byte. Existing C, C++, and Rust comparison kernels retained their instruction counts and matched on outputs and required traps. [Workspaces](../examples/build-workspaces) · [Benchmark driver](tests/performance.ps1)
+
 ## Dahl 0.39 local bindings and runtime reflection
 
-The Windows x64 migration suite passed 148 native example runs, 177 rejection fixtures, and 38 allocation and concurrency audit runs. The new examples ran at `-O0` through `-O3`. The floating-point suite passed 297 cases at each of `-O0` and `-O2`. All 26 marked website snippets compiled, and the book's hello program ran. [Draft 0.39 specification](../dahl-language-spec-0.39.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 148 native example runs, 177 rejection fixtures, and 38 allocation and concurrency audit runs. The new examples ran at `-O0` through `-O3`. The floating-point suite passed 297 cases at each of `-O0` and `-O2`. All 26 marked website snippets compiled, and the book's hello program ran. [Draft 0.39 specification](https://github.com/WiDuck1/Dahl/blob/abef55a78b3342a05c880baa764c5ecdde002d7c/dahl-language-spec-0.39.md) · [Regression driver](tests/migration.ps1)
 
 The inferred accumulator emitted identical LLVM IR with `sum = 0` and `local mutable sum = 0`. The ownership audit balanced three allocations and three frees through a move, reinitialization, and reassignment. The rejection cases cover assignment to an immutable name, an escaping block name, self-reference at initialization, and reassignment with the wrong type. The compile-time example checks `break` and `continue` in nested `for` and `while` loops. [Bindings](../examples/bindings.dahl) · [Compile-time loops](../examples/comptime.dahl)
 
