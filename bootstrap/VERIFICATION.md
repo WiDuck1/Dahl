@@ -1,8 +1,20 @@
 # Native Dahl compiler verification
 
+## Dahl 0.36 advanced language features
+
+The Windows x64 migration suite passed 149 invalid-source fixtures and 124 native example runs. The advanced examples ran at `-O0` through `-O3`. The floating-point suite passed 297 cases at each of `-O0` and `-O2`. All 21 marked book examples compiled. [Draft 0.36 specification](../dahl-language-spec-0.36.md) · [Regression driver](tests/migration.ps1)
+
+The row fixtures cover inferred and explicit nominal rows, cross-module aliases, independent and shared row variables, an adapter for a pure named callback, and rejection of unhandled or excluded families. Shallow delegation tests the raw result on resumption, later outward requests, and operations in both case and normal-return bodies. [Nominal rows](../examples/nominal-effect-rows.dahl) · [Shallow delegation](../examples/shallow-delegation.dahl)
+
+The owned-string fixture moves a payload into a case, resumes with an owned string, and exercises both kinds of cancellation. A separate request cancels after descending through 101 protected call frames and growing the frame buffer. The runtime audit counted 234 allocations and releases at `-O0` and `-O2`. [Owned handler example](../examples/owned-handler-payload.dahl)
+
+The build example verifies a replacement through the original symbol. Rejection fixtures cover broader effects, cycles, and invalidating a fused kernel's totality. A failing validator preserves the prior executable. Multiplicity tests preserve reuse for a reusable input and reject a second call after forwarding a once-only input. Pooled gather tests repeated indexes and aggregate elements. Pooled scatter checks destination preservation on bounds, duplicate, and short-scratch failures. The indexed-operation audit counted only the three setup threads and nine setup allocations. [Build validation](../examples/build-validation.dahl) · [Modes](../examples/write-mode.dahl) · [Pooled indexed operations](../examples/parallel-indexed.dahl)
+
+Successive self-hosted compiler generations emitted identical LLVM IR. The checked-in compiler and runtime archive reproduced byte-for-byte. The portable distribution passed the updater suite and ran six advanced examples using the bundled toolchain. The five existing C, C++, and Rust kernel comparisons retained their instruction counts and matched outputs. [Benchmark driver](tests/performance.ps1)
+
 ## Dahl 0.35 advanced language features
 
-The Windows x64 regression suite passed 138 invalid-source fixtures and 108 native example runs. The advanced examples ran at `-O0` through `-O3`. The existing floating-point suite passed 297 cases at each of `-O0` and `-O2`. All 20 marked book examples compiled. [Regression suite](tests/migration.ps1) · [Draft 0.35 specification](../dahl-language-spec-0.35.md)
+The Windows x64 regression suite passed 138 invalid-source fixtures and 108 native example runs. The advanced examples ran at `-O0` through `-O3`. The existing floating-point suite passed 297 cases at each of `-O0` and `-O2`. All 20 marked book examples compiled. [Regression suite](tests/migration.ps1) · [Draft 0.35 specification](https://github.com/WiDuck1/Dahl/blob/3bd40097f037c4150570301f5621ed972681d7a4/dahl-language-spec-0.35.md)
 
 The recursive handler fixture resumes 1,000 requests through mutually recursive scalar functions and 1,000 requests through a loop. A separate branch cancels a deeply suspended continuation. Allocation checks confirm that the growing heap frames are released after normal completion and cancellation, while the local frame cases retain zero heap allocations. [Recursive handler example](../examples/recursive-handlers.dahl)
 

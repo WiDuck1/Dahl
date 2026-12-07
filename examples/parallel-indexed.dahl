@@ -1,0 +1,90 @@
+pure def status(value: result<unit, parError>) returns i32:
+    match value:
+        case result.ok(done):
+            return 0
+        case result.err(error):
+            match error:
+                case parError.length:
+                    return 1
+                case parError.scratch:
+                    return 2
+                case parError.bounds:
+                    return 3
+                case parError.duplicate:
+                    return 4
+
+pure def scratchChecks() returns bool:
+    match par.scratchNeeded(filter, 35, 3, 1):
+        case result.ok(layout):
+            if layout.0 != 64 or layout.1 != 8:
+                return false
+        case result.err(error):
+            return false
+    match par.scratchNeeded(scan, 35, 3, 100):
+        case result.ok(layout):
+            if layout.0 != 8 or layout.1 != 8:
+                return false
+        case result.err(error):
+            return false
+    match par.scratchNeeded(filter, 18446744073709551615usize, 3, 1):
+        case result.ok(layout):
+            return false
+        case result.err(error):
+            match error:
+                case parError.scratch:
+                    pass
+                else:
+                    return false
+    match par.scratchNeeded(reduce, 0, 3, 1):
+        case result.ok(layout):
+            return layout.0 == 0
+        case result.err(error):
+            return false
+
+def check() returns result<bool, allocError>:
+    local mutable workers = pool.new(heap, 3, 3, 40)
+    local mutable input = array.tryFilled(heap, 5, (1u32, 7u32))?
+    local mutable output = array.tryFilled(heap, 5, (0u32, 0u32))?
+    local mutable indexes = array.tryFilled(heap, 5, 0usize)?
+    local mutable small = array.tryFilled(heap, 4, 0u8)?
+    local mutable flags = array.tryFilled(heap, 5, 0u8)?
+    input[1] = (2u32, 8u32)
+    for grain in (1usize, 41usize):
+        indexes[0] = 1
+        par.gatherIntoOn(borrow mutable workers, input.asSlice(), indexes.asSlice(), output.asMutableSlice(), grain)
+        if output[0].0 != 2 or output[1].1 != 7 or output[4].0 != 1:
+            return result.ok(false)
+        if status(par.scatterIntoOn(borrow mutable workers, input.asSlice(), indexes.asSlice(), output.asMutableSlice(), grain, small.asMutableSlice())) != 2:
+            return result.ok(false)
+        if status(par.scatterIntoOn(borrow mutable workers, input.asSlice(), indexes.asSlice(), output.asMutableSlice(), grain, flags.asMutableSlice())) != 4:
+            return result.ok(false)
+        indexes[4] = 5
+        if status(par.scatterIntoOn(borrow mutable workers, input.asSlice(), indexes.asSlice(), output.asMutableSlice(), grain, flags.asMutableSlice())) != 4:
+            return result.ok(false)
+        if output[0].0 != 2 or output[4].1 != 7:
+            return result.ok(false)
+        for index in (0usize, 5usize):
+            indexes[index] = 4 - index
+        indexes[4] = 5
+        if status(par.scatterIntoOn(borrow mutable workers, input.asSlice(), indexes.asSlice(), output.asMutableSlice(), grain, flags.asMutableSlice())) != 3:
+            return result.ok(false)
+        if output[0].0 != 2 or output[3].1 != 7:
+            return result.ok(false)
+        indexes[4] = 0
+        if status(par.scatterIntoOn(borrow mutable workers, input.asSlice(), indexes.asSlice(), output.asMutableSlice(), grain, flags.asMutableSlice())) != 0:
+            return result.ok(false)
+        if output[0].0 != 1 or output[3].1 != 8:
+            return result.ok(false)
+        for index in (0usize, 5usize):
+            indexes[index] = 0
+    return result.ok(true)
+
+def main():
+    if not scratchChecks():
+        return 1
+    match check():
+        case result.ok(valid):
+            if not valid:
+                return 2
+        case result.err(error):
+            return 3

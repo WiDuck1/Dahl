@@ -1,5 +1,60 @@
 [
   {
+    "name": "multiplicity_does_not_restore_callable",
+    "source": "pure def forward<mode M: multiplicity>(cb: (def(i32) returns i32) @ M) returns (def(i32) returns i32) @ M:\n    return move cb\npure def identity(value: i32) returns i32:\n    return value\ndef main():\n    local once: (def(i32) returns i32) @ once = identity\n    local forwarded = forward(move once)\n    local first = forwarded(1)\n    return forwarded(first)\n",
+    "diagnostic": "owner may be uninitialized after a move"
+  },
+  {
+    "name": "nominal_unhandled",
+    "source": "effect Reader:\n    op ask() returns i32\n\ndef read(value: i32) returns i32 uses {Reader}:\n    return perform Reader.ask()\n\ndef apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:\n    return cb(0)\n\ndef main():\n    return apply(read)\n",
+    "diagnostic": "unhandled user effect"
+  },
+  {
+    "name": "nominal_exclusion",
+    "source": "effect Reader:\n    op ask() returns i32\n\ndef read(value: i32) returns i32 uses {Reader}:\n    return perform Reader.ask()\n\ndef apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E} where E excludes {Reader}:\n    return cb(0)\n\ndef example() returns i32 uses {Reader}:\n    return apply(read)\n",
+    "diagnostic": "callable effects exceed the allowed effect row"
+  },
+  {
+    "name": "nominal_erased_callable_widening",
+    "source": "effect Reader:\n    op ask() returns i32\n\ndef accept(cb: def(i32) returns i32 uses {Reader}) returns i32 uses {Reader}:\n    return cb(1)\n\ndef example(cb: def(i32) returns i32) returns i32 uses {Reader}:\n    return accept(cb)\n",
+    "diagnostic": "callable must preserve its concrete set of user effect families"
+  },
+  {
+    "name": "nominal_payload_callable",
+    "source": "effect Input:\n    op get(channel: i32) returns i32\n\ndef read() returns i32 uses {Input}:\n    return perform Input.get(0)\n\ndef example():\n    local cb = read\n",
+    "diagnostic": "this callable's effect operation requires a continuation frame"
+  },
+  {
+    "name": "build_replacement_effects",
+    "source": "pure def value() returns i32:\n    return 1\n\ndef change() returns i32 uses io, blocking:\n    print(1)\n    return 2\n\ncomptime def validator():\n    build.replace(meta.function<value>(), meta.function<change>())\n\ncomptime build:\n    build.check(validator)\n\ndef main():\n    return value()\n",
+    "diagnostic": "a build replacement cannot broaden the target's effect bound"
+  },
+  {
+    "name": "build_replacement_cycle",
+    "source": "pure def first() returns i32:\n    return 1\npure def second() returns i32:\n    return 2\ncomptime def validator():\n    build.replace(meta.function<first>(), meta.function<second>())\n    build.replace(meta.function<second>(), meta.function<first>())\ncomptime build:\n    build.check(validator)\ndef main():\n    return first()\n",
+    "diagnostic": "cycle between build replacements"
+  },
+  {
+    "name": "build_replacement_unsafe_kernel",
+    "source": "pure def total(value: u32) returns u32:\n    return wrappingAdd(value, 1)\npure def checked(value: u32) returns u32:\n    return value + 1\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), total), move output)\ncomptime def validator():\n    build.replace(meta.function<total>(), meta.function<checked>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
+    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality"
+  },
+  {
+    "name": "owned_effect_local_frame",
+    "source": "effect Log:\n    op send(value: string) returns unit\ndef example():\n    handle local Log in perform Log.send(make()):\n        case send(value, rest):\n            return\n        case return(done):\n            return\ndef make() returns string uses heap:\n    return f\"message\"\n",
+    "diagnostic": "owned operation payloads require a heap handler"
+  },
+  {
+    "name": "owned_effect_maybe_moved",
+    "source": "effect Log:\n    op send(textValue: string) returns i32\ndef make() returns string uses heap:\n    return f\"message\"\ndef measure(textValue: string) returns i32 uses heap:\n    return 1\ndef example(flag: bool) returns i32 uses heap:\n    return handle heap Log in perform Log.send(make()):\n        case return(value):\n            return value\n        case send(textValue, rest):\n            if flag:\n                local size = measure(move textValue)\n            return measure(move textValue)\n",
+    "diagnostic": "owned string may be uninitialized after a move"
+  },
+  {
+    "name": "owned_effect_move_required",
+    "source": "effect Log:\n    op send(textValue: string) returns i32\ndef make() returns string uses heap:\n    return f\"message\"\ndef measure(textValue: string) returns i32 uses heap:\n    return 1\ndef example() returns i32 uses heap:\n    return handle heap Log in perform Log.send(make()):\n        case return(value):\n            return value\n        case send(textValue, rest):\n            return measure(textValue)\n",
+    "diagnostic": "an owned string must be transferred explicitly with move"
+  },
+  {
     "name": "build_callback_signature",
     "source": "comptime def wrong() returns i32:\n    return 1\ncomptime build:\n    build.check(wrong)\ndef main():\n    pass\n",
     "diagnostic": "build.check requires a concrete comptime def returning unit with no parameters"

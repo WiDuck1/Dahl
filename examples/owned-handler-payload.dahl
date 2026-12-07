@@ -1,0 +1,72 @@
+effect Log:
+    op send(message: string) returns i32
+
+effect Exchange:
+    op swap(value: string) returns string
+
+def make(value: i32) returns string uses heap:
+    return f"{value}"
+
+def consume(textValue: string) returns i32 uses heap:
+    if textValue.byteLen() == 2:
+        return 2
+    return 1
+
+def request() returns i32 uses {Log, heap}:
+    local kept = make(7)
+    scope:
+        local discarded = make(9)
+    local outgoing = make(42)
+    local receipt = perform Log.send(move outgoing)
+    return receipt + consume(move kept)
+
+def run(choice: i32) returns i32 uses heap:
+    return handle heap Log in request():
+        case return(answer):
+            return answer + 10
+        case send(payload, rest):
+            if choice == 0:
+                cancel(move rest)
+                return consume(move payload)
+            if choice == 1:
+                return 42
+            return resume(move rest, consume(move payload))
+
+def roundTrip() returns i32 uses {Exchange, heap}:
+    local original = make(42)
+    local replacement = perform Exchange.swap(move original)
+    return consume(move replacement)
+
+def exchange() returns i32 uses heap:
+    return handle heap Exchange in roundTrip():
+        case swap(received, rest):
+            return resume(move rest, move received) + 20
+        case return(result):
+            return result + 20
+
+def descend(count: i32) returns i32 uses {Log, heap}:
+    local retained = make(count)
+    if count == 0:
+        local outgoing = make(42)
+        return perform Log.send(move outgoing) + consume(move retained)
+    return descend(count - 1) + consume(move retained)
+
+def cancelAfterGrowth() returns i32 uses heap:
+    return handle heap Log in descend(100):
+        case send(payload, rest):
+            cancel(move rest)
+            return consume(move payload)
+        case return(value):
+            return value
+
+def main():
+    if run(0) != 2:
+        return 1
+    if run(1) != 42:
+        return 2
+    if run(2) != 13:
+        return 3
+    if exchange() != 42:
+        return 4
+    if cancelAfterGrowth() != 2:
+        return 5

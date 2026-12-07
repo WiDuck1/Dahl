@@ -1,0 +1,73 @@
+effect Reader:
+    op ask() returns i32
+
+effect Limit:
+    op upper() returns i32
+
+def readWithOffset(value: i32) returns i32 uses {Reader}:
+    return wrappingAdd(value, perform Reader.ask())
+
+def clamp(value: i32) returns i32 uses Limit:
+    local upper = perform Limit.upper()
+    if value > upper:
+        return upper
+    return value
+
+def apply<effects E>(value: i32, callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:
+    return callback(value)
+
+def forward<effects E>(value: i32, callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:
+    return apply(value, callback)
+
+def combine<effects First, effects Second>(
+    start: i32,
+    first: def(i32) returns i32 uses {..First},
+    second: def(i32) returns i32 uses {..Second}
+) returns i32 uses {..First, ..Second}:
+    return second(first(start))
+
+def bounded<effects E>(callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E} where E within {Reader}:
+    return callback(2)
+
+def together<effects E>(
+    first: def(i32) returns i32 uses {..E},
+    second: def(i32) returns i32 uses {..E}
+) returns i32 uses {..E}:
+    return second(first(1))
+
+pure def double(value: i32) returns i32:
+    return wrappingAdd(value, value)
+
+def withReader() returns i32 uses {Limit}:
+    return handle local Reader in combine(4, readWithOffset, clamp):
+        case ask(rest):
+            return resume(move rest, 50)
+        case return(answer):
+            return answer
+
+pure def check() returns bool:
+    local answer = handle local Limit in withReader():
+        case upper(rest):
+            return resume(move rest, 42)
+        case return(value):
+            return value
+    local forwarded = handle local Reader in forward(22, readWithOffset):
+        case ask(rest):
+            return resume(move rest, 20)
+        case return(value):
+            return value
+    local explicit = handle local Reader in bounded<effects {Reader}>(readWithOffset):
+        case return(value):
+            return value
+        case ask(rest):
+            return resume(move rest, 40)
+    local adapted = handle local Reader in together(readWithOffset, double):
+        case return(value):
+            return value
+        case ask(rest):
+            return resume(move rest, 20)
+    return answer == 42 and forwarded == 42 and explicit == 42 and adapted == 42
+
+def main():
+    if not check():
+        return 1

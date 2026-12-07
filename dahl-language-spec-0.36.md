@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.35**
+**Draft specification 0.36**
 
 ## 1. Purpose and scope
 
@@ -763,13 +763,13 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.35 draft
+## 11. Advanced language features in the 0.36 draft
 
 This section specifies the implemented advanced features in this draft.
 
 ### Effect rows
 
-An explicitly declared `effects E` parameter can appear after type parameters in a function's generic list. A braced `uses` row contains built-in labels and row tails such as `..E`. The union is unordered and idempotent. `uses {}` is empty. An unbraced `uses io, blocking` retains its existing meaning. A function with effect parameters declares its bound explicitly.
+An explicitly declared `effects E` parameter can appear after type parameters in a function's generic list. A braced `uses` row accepts built-in labels, visible effect families, and row tails such as `..E`. Aliases of the same family share one canonical identity. The union is unordered and idempotent. `uses {}` is empty. An unbraced `uses io, blocking` retains its existing meaning. A function with effect parameters declares its bound explicitly.
 
 ```dahl
 def apply<T: copy, U: copy, effects E>(
@@ -778,11 +778,13 @@ def apply<T: copy, U: copy, effects E>(
     return transform(value)
 ```
 
-The compiler infers a row from the effects of a callback passed to the function. Callback types that share a parameter contribute to the same row. The bound of a call with an effect-free callback can be empty. A callback whose effects exceed an expected closed row is rejected. For a callback row with multiple unresolved tails, specify the effect arguments explicitly, as in `apply<i32, i32, effects {}>(21, twice)`. `where E within {io}` adds a closed upper bound. `where E excludes {blocking}` removes a set of permitted labels. Join constraints using `and`. Instantiation and effect checking add no runtime row representation.
+The compiler infers a row from the effects of a callback passed to the function. Callback types that share a parameter contribute to the same row. The bound of a call with an effect-free callback can be empty. A callback whose effects exceed an expected closed row is rejected. For a callback row with multiple unresolved tails, specify the effect arguments explicitly, as in `apply<i32, i32, effects {}>(21, twice)`. `where E within {io}` adds a closed upper bound. `where E excludes {blocking}` removes a set of permitted labels. Both bounds also accept visible effect families. Join constraints using `and`. Instantiation and effect checking add no runtime row representation.
+
+A callback can carry a user-defined family whose operations use the argument-free tail-resume path. Generic instantiations forward the same hidden scalar arguments that a named call uses. A statically named function can widen to a callable row with additional tail families through a native adapter. A callable value whose target is already unknown retains its concrete set of user families. Payload operations and resumptions that require a continuation frame use named protected calls in this draft.
 
 ### Effect handlers and one-shot continuations
 
-An effect family contains one to eight operations. Operations accept at most eight typed payloads of integer, Boolean, or unit type. Operation results may be integers, Booleans, or unit. The tail-resume path also accepts argument-free floating-point operations. A synchronous, nongeneric function can declare multiple families in its unbraced `uses` list alongside built-in effects. Effects follow ordinary module visibility and imports. Two aliases for the same declaration refer to the same family. A function's visibility cannot exceed that of an effect in its signature. A `perform` or named call forwarding a family requires a matching enclosing handler or declaration. Entry points, worker entry functions, and callable values cannot expose these operation families. The compiler accepts at most 16 families in one build.
+An effect family contains one to eight operations. Operations accept at most eight typed payloads of integer, Boolean, unit, or owned `string` type. Operation results may be integers, Booleans, unit, or owned strings. The tail-resume path also accepts argument-free floating-point operations. Synchronous functions can declare multiple families alongside built-in effects. Effects follow ordinary module visibility and imports. A function's visibility cannot exceed that of an effect in its signature. A `perform` or call forwarding a family requires a matching enclosing handler or declaration. Entry points and worker entry functions must discharge user-defined effects before returning. The compiler accepts at most 16 families in one build.
 
 ```dahl
 effect Reader:
@@ -802,13 +804,15 @@ pure def fixed() returns i32:
 
 The example returns `50`. Write one clause per operation and one `case return(value):` in any order. Operation clauses bind the payload values in declaration order, then bind the continuation. Every reachable case exit must return the handler's answer type. The normal-return clause can change the protected result type.
 
-`resume(move rest, value)` consumes the continuation and continues the protected computation at the original request. For a unit operation, `resume(move rest)` supplies unit. A deep handler reinstalls itself for later requests. A deep `resume` expression yields the answer produced by the resumed computation and its selected clauses. `handle shallow local` and `handle shallow heap` instead yield the raw protected result after resumption. Their normal-return clause runs when the protected computation finishes without a request. The shallow path accepts at most one statically visible request site.
+`resume(move rest, value)` consumes the continuation and continues the protected computation at the original request. For a unit operation, `resume(move rest)` supplies unit. A deep handler reinstalls itself for later requests. A deep `resume` expression yields the answer produced by the resumed computation and its selected clauses. `handle shallow local` and `handle shallow heap` instead yield the raw protected result after resumption. Their normal-return clause runs when the protected computation finishes without a request. If there are several statically visible request sites, a matching enclosing tail handler or declared tail effect supplies requests made after shallow resumption.
 
 `cancel(move rest)` consumes the continuation and yields unit. Returning before consuming it cancels it implicitly. The checker rejects use after consumption, including consumption in a branch that can reach a second use. A clause can consume its continuation in either of two mutually exclusive branches.
 
 The resumable path supports scalar captures by value, scalar clause bodies, and concrete scalar calls in the protected expression. It accepts `if`, locals, and scalar arithmetic in those calls. A deep `handle heap` also accepts `while` and recursive calls, including mutual recursion. Its dispatcher grows heap storage for protected calls and waiting cases when needed. Recursive suspension and resumption use that storage instead of nesting native calls. Local and shallow handlers require an acyclic, bounded protected call graph.
 
-Clauses can call concrete scalar functions with an empty effect row. The resumable path rejects outward operations in clauses. Active borrows, bulk plans, arena frames, locks, and unfinished worker and task groups prevent suspension. Owned and borrowed operation payloads, suspended owner cleanup, shallow delegation, and forwarding user-defined families through open effect rows remain outside this draft.
+Clauses run outside the matched handler. A clause can perform an argument-free scalar operation supplied by an outer tail handler or declared tail effect. Active borrows, bulk plans, arena frames, locks, and unfinished worker and task groups prevent suspension.
+
+Heap handlers accept immutable owned string locals, owned string operation payloads, and owned string resume values. Use `move` to transfer a bound string. A case owns the string payload it receives. Explicit and implicit cancellation drop any still-owned strings in suspended protected frames from innermost to outermost. Normally leaving a scope or case drops its remaining strings. A heap handler can call a concrete synchronous helper with an effect bound of at most `heap` to create or consume an owned string. The runtime allocates a small owning descriptor when a string enters the handler and moves that descriptor between activations. The protected expression and whole handler still return scalar results. Other owned types, borrowed payloads, general nested resumable delegation, and cleanup through `?` in handler cases remain outside this draft.
 
 The compiler emits native LLVM blocks and explicit saved program counters. `handle local` reserves bounded stack storage without heap allocation. `handle heap` accounts for `heap` and releases its frame after producing an answer. Deep, argument-free handlers with scalar literal or compile-time tail resumptions retain the existing ordinary-call lowering. This path passes scalar substitutions and allocates no continuation frame.
 
@@ -853,7 +857,9 @@ comptime build:
     build.check(verifyDouble)
 ```
 
-In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. Validators can inspect these checked facts and report diagnostics. General typed-body inspection, quotation and rewriting, child workspaces, tool capabilities, and opt-in runtime descriptors remain future work.
+In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. Validators inspect the original checked facts.
+
+`build.replace(target, implementation)` takes two function handles. A validator defined in the selected root module can replace one of that module's synchronous ordinary function bodies with a direct call to a checked implementation. The compiler preserves the target symbol and parameter and result types, checks that its effect bound stays valid, and rechecks the totality of replacements used as fused or pooled kernels. It rejects duplicate replacements, forwarding cycles, and edits to bodies used by the compile-time evaluator or a resumable frame. General typed-body inspection and quotation, arbitrary body rewrites, child workspaces, tool capabilities, and opt-in runtime descriptors remain future work.
 
 ### Mode annotations
 
@@ -874,7 +880,7 @@ def clearFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSli
     return move buffer
 ```
 
-A `mode A: access` binds a readable or write-only concrete mutable slice. The body checks against write-only access. If a result shares the mode, it must transfer the bound input directly. A direct call preserves the input's readability on that result. These modes add no runtime argument or wrapper. Other parameterized axes and richer mode-flow inference remain future work.
+A `mode A: access` binds a readable or write-only concrete mutable slice. The body checks against write-only access. A `mode M: multiplicity` binds a concrete callable, which the body may invoke at most once. If a result shares either mode, it must transfer the bound input directly. A direct call preserves the input's readability or callable reuse on that result. These modes add no runtime argument or wrapper. Other parameterized axes and richer mode-flow inference remain future work.
 
 ### Bulk slice operations
 
@@ -895,6 +901,10 @@ Map, zip and prefix fold require equal lengths. `filterInto` requires capacity f
 `par.filterIntoOn(pool, input, move output, predicate, grain, move mask, move counts)` returns the number of elements retained. Output capacity must be at least the input length. Supply a mutable `u8` mask with one byte per input element and a mutable `usize` count slice with one entry per chunk. For nonempty input the chunk count is the smaller of the worker count and `max(1, input.len() / grain)`. A nonempty filter batch requires 40 bytes per job slot. It validates all capacities before starting. Workers evaluate the predicate once per element and count each chunk's matches. Ordered chunk offsets give the copy jobs disjoint output ranges. The result preserves input order and leaves the unused output tail intact. The operation uses existing workers and caller-provided scratch, with no per-batch allocation.
 
 `par.reduceOn(pool, input, monoid, grain, move scratch)` and `par.scanIntoOn(pool, input, move output, monoid, grain, move scratch)` accept the certified unsigned or affine monoids. Supply one `usize` scratch entry per chunk and at least 48 bytes per job slot for nonempty work. Each chunk computes ordered prefixes or a subtotal. For a scan, the compiler's runtime combines the subtotals in input order and applies the resulting prefix to each disjoint chunk. Empty reductions return the identity. Empty scans leave the output untouched. Both operations contribute `threads` and `mutation` and reuse the caller's pool and scratch.
+
+`par.gatherIntoOn(pool, input, indexes, move output, grain)` validates lengths and every index before submitting a copy job. Repeated gather indexes are allowed. `par.scatterIntoOn(pool, values, indexes, move output, grain, move scratch)` uses the same `result<unit, parError>` preflight as serial scatter. Only valid, distinct destinations can reach dispatch. Both operations reuse the existing pool and need 40 bytes per job slot for nonempty work.
+
+`par.scratchNeeded(filter, length, workers, grain)` returns `result<(usize, usize), parError>` with byte size and alignment. It includes the filter mask padded to alignment 8 and one eight-byte count per chunk. With `reduce` or `scan`, it includes only the chunk entries. Empty input requires zero bytes. Invalid worker or grain counts and unrepresentable sizes return `parError.scratch`. The pooled operations still take separate typed scratch slices.
 
 Use `par.input`, `par.map`, and `par.zipMap` inline or bind them to immutable locals. Compose or reuse a named plan with `par.writeInto` or `par.reducePlan`. Its input loans remain live for the binding's scope. A plan stays inside the declaring function and cannot cross suspension. The compiler validates reachable shapes before execution and evaluates a shared node once per element per traversal, without intermediate arrays. Plans and pool maps currently certify named single-return scalar kernels using wrapping operations, comparisons, and Boolean logic. Additional pooled operators, last-use loan shortening, and a general totality proof remain future work.
 

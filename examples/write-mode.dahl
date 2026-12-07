@@ -12,6 +12,20 @@ def writeFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSli
     buffer[0] = 27
     return move buffer
 
+pure def forwardCallable<mode M: multiplicity>(
+    callback: (def(u32) returns u32) @ M
+) returns (def(u32) returns u32) @ M:
+    return move callback
+
+pure def twice(value: u32) returns u32:
+    return wrappingAdd(value, value)
+
+pure def checkMultiplicity() returns bool:
+    local many = forwardCallable(twice)
+    local one: (def(u32) returns u32) @ once = twice
+    local forwarded = forwardCallable(move one)
+    return many(21) == 42 and many(1) == 2 and forwarded(21) == 42
+
 def check() returns result<bool, allocError>:
     local mutable storage = array.tryFilled(heap, 3, 0u32)?
     scope:
@@ -30,6 +44,8 @@ def check() returns result<bool, allocError>:
     return result.ok(storage[0] == 27 and storage[1] == 27 and storage[2] == 27 and view == globalText())
 
 def main():
+    if not checkMultiplicity():
+        return 3
     match check():
         case result.ok(valid):
             if not valid:

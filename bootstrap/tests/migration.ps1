@@ -59,6 +59,7 @@ $examples = [ordered]@{
     'formatted-strings' = 'bootstrap/examples/formatted-strings.dahl'
     'error-handling' = 'examples/error-handling.dahl'
     'effect-rows' = 'examples/effect-rows.dahl'
+    'nominal-effect-rows' = 'examples/nominal-effect-rows.dahl'
     'effect-handlers' = 'examples/effect-handlers.dahl'
     reflection = 'examples/reflection.dahl'
     parallel = 'examples/parallel.dahl'
@@ -68,6 +69,8 @@ $examples = [ordered]@{
     'nested-handlers' = 'examples/nested-handlers.dahl'
     continuations = 'examples/continuations.dahl'
     'recursive-handlers' = 'examples/recursive-handlers.dahl'
+    'shallow-delegation' = 'examples/shallow-delegation.dahl'
+    'owned-handler-payload' = 'examples/owned-handler-payload.dahl'
     'build-validation' = 'examples/build-validation.dahl'
     'build-fixture' = 'bootstrap/tests/build-fixture/main.dahl'
     'effect-aliases' = 'examples/effect-aliases'
@@ -76,6 +79,7 @@ $examples = [ordered]@{
     'parallel-pool' = 'examples/parallel-pool.dahl'
     'parallel-fusion' = 'examples/parallel-fusion.dahl'
     'parallel-prefixes' = 'examples/parallel-prefixes.dahl'
+    'parallel-indexed' = 'examples/parallel-indexed.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {
@@ -85,7 +89,7 @@ foreach ($optimization in 0, 2) {
         if ($example -eq 'hello' -and $output -cne 'Health: 70') { throw "Unexpected hello output. $output" }
         if ($example -eq 'error-handling' -and ($output -join '|') -cne 'Doubled port: 16160|Invalid port') { throw "Unexpected error handling example output. $output" }
         $allowedImports = @('KERNEL32.DLL')
-        if ($example -in 'continuations', 'recursive-handlers') { $allowedImports += 'KERNELBASE.DLL' }
+        if ($example -in 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload') { $allowedImports += 'KERNELBASE.DLL' }
         $imports = Assert-WindowsImports $path $allowedImports
         Write-Output "Ran $example at -O$optimization with PE imports $imports"
     }
@@ -105,7 +109,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes') {
+    foreach ($example in 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -252,7 +256,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes', 'owned-handler-payload', 'parallel-indexed') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii
@@ -261,7 +265,7 @@ foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'form
     $source = $examples[$example]
     if ($example -eq 'result-cleanup') { $source = 'bootstrap/tests/error-handling.dahl' }
     $allowedImports = @('KERNEL32.DLL')
-    if ($example -in 'continuations', 'recursive-handlers') { $allowedImports += 'KERNELBASE.DLL' }
+    if ($example -in 'continuations', 'recursive-handlers', 'owned-handler-payload') { $allowedImports += 'KERNELBASE.DLL' }
     foreach ($optimization in 0, 2) {
         $path = Join-Path $audit "$example-O$optimization.exe"
         $null = Invoke-Checked $auditCompiler @('build', (Join-Path $root $source), '--opt', $optimization, '-o', $path)

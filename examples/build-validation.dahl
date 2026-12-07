@@ -4,6 +4,9 @@ pure def add(first: u32, second: u32) returns u32:
 def calculate(value):
     return add(7u32, value)
 
+pure def optimizedCalculate(value: u32) returns u32:
+    return add(8u32, value)
+
 comptime def verifySignature():
     local target = meta.function<calculate>()
     meta.require(target.arity() == 1, "calculate must accept one argument")
@@ -11,6 +14,7 @@ comptime def verifySignature():
     meta.require(target.result() == meta.type<u32>(), "calculate must return u32")
     meta.require(target.isPure(), "calculate must remain pure")
     meta.require(target.directCallCount() == 1, "calculate must have one direct dependency")
+    build.replace(target, meta.function<optimizedCalculate>())
 
 comptime def verifyEntry():
     meta.require(meta.function<main>().result() == meta.type<i32>(), "main must return an exit status")
@@ -20,5 +24,5 @@ comptime build:
     build.check(verifyEntry)
 
 def main():
-    if calculate(35u32) != 42:
+    if calculate(34u32) != 42:
         return 1
