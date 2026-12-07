@@ -1,3 +1,12 @@
 module vector
 export import root.vector.vec2
 export import root.vector.horizontal
+
+comptime def axisMetadata(info: meta.Type) returns meta.Declarations:
+    local count = meta.code.constant("AxisCount", info.fields().len())
+    local getter = meta.code.getter("axisValue", info, 0)
+    return meta.code.exported(meta.code.concat(count, getter))
+
+@derive(axisMetadata)
+export record Axis:
+    export value: u32

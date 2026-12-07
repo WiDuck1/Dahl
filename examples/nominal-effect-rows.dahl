@@ -38,6 +38,16 @@ def together<effects E>(
 pure def double(value: i32) returns i32:
     return wrappingAdd(value, value)
 
+comptime def verifyRows():
+    local read = meta.function<readWithOffset>()
+    local tracked = meta.function<withReader>()
+    meta.require(read.uses<Reader>() and not read.uses<Limit>(), "look up a nominal label in the effective row")
+    meta.require(tracked.uses<Limit>() and not tracked.uses<Reader>(), "the handler removes Reader from the exposed row")
+    meta.require(not read.uses<io>(), "built-in labels use the same query")
+
+comptime build:
+    build.check(verifyRows)
+
 def withReader() returns i32 uses {Limit}:
     return handle local Reader in combine(4, readWithOffset, clamp):
         case ask(rest):

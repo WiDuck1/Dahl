@@ -758,5 +758,35 @@
     "name": "workspace_without_bundle",
     "source": "comptime build:\n    build.workspace(\"example\", \"child\")\ndef main():\n    pass\n",
     "diagnostic": "build.workspace requires an explicit bundle.toml"
+  },
+  {
+    "name": "comptime_zero_range_step",
+    "source": "comptime def count(step: i32) returns i32:\n    for index in (0, 0, step):\n        return index\n    return 0\nconstant Count: i32 = comptime(count(0))\n",
+    "diagnostic": "compile-time range step cannot be zero"
+  },
+  {
+    "name": "stack_tree_requires_totality",
+    "source": "pure def combine(first: u32, second: u32) returns u32:\n    return first + second\npure def sum(values: slice<u32>) returns u32:\n    return par.treeReduce(values, 0u32, combine)\n",
+    "diagnostic": "treeReduce without scratch requires a named, total scalar kernel"
+  },
+  {
+    "name": "module_metadata_before_check",
+    "source": "constant Functions: usize = comptime(meta.module().functionCount())\n",
+    "diagnostic": "module and bundle metadata requires a post-check build validator"
+  },
+  {
+    "name": "module_metadata_bad_index",
+    "source": "def main():\n    pass\ncomptime def check():\n    local function = meta.module().functionAt(2)\ncomptime build:\n    build.check(check)\n",
+    "diagnostic": "compile-time metadata index is out of bounds"
+  },
+  {
+    "name": "generated_batch_name_collision",
+    "source": "emit meta.code.concat(meta.code.constant(\"Generated\", 1), meta.code.constant(\"Generated\", 2))\n",
+    "diagnostic": "duplicate or reserved module name"
+  },
+  {
+    "name": "generated_export_private_type",
+    "source": "record Hidden:\n    value: u32\nemit meta.code.exported(meta.code.getter(\"valueOfHidden\", meta.type<Hidden>(), 0))\n",
+    "diagnostic": "an exported generated getter requires an exported nongeneric record"
   }
 ]

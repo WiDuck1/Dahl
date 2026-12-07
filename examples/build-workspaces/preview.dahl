@@ -6,6 +6,7 @@ comptime def verifyPreview():
 
 comptime build:
     build.check(verifyPreview)
+    build.workspace("inspect-check", "inspect")
 
 def main():
     if score() != 7:

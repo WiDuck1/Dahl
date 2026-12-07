@@ -1,0 +1,35 @@
+pure def difference(left: u32, right: u32) returns u32:
+    return wrappingSub(left, right)
+
+pure def fixedTotal(values: slice<u32>) returns u32:
+    return par.treeReduce(values, 123u32, difference)
+
+pure def randomNext(seed: u32) returns u32:
+    return wrappingAdd(wrappingMul(seed, 1664525u32), 1013904223u32)
+
+def verify() returns result<bool, allocError>:
+    local mutable workers = pool.new(heap, 4, 4, 24)
+    local mutable first = array.tryFilled(heap, 17, 0u32)?
+    local mutable second = array.tryFilled(heap, 9, 0u32)?
+    local mutable seed = 117081u32
+    for trial in (0usize, 10000usize):
+        local length = trial - trial / 34usize * 34usize
+        local grain = trial - trial / 7usize * 7usize + 1usize
+        local mutable input = array.tryFilled(heap, length, 0u32)?
+        for index in (0usize, length):
+            seed = randomNext(seed)
+            input[index] = seed
+        local stack = fixedTotal(input.asSlice())
+        local scratch = par.treeReduce(input.asSlice(), 123u32, difference, first.asMutableSlice())
+        local pooled = par.treeReduceOn(borrow mutable workers, input.asSlice(), 123u32, difference, grain, first.asMutableSlice(), second.asMutableSlice())
+        if stack != scratch or stack != pooled:
+            return result.ok(false)
+    return result.ok(true)
+
+def main():
+    match verify():
+        case result.ok(valid):
+            if not valid:
+                return 1
+        case result.err(error):
+            return 2

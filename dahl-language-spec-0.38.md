@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.37**
+**Draft specification 0.38**
 
 ## 1. Purpose and scope
 
@@ -763,7 +763,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.37 draft
+## 11. Advanced language features in the 0.38 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -820,7 +820,9 @@ The compiler emits native LLVM blocks and explicit saved program counters. `hand
 
 ### Compile-time execution, generation, and metadata
 
-`comptime(expression)` evaluates a typed expression in the compiler and can embed an integer, `bool`, or `unit` result. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these scalar types. The evaluator supports calls and recursion, lexical locals and assignment, `if` and `while`, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and division by zero during evaluation also produce compile errors.
+`comptime(expression)` evaluates a typed expression in the compiler and can embed an integer, `bool`, or `unit` result. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these scalar types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, integer `for` ranges, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and division by zero during evaluation also produce compile errors.
+
+`for index in (start, stop, step):` evaluates the bounds and step once, from left to right, and binds an immutable integer for the block. As at runtime, the stop is exclusive, the omitted step is one, and signed negative steps count down. A zero step is a compile error, even if the range is empty. Advancing past the integer type's limit ends the range. Compile-time ranges in this draft accept an integer binding and ordinary body statements. Array iteration and loop-control statements `break` and `continue` remain unavailable in the evaluator.
 
 At module level, `comptime(expression)` must yield `unit`. `meta.require(condition, "message")` checks a compile-time assertion. In runtime function bodies, `comptime if condition:` selects an indented body before type checking it. An optional `else:` supplies the other body. The discarded block is skipped. Generic functions may declare explicitly supplied integer or Boolean parameters such as `const Limit: u32`. Place type parameters first, then constant parameters, then effect parameters. A const-generic function has a complete value signature. Its body is checked at specialization, and each const argument is a scalar literal or a compatible compile-time expression.
 
@@ -842,6 +844,8 @@ emit meta.code.constant("ActorBytes", meta.type<Actor>().size())
 
 Derives on concrete records and enums run in declaration order, then module-level compile-time actions run in source order. `meta.code.constant` makes one module-local typed constant from a literal identifier and a reifiable scalar. `meta.code.getter(name, type, index)` makes one module-local pure function over a shared reference to a concrete record. The zero-based index selects a visible numeric or Boolean field, and that field determines the function's result type. `emit` or a derive inserts the typed declaration subject to ordinary name-collision rules.
 
+`meta.code.concat(first, second)` combines two immutable `meta.Declarations` batches and inserts their declarations left to right. `meta.code.exported(batch)` requests public visibility for each declaration in a batch. An exported generated getter requires an exported nongeneric record defined in the emitting module. Module imports can refer to generated exports when their declarations are available in the required phase. Declaration batches can nest up to 64 levels and share the existing generated-declaration quota.
+
 ### Build validation
 
 The selected executable or library entry module may contain one `comptime build:` block. After declaration generation and constant checks, this block registers post-check validators by calling `build.check(functionName)`. A validator is a concrete, zero-argument `comptime def` that returns `unit`. Registration is limited to the selected module. Blocks in imported modules remain dormant. Validators run in registration order after runtime type, ownership, and effect checking. An assertion failure prevents artifact publication.
@@ -861,9 +865,13 @@ comptime build:
 
 In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. `body()` gives that module a read-only `meta.Body` snapshot for an ordinary concrete pure function supported by the scalar evaluator. The snapshot exposes `nodeCount()`, `nodeTypeAt(index)`, `opcodeAt(index)`, and `calleeAt(index)`. Indices are zero-based, and `calleeAt` requires a named call node. Opcodes describe scalar evaluator instructions and are specific to this draft. For example, literal, local read, named call, and return have opcodes 1, 3, 8, and 9 respectively. Validators inspect the original checked facts before any edit is applied.
 
+`isExported()` checks a function declaration's visibility. `uses<Label>()` tests its effective effect row for a built-in effect or a visible nominal effect family. Aliases resolve to the same family. `meta.module()` yields the current module and `meta.module<name>()` resolves a visible module or dependency library through its ordinary source spelling. Both yield an opaque `meta.Module` handle. `functionCount()` and `functionAt(index)` enumerate visible concrete runtime definitions in source order with generated definitions appended in generation order. Re-exported functions are accessible by name and are not included as new definitions. In the declaring module, `importCount()` and `importAt(index)` enumerate imports that refer to modules in source order.
+
+`module.bundle()` yields its canonical `meta.Bundle` handle. `hasLibrary()` reports whether a library module is available for this build, and `library()` returns that module or issues a compile error. Within the declaring bundle, `dependencyCount()` and `dependencyAt(index)` enumerate direct dependencies in manifest order. Module and bundle handles can be compared for canonical identity. Graph queries run only during post-check validation and use zero-based indices.
+
 `build.replace(target, implementation)` takes two function handles. A validator defined in the selected root module can replace one of that module's synchronous ordinary function bodies with a direct call to a checked implementation. `build.rewrite(target, implementation)` instead installs the handwritten implementation body and its lexical parameter names under the target's original signature. Both rewrite bodies must belong to the selected root module. The compiler rechecks changed bodies, any new specializations, and their effects after validation. Both edits preserve the target symbol and types and require the target's effect bound and kernel-totality guarantees to hold. The validator rejects duplicate edits, replacement cycles, and edits to bodies used by compile-time evaluation or a resumable frame. General typed quotation and splicing, tool capabilities, and opt-in runtime descriptors remain future work.
 
-Inside the selected root module's `comptime build` block, `build.workspace("preview-check", "preview")` registers an isolated check of another executable declared in the same explicit `bundle.toml`. Both arguments are literals. After the parent validators pass, the compiler checks each child in registration order with a fresh module graph, symbol table, and compile-time state. The child's own validators run in that workspace. The parent publishes an artifact only if every child succeeds. Children are check-only, and their diagnostics include the registered label. The root can register up to 16 children with unique names and targets. Children cannot register workspaces of their own or refer back to the parent target.
+Inside the selected root module's `comptime build` block, `build.workspace("preview-check", "preview")` registers an isolated check of another executable declared in the same explicit `bundle.toml`. Both arguments are literals. After the parent validators pass, the compiler checks each child in registration order with a fresh module graph, symbol table, and compile-time state. Children can register further checks. The compiler rejects an attempt to select any active ancestor target. Each workspace can register up to 16 children with unique names and targets. One root build can run at most 64 child checks and nest up to eight levels below the root. Children are check-only. Diagnostics include the slash-separated workspace path, and a failure preserves the prior root artifact.
 
 ### Mode annotations
 
@@ -896,7 +904,9 @@ Map, zip and prefix fold require equal lengths. `filterInto` requires capacity f
 
 `par.affineU32()` composes affine maps represented by `(u32, u32)` pairs. Combining `(a, b)` then `(c, d)` yields `(c * a, c * b + d)` with wrapping arithmetic, starting from the identity `(1, 0)`. The combination is associative and preserves operand order.
 
-`par.treeReduce(input, identity, combine, move scratch)` combines adjacent pairs left to right at each level, carries an odd trailing element, and repeats until one value remains. Empty input yields the identity. For input of two or more elements, scratch needs capacity for the first level rounded up. `par.segmentedScanInto(input, offsets, move output, monoid)` performs an inclusive scan per segment, including empty segments. The offsets must start at zero, be nondecreasing, and end at the input length. It checks offsets and lengths before writing.
+`par.treeReduce(input, identity, combine, move scratch)` combines adjacent pairs left to right at each level, carries an odd trailing element, and repeats until one value remains. Empty input yields the identity. For input of two or more elements, supply readable scratch for the first level rounded up. `par.treeReduce(input, identity, combine)` accepts a named, provably total scalar kernel and computes the same grouping with a depth-first traversal. The depth-first form performs linear work, uses logarithmic stack depth, and requires no scratch, heap allocation, worker threads, or mutation effect of its own. The scratch form preserves level-by-level call order for a callback that might trap or diverge.
+
+`par.segmentedScanInto(input, offsets, move output, monoid)` performs an inclusive scan per segment, including empty segments. The offsets must start at zero, be nondecreasing, and end at the input length. It checks offsets and lengths before writing.
 
 `par.scatterInto(values, indexes, move destination, move scratch)` returns `result<unit, parError>`. Scratch is a `u8` slice with space for one marker per destination element. The operation validates equal input lengths, scratch capacity, and valid distinct indexes before writing the destination. Errors are `parError.length`, `parError.scratch`, `parError.bounds`, or `parError.duplicate`. A failed operation preserves the destination. Scratch contents are temporary.
 

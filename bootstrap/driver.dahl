@@ -58,7 +58,12 @@ constant paths: usize = 128
 constant pathCount: usize = 136
 constant diagnosticKind: usize = 144
 constant workspaceName: usize = 152
-constant stateSize: usize = 160
+constant workspaceParent: usize = 160
+constant workspaceSource: usize = 168
+constant workspaceBudget: usize = 176
+constant stateSize: usize = 184
+constant workspaceDepthLimit: usize = 8
+constant workspaceCheckLimit: usize = 64
 constant objectCacheMagic: usize = 3696136833669847364
 constant cacheLimit: usize = 33554432
 constant llvmAssembly: i32 = 0
@@ -252,14 +257,19 @@ def path(id: i32) returns pointer:
         fatal("invalid source path handle")
     return at(ptr(state(), paths), rawUsize(id) * pathStride)
 
+def workspacePath(errors: pointer, context: pointer):
+    local parent = ptr(context, workspaceParent)
+    if parent != nil() and ptr(parent, workspaceName) != nil():
+        workspacePath(errors, parent)
+        message(errors, "/")
+    local name = ptr(context, workspaceName)
+    local shown = send(errors, name, length(name))
+
 def workspaceDiagnostic(errors: pointer):
     local context = state()
-    if context == nil():
-        return
-    local workspace = ptr(context, workspaceName)
-    if workspace != nil():
+    if context != nil() and ptr(context, workspaceName) != nil():
         message(errors, "[workspace ")
-        local shown = send(errors, workspace, length(workspace))
+        workspacePath(errors, context)
         message(errors, "] ")
 
 def beginDiagnostic(position: i32, severity: i32):
@@ -579,23 +589,53 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         local written = dahl_boot_write(name, length(name))
         return 0
     if operation == 23:
-        return rawI32(ptr(context, workspaceName) != nil())
+        return workspaceEligibility(path(a))
     if operation == 24:
         return checkWorkspace(a, b, c)
+    if operation == 25:
+        setPtr(context, workspaceSource, path(a))
+        return 0
     fatal("unknown filesystem primitive")
     return -1
 
+def workspaceEligibility(source: pointer) returns i32:
+    local mutable ancestor = state()
+    local mutable depth = 0usize
+    local size = length(source)
+    while true:
+        local selected = ptr(ancestor, workspaceSource)
+        if selected != nil() and length(selected) == size and sameBytesFolded(source, selected, size):
+            return 1
+        local parent = ptr(ancestor, workspaceParent)
+        if parent == nil():
+            break
+        depth = depth + 1
+        ancestor = parent
+    if depth >= workspaceDepthLimit:
+        return 2
+    if number(ancestor, workspaceBudget) >= workspaceCheckLimit:
+        return 3
+    return 0
+
 def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
     local parent = state()
-    if ptr(parent, workspaceName) != nil() or not validSpan(nameStart, nameLength) or nameLength < 1 or nameLength > 63:
+    if not validSpan(nameStart, nameLength) or nameLength < 1 or nameLength > 63:
         fatal("invalid child workspace request")
     local source = path(sourceId)
+    local eligible = workspaceEligibility(source)
+    if eligible != 0:
+        return eligible
+    local mutable outer = parent
+    while ptr(outer, workspaceParent) != nil():
+        outer = ptr(outer, workspaceParent)
+    setNumber(outer, workspaceBudget, number(outer, workspaceBudget) + 1)
     local root = path(rawI32(number(parent, inputRoot)))
     local label = rawStack(64)
     local copied = memcpy(label, at(ptr(parent, sourcePtr), rawUsize(nameStart)), rawUsize(nameLength))
     rawStore(at(label, rawUsize(nameLength)), 0u8)
     local child = allocate(stateSize)
     setPtr(child, workspaceName, label)
+    setPtr(child, workspaceParent, parent)
     setPtr(child, sourceName, source)
     setPtr(child, outputMemory, allocate(initialIRBytes))
     setNumber(child, outputCapacity, initialIRBytes)
@@ -609,7 +649,9 @@ def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
     release(ptr(child, paths))
     release(ptr(child, outputMemory))
     release(child)
-    return result
+    if result != 0:
+        return 4
+    return 0
 
 def tempNextTo(dest: pointer, slot: usize) returns pointer:
     local absolute = rawStack(260)

@@ -1,8 +1,33 @@
 import math.vec2
 import math.horizontal
+import math.Axis
+import math.AxisCount
+import math.axisValue
 import scenery.wind as weather
+import scenery.wind as windAlias
+
+comptime def verifyImports():
+    local entry = meta.module()
+    local wind = meta.module<weather>()
+    local dependency = meta.module<math>()
+    meta.require(entry == meta.module<root>(), "both queries must refer to the entry module")
+    meta.require(wind == meta.module<windAlias>(), "aliases must preserve canonical module identity")
+    meta.require(entry.importCount() == 2, "only module imports appear in the import list")
+    meta.require(entry.importAt(0) == wind and entry.importAt(1) == wind, "module imports must be listed in source order")
+    meta.require(wind.functionCount() == 1, "only visible functions may be enumerated")
+    meta.require(wind.functionAt(0) == meta.function<weather.speed>(), "function identities must agree")
+    meta.require(wind.functionAt(0).isExported(), "weather.speed must be exported")
+    meta.require(entry.bundle().dependencyCount() == 1, "the entry bundle must declare math")
+    meta.require(entry.bundle().dependencyAt(0) == dependency.bundle(), "the declared dependency must retain its identity")
+    meta.require(dependency.bundle().hasLibrary() and dependency.bundle().library() == dependency, "the library root must retain its identity")
+
+comptime build:
+    build.check(verifyImports)
 
 def main():
     local wind: vec2 = horizontal(weather.speed())
     if wind.x <= 0.0:
         return 1
+    local axis = Axis { value = 42 }
+    if AxisCount != 1 or axisValue(borrow axis) != 42:
+        return 2

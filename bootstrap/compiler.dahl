@@ -45,6 +45,8 @@ constant tyMetaDeclarations: i32 = 22
 constant tyBulkPlan: i32 = 23
 constant tyMetaFunction: i32 = 24
 constant tyMetaBody: i32 = 25
+constant tyMetaModule: i32 = 26
+constant tyMetaBundle: i32 = 27
 constant kindLane: i32 = 0
 constant startLane: i32 = 1
 constant lengthLane: i32 = 2
@@ -320,7 +322,10 @@ constant bodySnapshotStartLane: i32 = 272
 constant bodySnapshotEndLane: i32 = 273
 constant regionTextIndexLane: i32 = 274
 constant regionTextTokenLane: i32 = 275
-constant tableStride: i32 = 276
+constant fnStackTreeLane: i32 = 276
+constant compileBatchFirstLane: i32 = 277
+constant compileBatchSecondLane: i32 = 278
+constant tableStride: i32 = 279
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -426,6 +431,7 @@ constant workspacesKey: i32 = 102
 constant pooledSegmentsKey: i32 = 103
 constant pooledTreeKey: i32 = 104
 constant regionTextsKey: i32 = 105
+constant stackTreeKey: i32 = 106
 constant buildDiscover: i32 = 1
 constant buildValidate: i32 = 2
 constant kindRecord: i32 = 1
@@ -504,16 +510,32 @@ constant ctMoveOwner: i32 = 28
 constant ctDropOwner: i32 = 29
 constant ctBuildWorkspace: i32 = 30
 constant ctQueryBody: i32 = 31
+constant ctQueryGraph: i32 = 32
+constant ctRangeTest: i32 = 33
+constant ctRangeNext: i32 = 34
+constant ctMakeBatch: i32 = 35
+constant ctMakeExport: i32 = 36
 constant metaFnArity: i32 = 1
 constant metaFnParameter: i32 = 2
 constant metaFnResult: i32 = 3
 constant metaFnPure: i32 = 4
 constant metaFnCalls: i32 = 5
 constant metaFnBody: i32 = 6
+constant metaFnExported: i32 = 7
+constant metaFnEffect: i32 = 8
 constant metaBodyCount: i32 = 1
 constant metaBodyType: i32 = 2
 constant metaBodyOpcode: i32 = 3
 constant metaBodyCallee: i32 = 4
+constant metaModuleBundle: i32 = 1
+constant metaModuleFunctionCount: i32 = 2
+constant metaModuleFunction: i32 = 3
+constant metaModuleImportCount: i32 = 4
+constant metaModuleImport: i32 = 5
+constant metaBundleHasLibrary: i32 = 6
+constant metaBundleLibrary: i32 = 7
+constant metaBundleDependencyCount: i32 = 8
+constant metaBundleDependency: i32 = 9
 constant metaFieldType: i32 = 1
 constant metaCaseArity: i32 = 2
 constant metaCasePayload: i32 = 3
@@ -2099,6 +2121,10 @@ def readBaseType() returns i32:
             return tyMetaFunction
         if eat("Body"):
             return tyMetaBody
+        if eat("Module"):
+            return tyMetaModule
+        if eat("Bundle"):
+            return tyMetaBundle
         fail("unknown compile-time metadata type")
     if accept(40):
         return readTupleType()
@@ -3080,7 +3106,6 @@ def headers() returns unit:
         while current() != 0:
             header()
         moduleId = moduleId + 1
-    validateImports()
 
 def write(value: text) returns unit:
     if state(outputKey) != 0:
@@ -5736,11 +5761,22 @@ def bulkTree() returns i32:
     local identity = argumentOf(item)
     expect(44, "expected the tree reduction kernel")
     local kernel = bulkKernel(item, item, item)
+    if accept(41):
+        local fn = cell(kernel, namedCallableLane) - 1
+        if fn < 0 or not totalMapKernel(fn, 2):
+            fail("treeReduce without scratch requires a named, total scalar kernel")
+        if state(inferenceKey) == 0:
+            put(fn, fnKernelUseLane, 1)
+            put(fn, fnStackTreeLane, 1)
+            set(stackTreeKey, 1)
+        local result = stackTreeReduce(input, identity, fn, item)
+        set(loansKey, loans)
+        return result
     expect(44, "treeReduce requires an explicit mutable scratch slice")
     local scratch = bulkSlice(true)
     expect(41, "expected end of treeReduce")
-    if element(valType(scratch)) != item:
-        fail("treeReduce scratch must have the input element type")
+    if element(valType(scratch)) != item or isWriteSlice(valType(scratch)):
+        fail("treeReduce scratch must be readable and have the input element type")
     recordEffect(effMutation)
     local length = extract(input, 1)
     local one = integerConstant(tyUsize, "1")
@@ -5806,6 +5842,38 @@ def bulkTree() returns i32:
     openBlock(finish)
     set(loansKey, loans)
     return loadSlot(output, item)
+
+def stackTreeSymbol(fn: i32):
+    write("@dahl.bulk.stackTree.")
+    number(fn)
+
+def callStackTree(source: i32, size: i32, fn: i32, item: i32) returns i32:
+    local result = valueOf(item)
+    lhs(result)
+    write("call ")
+    irType(item)
+    write(" ")
+    stackTreeSymbol(fn)
+    write("(")
+    typed(source)
+    write(", ")
+    typed(size)
+    write(")\n")
+    return result
+
+def stackTreeReduce(input: i32, identity: i32, fn: i32, item: i32) returns i32:
+    local length = extract(input, 1)
+    local source = extract(input, 0)
+    local result = allocateSlot(item)
+    saveAt(identity, result)
+    local nonempty = fresh()
+    local finish = fresh()
+    when(isEqual(length, "0"), finish, nonempty)
+    openBlock(nonempty)
+    saveAt(callStackTree(source, length, fn, item), result)
+    branch(finish)
+    openBlock(finish)
+    return loadSlot(result, item)
 
 def totalMapKernel(fn: i32, arity: i32) returns bool:
     local begin = cell(fn, fnBodyLane)
@@ -8119,7 +8187,7 @@ def metadataItem(typ: i32, query: i32, requester: i32, first: usize, second: usi
     return 0
 
 def scalarComptime(typ: i32) returns bool:
-    return isInt(typ) or typ == tyBool or typ == tyUnit or typ == tyMetaType or typ == tyMetaDeclarations or typ == tyMetaFunction or typ == tyMetaBody
+    return runtimeComptime(typ) or (typ >= tyMetaType and typ <= tyMetaBundle and typ != tyBulkPlan)
 
 def runtimeComptime(typ: i32) returns bool:
     return isInt(typ) or typ == tyBool or typ == tyUnit
@@ -8160,6 +8228,14 @@ def ctMake(name: i32, typ: i32, value: usize) returns usize:
     put(row, compileHighLane, ctIndex(high))
     set(ctDeclKey, row)
     return ctWord(row)
+
+def ctBatch(first: usize, second: usize) returns usize:
+    # A zero right child marks a request to export the entire left batch.
+    local handle = ctMake(0, tyMetaDeclarations, 0)
+    local row = ctIndex(handle)
+    put(row, compileBatchFirstLane, ctIndex(first))
+    put(row, compileBatchSecondLane, ctIndex(second))
+    return handle
 
 def makeGetter(name: i32, owner: i32, index: usize, requester: i32, site: i32) returns usize:
     if typeKind(owner) != kindRecord or isTuple(owner):
@@ -8257,7 +8333,8 @@ def ctBinding(name: i32) returns i32:
     local mutable row = state(ctBindingsKey)
     while row > 0:
         row = row - 1
-        if same(name, cell(row, ctNameLane)):
+        local binding = cell(row, ctNameLane)
+        if binding >= 0 and same(name, binding):
             return row
     return -1
 
@@ -8449,31 +8526,10 @@ def ctPrefix(hint: i32) returns i32:
             return tyMetaType
         if current() == 46 and atWord(position() + 1, "function"):
             return ctReadFunctionHandle(site)
+        if current() == 46 and atWord(position() + 1, "module"):
+            return ctReadModuleHandle(site)
         if current() == 46 and atWord(position() + 1, "code"):
-            skip()
-            skip()
-            expect(46, "expected a typed code builder")
-            local getter = eat("getter")
-            if not getter and not eat("constant"):
-                fail("expected the constant or getter typed code builder")
-            expect(40, "expected typed code builder arguments")
-            if current() != tkText:
-                fail("a generated declaration name must be a text literal")
-            local name = take()
-            expect(44, "expected a generated declaration argument")
-            if getter:
-                ctType(ctExpression(1, tyMetaType), tyMetaType, site)
-                expect(44, "expected a reflected field index")
-                ctType(ctExpression(1, tyUsize), tyUsize, site)
-                expect(41, "expected end of the getter builder")
-                ctInstructionAt(ctMakeGetter, name, state(moduleKey), site)
-                return tyMetaDeclarations
-            local typ = ctExpression(1, 0)
-            if not runtimeComptime(typ) or typ == tyUnit:
-                fail("a generated constant requires a runtime integer or bool")
-            expect(41, "expected end of the constant builder")
-            ctInstructionAt(ctMakeConstant, name, typ, site)
-            return tyMetaDeclarations
+            return ctReadCodeBuilder(site)
         ctInstructionAt(ctSmall, metadataQuery(), tyUsize, site)
         return tyUsize
     if current() != tkName:
@@ -8528,11 +8584,47 @@ def ctPrefix(hint: i32) returns i32:
     bootFail(cell(name, startLane), "runtime binding is unavailable during compile-time evaluation")
     return tyUnit
 
+def ctReadCodeBuilder(site: i32) returns i32:
+    skip()
+    skip()
+    expect(46, "expected a typed code builder")
+    local builder = readName()
+    expect(40, "expected typed code builder arguments")
+    if atWord(builder, "concat"):
+        ctType(ctExpression(1, tyMetaDeclarations), tyMetaDeclarations, site)
+        expect(44, "expected a second declaration batch")
+        ctType(ctExpression(1, tyMetaDeclarations), tyMetaDeclarations, site)
+        ctInstructionAt(ctMakeBatch, 0, 0, site)
+    elseif atWord(builder, "exported"):
+        ctType(ctExpression(1, tyMetaDeclarations), tyMetaDeclarations, site)
+        ctInstructionAt(ctMakeExport, 0, 0, site)
+    else:
+        if current() != tkText:
+            fail("a generated declaration name must be a text literal")
+        local name = take()
+        expect(44, "expected a generated declaration argument")
+        if atWord(builder, "getter"):
+            ctType(ctExpression(1, tyMetaType), tyMetaType, site)
+            expect(44, "expected a reflected field index")
+            ctType(ctExpression(1, tyUsize), tyUsize, site)
+            ctInstructionAt(ctMakeGetter, name, state(moduleKey), site)
+        elseif atWord(builder, "constant"):
+            local typ = ctExpression(1, 0)
+            if not runtimeComptime(typ) or typ == tyUnit:
+                fail("a generated constant requires a runtime integer or bool")
+            ctInstructionAt(ctMakeConstant, name, typ, site)
+        else:
+            bootFail(cell(builder, startLane), "unknown typed code builder")
+    expect(41, "expected end of the typed code builder")
+    return tyMetaDeclarations
+
 def ctMetadataMember(typ: i32) returns i32:
     if typ == tyMetaFunction:
         return ctFunctionMember()
     if typ == tyMetaBody:
         return ctBodyMember()
+    if typ == tyMetaModule or typ == tyMetaBundle:
+        return ctGraphMember(typ)
     if typ != tyMetaType:
         fail("metadata queries require a compile-time type handle")
     local name = readName()
@@ -8630,6 +8722,27 @@ def ctReadFunctionHandle(site: i32) returns i32:
     ctInstructionAt(ctSmall, fn, tyMetaFunction, site)
     return tyMetaFunction
 
+def ctReadModuleHandle(site: i32) returns i32:
+    skip()
+    skip()
+    local mutable owner = state(moduleKey)
+    if accept(60):
+        local first = readName()
+        local name = qualifiedName(first)
+        local qualifier = state(lookupModuleKey)
+        owner = -1
+        if name == first:
+            owner = moduleQualifier(qualifier, name)
+        if owner < 0:
+            owner = resolveSymbol(state(moduleKey), qualifier, name, symbolModule)
+        if owner < 0:
+            bootFail(cell(name, startLane), "unknown module in metadata query")
+        expect(62, "expected end of the reflected module name")
+    expect(40, "expected the module query argument list")
+    expect(41, "meta.module takes no value arguments")
+    ctInstructionAt(ctSmall, owner, tyMetaModule, site)
+    return tyMetaModule
+
 def ctFunctionMember() returns i32:
     local name = readName()
     local mutable query = 0
@@ -8650,6 +8763,20 @@ def ctFunctionMember() returns i32:
     elseif atWord(name, "body"):
         query = metaFnBody
         typ = tyMetaBody
+    elseif atWord(name, "isExported"):
+        query = metaFnExported
+        typ = tyBool
+    elseif atWord(name, "uses"):
+        expect(60, "expected a reflected effect label")
+        local mutable label = effectAt(position())
+        if label == 0:
+            label = 512 + readUserEffect()
+        else:
+            skip()
+        expect(62, "expected end of the reflected effect label")
+        query = metaFnEffect
+        typ = tyBool
+        ctInstructionAt(ctSmall, label, tyUsize, name)
     if query == 0:
         bootFail(cell(name, startLane), "unknown function metadata query")
     expect(40, "expected function metadata query arguments")
@@ -8658,6 +8785,98 @@ def ctFunctionMember() returns i32:
     expect(41, "expected end of function metadata query")
     ctInstructionAt(ctQueryFunction, query, state(moduleKey), name)
     return typ
+
+def ctGraphMember(receiver: i32) returns i32:
+    local name = readName()
+    local mutable query = 0
+    local mutable typ = tyUsize
+    if receiver == tyMetaModule:
+        if atWord(name, "bundle"):
+            query = metaModuleBundle
+            typ = tyMetaBundle
+        elseif atWord(name, "functionCount"):
+            query = metaModuleFunctionCount
+        elseif atWord(name, "functionAt"):
+            query = metaModuleFunction
+            typ = tyMetaFunction
+        elseif atWord(name, "importCount"):
+            query = metaModuleImportCount
+        elseif atWord(name, "importAt"):
+            query = metaModuleImport
+            typ = tyMetaModule
+    else:
+        if atWord(name, "hasLibrary"):
+            query = metaBundleHasLibrary
+            typ = tyBool
+        elseif atWord(name, "library"):
+            query = metaBundleLibrary
+            typ = tyMetaModule
+        elseif atWord(name, "dependencyCount"):
+            query = metaBundleDependencyCount
+        elseif atWord(name, "dependencyAt"):
+            query = metaBundleDependency
+            typ = tyMetaBundle
+    if query == 0:
+        bootFail(cell(name, startLane), "unknown module or bundle metadata query")
+    expect(40, "expected metadata query arguments")
+    if graphQueryHasIndex(query):
+        ctType(ctExpression(1, tyUsize), tyUsize, name)
+    expect(41, "expected end of the metadata query")
+    ctInstructionAt(ctQueryGraph, query, state(moduleKey), name)
+    return typ
+
+def graphQueryHasIndex(query: i32) returns bool:
+    return query == metaModuleFunction or query == metaModuleImport or query == metaBundleDependency
+
+def checkedGraphInfo(handle: i32, query: i32, index: usize, requester: i32, site: i32) returns usize:
+    if state(buildPhaseKey) != buildValidate:
+        bootFail(cell(site, startLane), "module and bundle metadata requires a post-check build validator")
+    if query == metaModuleBundle:
+        return ctWord(cell(handle, moduleBundleLane) - 1)
+    if query == metaModuleFunctionCount or query == metaModuleFunction:
+        return moduleFunctionInfo(handle, query == metaModuleFunction, index, requester, site)
+    if query == metaModuleImportCount or query == metaModuleImport:
+        return moduleImportInfo(handle, query == metaModuleImport, index, requester, site)
+    if query == metaBundleHasLibrary or query == metaBundleLibrary:
+        local library = cell(handle, bundleLibraryModuleLane)
+        if query == metaBundleHasLibrary:
+            if library != 0:
+                return 1
+            return 0
+        if library == 0:
+            bootFail(cell(site, startLane), "the reflected bundle has no library module")
+        return ctWord(library - 1)
+    if cell(requester, moduleBundleLane) != handle + 1:
+        bootFail(cell(site, startLane), "dependency metadata is private to its declaring bundle")
+    local count = cell(handle, bundleDependenciesLane)
+    if query == metaBundleDependencyCount:
+        return ctWord(count)
+    return ctWord(cell(handle * 32 + metadataIndex(index, count, site), dependencyBundleLane))
+
+def moduleFunctionInfo(owner: i32, indexed: bool, index: usize, requester: i32, site: i32) returns usize:
+    local mutable count = 0usize
+    for fn in (0, state(fnCountKey)):
+        if cell(fn, fnModuleLane) == owner and fn + 1 != state(timerKey) and cell(fn, fnTemplateLane) == 0 and cell(fn, fnComptimeLane) == 0 and cell(fn, fnExternalLane) == 0 and not genericFunction(fn) and accessible(requester, owner, cell(fn, fnPublicLane)):
+            if indexed and index == count:
+                return ctWord(fn)
+            count = count + 1
+    if indexed:
+        bootFail(cell(site, startLane), "compile-time metadata index is out of bounds")
+    return count
+
+def moduleImportInfo(owner: i32, indexed: bool, index: usize, requester: i32, site: i32) returns usize:
+    if requester != owner:
+        bootFail(cell(site, startLane), "import metadata is private to its declaring module")
+    local mutable count = 0usize
+    for i in (0, cell(owner, moduleImportsLane)):
+        local target = resolveImport(owner, owner * 64 + i, symbolModule)
+        if target >= 0:
+            if indexed and index == count:
+                return ctWord(target)
+            count = count + 1
+    if indexed:
+        bootFail(cell(site, startLane), "compile-time metadata index is out of bounds")
+    return count
 
 def ctBodyMember() returns i32:
     local name = readName()
@@ -8748,6 +8967,20 @@ def checkedFunctionInfo(fn: i32, query: i32, index: usize, requester: i32, site:
         if effective(fn) == 0 and cell(fn, fnUserEffectLane) == 0:
             return 1
         return 0
+    if query == metaFnExported:
+        if cell(fn, fnPublicLane) == visibilityPublic:
+            return 1
+        return 0
+    if query == metaFnEffect:
+        local label = ctIndex(index)
+        local mutable included = false
+        if label > 512:
+            included = hasEffect(cell(fn, fnUserEffectLane), effectFamilyBit(label - 512))
+        else:
+            included = hasEffect(effective(fn), label)
+        if included:
+            return 1
+        return 0
     if query == metaFnBody:
         if requester != cell(fn, fnModuleLane):
             bootFail(cell(site, startLane), "body metadata is private to the defining module")
@@ -8824,7 +9057,7 @@ def ctExpression(minimum: i32, hint: i32) returns i32:
             typ = tyBool
         else:
             local op = cell(site, kindLane)
-            if not isInt(typ) and not ((typ == tyBool or typ == tyMetaType or typ == tyMetaFunction or typ == tyMetaBody) and (op == tkEq or op == tkNe)):
+            if not isInt(typ) and not ((typ == tyBool or typ == tyMetaType or typ == tyMetaFunction or typ == tyMetaBody or typ == tyMetaModule or typ == tyMetaBundle) and (op == tkEq or op == tkNe)):
                 bootFail(cell(site, startLane), "compile-time operator requires matching scalar operands")
             ctType(ctExpression(priority + 1, typ), typ, site)
             ctInstructionAt(ctBinary, op, typ, site)
@@ -8869,6 +9102,36 @@ def ctConditional(site: i32) returns bool:
     put(finish, ctOperandLane, state(ctCodeKey))
     return yesReturns and noReturns
 
+def ctRange(site: i32):
+    if state(regionFamilyKey) != 0:
+        bootFail(cell(site, startLane), "for ranges are unavailable in resumable bodies")
+    local name = readName()
+    if not eat("in"):
+        fail("expected in after the compile-time range binding")
+    expect(40, "expected a compile-time integer range")
+    local mark = state(ctBindingsKey)
+    local typ = ctExpression(1, 0)
+    if not isInt(typ):
+        bootFail(cell(site, startLane), "compile-time range bounds and step must be integers of the same type")
+    ctInstructionAt(ctStore, ctBind(-1, typ, false), typ, site)
+    expect(44, "expected the compile-time range stop")
+    ctType(ctExpression(1, typ), typ, site)
+    ctInstructionAt(ctStore, ctBind(-1, typ, false), typ, site)
+    if accept(44) and current() != 41:
+        ctType(ctExpression(1, typ), typ, site)
+        local trailing = accept(44)
+    else:
+        ctInstructionAt(ctSmall, 1, typ, site)
+    expect(41, "expected end of the compile-time range")
+    ctInstructionAt(ctStore, ctBind(-1, typ, false), typ, site)
+    put(mark, ctNameLane, name)
+    local head = ctInstruction(ctRangeTest, mark, typ, site)
+    local returns = ctBlock()
+    local advance = ctInstruction(ctRangeNext, mark, typ, site)
+    put(advance, ctLiteralTypeLane, head)
+    put(head, ctLiteralTypeLane, state(ctCodeKey))
+    set(ctBindingsKey, mark)
+
 def ctStatement() returns bool:
     local site = position()
     if eat("local"):
@@ -8886,6 +9149,8 @@ def ctStatement() returns bool:
         expect(tkLine, "expected end of the compile-time local")
     elseif eat("if"):
         return ctConditional(site)
+    elseif eat("for"):
+        ctRange(site)
     elseif eat("while"):
         if state(regionFamilyKey) != 0 and state(regionContinuationKey) == 0:
             if state(regionMayGrowKey) == 0:
@@ -9144,7 +9409,7 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32) returns (usi
             stack = stack + 1
         elseif op == ctQueryFunction:
             local mutable index = 0usize
-            if operand == metaFnParameter:
+            if operand == metaFnParameter or operand == metaFnEffect:
                 stack = stack - 1
                 index = memory[stack]
             memory[stack - 1] = checkedFunctionInfo(ctIndex(memory[stack - 1]), operand, index, extra, site)
@@ -9154,11 +9419,43 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32) returns (usi
                 stack = stack - 1
                 index = memory[stack]
             memory[stack - 1] = checkedBodyInfo(ctIndex(memory[stack - 1]), operand, index, extra, site)
+        elseif op == ctQueryGraph:
+            local mutable index = 0usize
+            if graphQueryHasIndex(operand):
+                stack = stack - 1
+                index = memory[stack]
+            memory[stack - 1] = checkedGraphInfo(ctIndex(memory[stack - 1]), operand, index, extra, site)
+        elseif op == ctRangeTest:
+            local slot = base + ctWord(operand)
+            local step = memory[slot + 2]
+            if step == 0:
+                bootFail(cell(site, startLane), "compile-time range step cannot be zero")
+            local mutable comparison = 60
+            if ctNegative(extra, step):
+                comparison = 62
+            if ctComparison(comparison, extra, memory[slot], memory[slot + 1]) == 0:
+                pc = cell(pc, ctLiteralTypeLane) - 1
+        elseif op == ctRangeNext:
+            local slot = base + ctWord(operand)
+            local current = memory[slot]
+            local step = memory[slot + 2]
+            local next = wrappingAdd(current, step)
+            local mutable fits = ctSignedFits(extra, next)
+            if not isSigned(extra):
+                fits = step <= ctMaximum(extra) - current
+            if fits:
+                memory[slot] = next
+                pc = cell(pc, ctLiteralTypeLane) - 1
         elseif op == ctMakeConstant:
             memory[stack - 1] = ctMake(operand, extra, memory[stack - 1])
         elseif op == ctMakeGetter:
             stack = stack - 1
             memory[stack - 1] = makeGetter(operand, ctIndex(memory[stack - 1]), memory[stack], extra, site)
+        elseif op == ctMakeBatch:
+            stack = stack - 1
+            memory[stack - 1] = ctBatch(memory[stack - 1], memory[stack])
+        elseif op == ctMakeExport:
+            memory[stack - 1] = ctBatch(memory[stack - 1], 0)
         elseif op == ctGenerated:
             memory[stack] = ctGeneratedValue(operand)
             stack = stack + 1
@@ -9256,6 +9553,7 @@ def addBuildCheck(fn: i32, requester: i32, site: i32):
 
 def registerBuildChecks():
     local moduleId = state(buildModuleKey)
+    local selected = bootFile(25, cell(moduleId, modulePathLane), 0, 0)
     local site = cell(moduleId, buildBodyLane)
     if site == 0:
         return
@@ -9297,14 +9595,13 @@ def addBuildWorkspace(label: i32, target: i32, requester: i32, site: i32):
     local source = cell(site, startLane)
     if state(buildPhaseKey) != buildDiscover or requester != state(buildModuleKey):
         bootFail(source, "build.workspace can register only in the selected root module's comptime build")
-    if bootFile(23, 0, 0, 0) != 0:
-        bootFail(source, "a child workspace cannot register another workspace")
     local bundleId = state(buildBundleKey)
     if cell(bundleId, bundleManifestLane) == 0:
         bootFail(source, "build.workspace requires an explicit bundle.toml")
     local selected = workspaceTarget(bundleId, target)
     if selected == cell(state(buildModuleKey), modulePathLane):
         bootFail(source, "a child workspace cannot select its parent target")
+    requireWorkspaceEligibility(bootFile(23, selected, 0, 0), site)
     local count = state(workspacesKey)
     if count >= 16:
         bootFail(source, "comptime build exceeds the workspace limit")
@@ -9331,8 +9628,18 @@ def workspaceTarget(bundleId: i32, literal: i32) returns i32:
 def verifyBuildWorkspaces():
     for index in (0, state(workspacesKey)):
         local label = cell(index, workspaceLabelLane)
-        if bootFile(24, cell(index, workspacePathLane), cell(label, startLane) + 1, cell(label, lengthLane) - 2) != 0:
-            bootFail(cell(label, startLane), "child workspace failed")
+        local status = bootFile(24, cell(index, workspacePathLane), cell(label, startLane) + 1, cell(label, lengthLane) - 2)
+        requireWorkspaceEligibility(status, label)
+
+def requireWorkspaceEligibility(status: i32, site: i32):
+    if status == 1:
+        bootFail(cell(site, startLane), "child workspace cycle selects an ancestor target")
+    if status == 2:
+        bootFail(cell(site, startLane), "child workspace nesting exceeds eight levels")
+    if status == 3:
+        bootFail(cell(site, startLane), "build exceeds 64 child workspace checks")
+    if status != 0:
+        bootFail(cell(site, startLane), "child workspace failed")
 
 def replacementFunction(fn: i32) returns bool:
     return cell(fn, fnModeNameLane) == 0 and cell(fn, fnUserEffectLane) == 0 and cell(fn, fnAsyncLane) == 0 and not isEntry(fn)
@@ -9420,8 +9727,22 @@ def ctEmitValue(value: usize, typ: i32) returns i32:
     return emitted
 
 def publishCtDeclaration(declaration: i32):
+    publishCtBatch(declaration, 0, 0)
+
+def publishCtBatch(declaration: i32, visibility: i32, depth: i32):
     if declaration < 1 or declaration > state(ctDeclKey):
         fail("invalid generated declaration")
+    if depth >= 64:
+        fail("generated declaration batch nesting exceeds 64 levels")
+    local first = cell(declaration, compileBatchFirstLane)
+    if first != 0:
+        local second = cell(declaration, compileBatchSecondLane)
+        if second == 0:
+            publishCtBatch(first, visibilityPublic, depth + 1)
+        else:
+            publishCtBatch(first, visibility, depth + 1)
+            publishCtBatch(second, visibility, depth + 1)
+        return
     local spelling = cell(declaration, compileNameLane)
     local start = cell(spelling, startLane) + 1
     local length = cell(spelling, lengthLane) - 2
@@ -9437,25 +9758,30 @@ def publishCtDeclaration(declaration: i32):
     requireFreshName(name)
     set(posKey, resume)
     if cell(declaration, compileGetterTypeLane) != 0:
-        publishGetter(declaration, name)
+        publishGetter(declaration, name, visibility)
         return
     local index = state(constCountKey)
     put(index, constNameLane, name)
     put(index, constModuleLane, state(moduleKey))
     put(index, constTypeLane, cell(declaration, compileTypeLane))
+    put(index, constVisibilityLane, visibility)
     put(index, generatedConstLane, declaration)
     set(constCountKey, index + 1)
 
-def publishGetter(declaration: i32, name: i32):
+def publishGetter(declaration: i32, name: i32, visibility: i32):
     local fn = state(fnCountKey)
     if fn >= 4096:
         fail("too many generated functions")
     local receiver = cell(declaration, compileGetterTypeLane)
+    local source = typeBase(receiver) - nominalBase
+    if visibility == visibilityPublic and (cell(source, typeVisibilityLane) != visibilityPublic or cell(source, typeModuleLane) != state(moduleKey) or typeGenerics(receiver) != 0):
+        bootFail(cell(name, startLane), "an exported generated getter requires an exported nongeneric record in the emitting module")
     put(fn, fnNameLane, name)
     put(fn, fnModuleLane, state(moduleKey))
     put(fn, fnParamsLane, 1)
     put(fn, fnResultLane, cell(declaration, compileTypeLane))
     put(fn, fnEffectsLane, 0)
+    put(fn, fnPublicLane, visibility)
     put(fn, fnInferredLane, 1)
     put(fn, fnGeneratedGetterLane, declaration)
     put(fn * 32, argNameLane, name)
@@ -12733,6 +13059,58 @@ def workerInput() returns i32:
     write("select i1 true, ptr %payload, ptr poison\n")
     return payload
 
+def emitStackTree(fn: i32):
+    entrySetup(fn)
+    local item = cell(fn, fnResultLane)
+    write("define internal ")
+    irType(item)
+    write(" ")
+    stackTreeSymbol(fn)
+    write("(ptr %input, i64 %length) {\n")
+    openBlock(0)
+    local source = valueOf(tyPtr)
+    lhs(source)
+    write("select i1 true, ptr %input, ptr poison\n")
+    local length = valueOf(tyUsize)
+    lhs(length)
+    write("add i64 %length, 0\n")
+    local leaf = fresh()
+    local subtree = fresh()
+    when(isEqual(length, "1"), leaf, subtree)
+    openBlock(leaf)
+    local value = loadPointer(source, item)
+    write("  ret ")
+    typed(value)
+    write("\n")
+    openBlock(subtree)
+    # The left subtree is the largest complete subtree strictly smaller than this one.
+    local one = integerNumber(tyUsize, 1)
+    local below = emitBinary("sub nuw ", length, one, tyUsize)
+    local leadingZeros = valueOf(tyUsize)
+    lhs(leadingZeros)
+    write("call i64 @llvm.ctlz.i64(")
+    typed(below)
+    write(", i1 true)\n")
+    local exponent = emitBinary("sub nuw ", integerNumber(tyUsize, 63), leadingZeros, tyUsize)
+    local leftSize = emitBinary("shl nuw ", one, exponent, tyUsize)
+    local rightSource = itemAddress(item, source, leftSize)
+    local rightSize = emitBinary("sub nuw ", length, leftSize, tyUsize)
+    local left = callStackTree(source, leftSize, fn, item)
+    local right = callStackTree(rightSource, rightSize, fn, item)
+    local result = valueOf(item)
+    lhs(result)
+    write("call ")
+    irType(item)
+    write(" ")
+    irFunction(fn)
+    write("(")
+    typed(left)
+    write(", ")
+    typed(right)
+    write(")\n  ret ")
+    typed(result)
+    write("\n}\n\n")
+
 def emitBulkWorker(fn: i32, kind: i32):
     entrySetup(fn)
     local filtering = kind == 1
@@ -13015,6 +13393,7 @@ export def bootstrapCompile() returns i32:
     verifyModes()
     expandDerives()
     verifyComptimeDeclarations()
+    validateImports()
     verifyConstants()
     registerBuildChecks()
     inferSignatures()
@@ -13027,6 +13406,8 @@ export def bootstrapCompile() returns i32:
     verifyBuildWorkspaces()
     set(outputKey, 1)
     emitRegionTexts()
+    if state(stackTreeKey) != 0:
+        write("declare i64 @llvm.ctlz.i64(i64, i1 immarg)\n")
     if state(bulkWorkerCountKey) != 0:
         write("declare void @dahl_native_par_map(ptr, ptr, ptr, i64, i64, i64, i64, ptr)\n")
         write("declare void @dahl_native_par_zip(ptr, ptr, ptr, ptr, i64, i64, i64, i64, i64, ptr)\n")
@@ -13072,6 +13453,8 @@ export def bootstrapCompile() returns i32:
             emitBulkWorker(fn, 1)
         if cell(fn, fnBulkTreeLane) != 0:
             emitBulkWorker(fn, 2)
+        if cell(fn, fnStackTreeLane) != 0:
+            emitStackTree(fn)
         fn = fn + 1
     for index in (0, state(effectAdaptersKey)):
         emitEffectAdapter(index)

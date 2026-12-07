@@ -83,6 +83,7 @@ $examples = [ordered]@{
     'parallel-prefixes' = 'examples/parallel-prefixes.dahl'
     'parallel-indexed' = 'examples/parallel-indexed.dahl'
     'parallel-structured' = 'examples/parallel-structured.dahl'
+    'parallel-tree' = 'examples/parallel-tree.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {
@@ -112,7 +113,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured') {
+    foreach ($example in 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -190,10 +191,23 @@ if ((Get-FileHash -LiteralPath $workspaceExe).Hash -ne $workspaceHash) {
 $null = Invoke-Checked $workspaceExe @()
 Write-Output 'Verified child workspace isolation, diagnostics, and preservation of the previous executable'
 
-[IO.File]::WriteAllText($previewFile, $previewSource.Replace('build.check(verifyPreview)', 'build.workspace("back", "game")'))
+[IO.File]::WriteAllText($previewFile, $previewSource)
+$inspectionFile = Join-Path $workspace 'inspect.dahl'
+$inspectionSource = Get-Content -Raw -LiteralPath $inspectionFile
+[IO.File]::WriteAllText($inspectionFile, $inspectionSource.Replace('== meta.type<bool>()', '== meta.type<i32>()'))
 & $compilerPath build $workspace --target game -o $workspaceExe 2> $workspaceDiagnostic
-if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $workspaceDiagnostic) -notmatch 'a child workspace cannot register another workspace') {
-    throw "Unexpected nested workspace result. $(Get-Content -Raw -LiteralPath $workspaceDiagnostic)"
+$workspaceError = Get-Content -Raw -LiteralPath $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or $workspaceError -notmatch '\[workspace preview-check/inspect-check\]' -or $workspaceError -notmatch 'inspection uses its own score type') {
+    throw "Unexpected nested workspace result. $workspaceError"
+}
+if ((Get-FileHash -LiteralPath $workspaceExe).Hash -ne $workspaceHash) {
+    throw 'A failed nested workspace check replaced the previous executable'
+}
+[IO.File]::WriteAllText($inspectionFile, $inspectionSource.Replace('build.check(verifyInspection)', 'build.workspace("back", "game")'))
+& $compilerPath build $workspace --target game -o $workspaceExe 2> $workspaceDiagnostic
+$workspaceError = Get-Content -Raw -LiteralPath $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or $workspaceError -notmatch '\[workspace preview-check/inspect-check\]' -or $workspaceError -notmatch 'child workspace cycle selects an ancestor target') {
+    throw "Unexpected ancestor cycle result. $workspaceError"
 }
 $gameFile = Join-Path $workspace 'game.dahl'
 $gameSource = Get-Content -Raw -LiteralPath $gameFile
@@ -202,7 +216,23 @@ $gameSource = Get-Content -Raw -LiteralPath $gameFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $workspaceDiagnostic) -notmatch 'a child workspace cannot select its parent target') {
     throw "Unexpected workspace cycle result. $(Get-Content -Raw -LiteralPath $workspaceDiagnostic)"
 }
-Write-Output 'Verified nested workspace and self-target rejection'
+Write-Output 'Verified nested workspace failure paths and rejection of ancestor cycles and self-targets'
+
+$treeIR = Join-Path $build 'stack-tree.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-tree']), '--emit', 'llvm', '-o', $treeIR)
+$tree = [regex]::Match((Get-Content -Raw -LiteralPath $treeIR), '(?m)^define internal i32 @dahl\.bulk\.stackTree\.[0-9]+\([^\r\n]*\{[\s\S]*?^\}')
+if (!$tree.Success -or $tree.Value -notmatch '@llvm.ctlz.i64' -or $tree.Value -match 'alloca|@dahl_native_') {
+    throw 'The depth-first tree helper must use native stack frames without scratch, heap, or pool calls'
+}
+Write-Output 'Verified depth-first tree lowering in direct LLVM IR'
+
+$graphIR = Join-Path $build 'metadata-graph.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples.cavern), '--emit', 'llvm', '-o', $graphIR)
+$graphCode = Get-Content -Raw -LiteralPath $graphIR
+if ($graphCode -match 'verifyImports|axisMetadata' -or $graphCode -notmatch '(?m)^define [^\r\n]+axisValue\(') {
+    throw 'Compile-time reflection and derive bodies must erase while the generated getter is emitted'
+}
+Write-Output 'Verified compile-time metadata and builder erasure'
 
 $fusedIR = Join-Path $build 'parallel-fusion.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-fusion']), '--emit', 'optimized-llvm', '-o', $fusedIR)
@@ -297,7 +327,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes', 'owned-handler-payload', 'parallel-indexed', 'owned-handler-arrays', 'parallel-structured', 'borrowed-handler-text') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes', 'owned-handler-payload', 'parallel-indexed', 'owned-handler-arrays', 'parallel-structured', 'borrowed-handler-text', 'parallel-tree') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii

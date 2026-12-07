@@ -1,8 +1,18 @@
 # Native Dahl compiler verification
 
+## Dahl 0.38 advanced language features
+
+The Windows x64 migration suite passed 140 native example runs, 170 rejection fixtures, and 34 allocation and concurrency audit runs. Advanced examples ran at `-O0` through `-O3`. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. All 25 marked website snippets compiled. [Draft 0.38 specification](../dahl-language-spec-0.38.md) · [Regression driver](tests/migration.ps1)
+
+Compile-time integer range tests cover positive and negative steps, default steps, empty ranges, shadowing, signed and unsigned limits, and rejection of a zero step. Bundled examples verify canonical module aliases, visible function enumeration, nominal effect membership, and imports of an exported generated constant and getter. The direct LLVM IR check confirms that validation and generation code erase. [Compile-time example](../examples/comptime.dahl) · [Shared bundles](../examples/shared-bundles) · [Nominal rows](../examples/nominal-effect-rows.dahl)
+
+Nested workspace checks report the full failing path, reject ancestor cycles and self-targets, and preserve the previous executable. Separate probes exercised the nesting and total-check quotas. The fixed-tree example compares the depth-first, level-by-level, and pooled forms on 10,000 seeded cases. Results match for all three forms. The audit counted only the 9,711 fixture allocations and four setup threads. Direct LLVM IR for the depth-first helper contains no allocation, scratch, or pool calls. [Workspace example](../examples/build-workspaces) · [Fixed-tree example](../examples/parallel-tree.dahl)
+
+Two self-hosted generations produced the same LLVM IR. With only Windows system directories on `PATH`, the compiler and runtime archive reproduced byte-for-byte. The portable package ran five advanced examples and passed the simulated updater checks. The five existing C, C++, and Rust comparison kernels retained their instruction counts and matched on inputs and required traps. [Benchmark driver](tests/performance.ps1)
+
 ## Dahl 0.37 advanced language features
 
-The Windows x64 migration suite passed 164 rejection fixtures, 136 native example runs, and 32 allocation and concurrency audit runs. Advanced examples ran at `-O0` through `-O3`. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. All 23 marked website examples compiled. [Draft 0.37 specification](../dahl-language-spec-0.37.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 164 rejection fixtures, 136 native example runs, and 32 allocation and concurrency audit runs. Advanced examples ran at `-O0` through `-O3`. The floating-point suite verified 297 cases at each of `-O0` and `-O2`. All 23 marked website examples compiled. [Draft 0.37 specification](https://github.com/WiDuck1/Dahl/blob/1d138201226dda7a06439d205c397d4595fcba98/dahl-language-spec-0.37.md) · [Regression driver](tests/migration.ps1)
 
 The ownership fixtures transfer arrays between protected calls and operation cases, return owners from deep and shallow handlers, and check cancellation. The array audit recorded six allocations and six frees. The local text handler ran without heap allocations. A rejection fixture checks that text borrowed from an owned string cannot enter a continuation. [Owned arrays](../examples/owned-handler-arrays.dahl) · [Borrowed text](../examples/borrowed-handler-text.dahl)
 
