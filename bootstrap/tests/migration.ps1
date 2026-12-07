@@ -67,6 +67,7 @@ $examples = [ordered]@{
     parallel = 'examples/parallel.dahl'
     'advanced-language' = 'bootstrap/tests/advanced-language.dahl'
     comptime = 'examples/comptime.dahl'
+    'comptime-aggregates' = 'examples/comptime-aggregates.dahl'
     derive = 'examples/derive.dahl'
     'nested-handlers' = 'examples/nested-handlers.dahl'
     continuations = 'examples/continuations.dahl'
@@ -117,7 +118,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
+    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -289,6 +290,21 @@ if ((Get-Content -Raw -LiteralPath $stagedIR) -match '(?m)^define[^\r\n]*@dahl_m
     throw 'A compile-time-only definition appeared in runtime LLVM IR'
 }
 Write-Output 'Verified fused vector lowering and compile-time definition erasure'
+
+$aggregateIR = Join-Path $build 'comptime-aggregates.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['comptime-aggregates']), '--emit', 'llvm', '-o', $aggregateIR)
+$aggregateCode = Get-Content -Raw -LiteralPath $aggregateIR
+$reifiedBody = [regex]::Match($aggregateCode, '(?m)^define[^\r\n]*@dahl_m0_loadActor\([^\r\n]*\{[\s\S]*?^\}')
+if ($aggregateCode -match '(?m)^define[^\r\n]*@dahl_m0_(initialActor|points|boxed)\(' -or
+    !$reifiedBody.Success -or $reifiedBody.Value -notmatch 'insertvalue' -or $reifiedBody.Value -match '@dahl_native_(alloc|require|free)') {
+    throw 'Compile-time aggregates must reify as ordinary inline values without runtime evaluator or heap calls'
+}
+$modeIR = Join-Path $build 'multiple-modes.ll'
+$null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['write-mode']), '--emit', 'llvm', '-o', $modeIR)
+if ((Get-Content -Raw -LiteralPath $modeIR) -notmatch '(?m)^define[^\r\n]*@dahl_m0_writeTransformed\(ptr %arg0, i64 %len0, ptr %arg1\)') {
+    throw 'Mode variables must erase to the existing mutable-slice and callable ABI'
+}
+Write-Output 'Verified aggregate reification and mixed mode erasure in LLVM IR'
 
 $entryCases = [ordered]@{
     'explicit-zero' = @{ Source = "def main():`n    return 0"; Status = 0 }

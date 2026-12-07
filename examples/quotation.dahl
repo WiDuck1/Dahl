@@ -8,6 +8,16 @@ comptime def makePredicate(limit: i32, flag: bool) returns meta.Declarations:
 
 emit meta.code.concat(makeAdder(5), makePredicate(12, true))
 
+pure def plus(left: i32, right: i32) returns i32:
+    return wrappingAdd(left, right)
+
+comptime def makeLinked(helper: meta.Function) returns meta.Declarations:
+    local extra = meta.code.wrappingAdd(meta.code.literal(18), meta.code.literal(3))
+    return quote def linked(value: i32) returns i32:
+        return splice<i32>(helper)(value, splice<i32>(extra))
+
+emit makeLinked(meta.function<plus>())
+
 pure def handwritten(value: i32) returns i32:
     return wrappingAdd(value, 10)
 
@@ -16,3 +26,5 @@ def main():
         return 1
     if not allows(12) or allows(6) or allows(0):
         return 2
+    if linked(21) != 42:
+        return 3

@@ -48,6 +48,7 @@ constant tyMetaBody: i32 = 25
 constant tyMetaModule: i32 = 26
 constant tyMetaBundle: i32 = 27
 constant tyTypeInfo: i32 = 28
+constant tyMetaExpression: i32 = 29
 constant kindLane: i32 = 0
 constant startLane: i32 = 1
 constant lengthLane: i32 = 2
@@ -341,7 +342,11 @@ constant quoteRightLane: i32 = 290
 constant quoteHeightLane: i32 = 291
 constant compileQuoteLane: i32 = 292
 constant fnGeneratedQuoteLane: i32 = 293
-constant tableStride: i32 = 294
+constant ctRecordSeenLane: i32 = 294
+constant fnModeCountLane: i32 = 295
+constant fnForwardInputLane: i32 = 296
+constant ctValueHeightLane: i32 = 297
+constant tableStride: i32 = 298
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -538,9 +543,16 @@ constant ctQuoteLiteral: i32 = 37
 constant ctQuoteArgument: i32 = 38
 constant ctQuoteBinary: i32 = 39
 constant ctQuoteFunction: i32 = 40
+constant ctAggregate: i32 = 41
+constant ctProject: i32 = 42
+constant ctQuoteSplice: i32 = 43
+constant ctQuoteBuild: i32 = 44
+constant ctQuoteCall: i32 = 45
+constant ctUnpackTuple: i32 = 46
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
+constant quoteCall: i32 = 4
 constant metaFnArity: i32 = 1
 constant metaFnParameter: i32 = 2
 constant metaFnResult: i32 = 3
@@ -2157,6 +2169,8 @@ def readBaseType() returns i32:
             return tyMetaModule
         if eat("Bundle"):
             return tyMetaBundle
+        if eat("Expression"):
+            return tyMetaExpression
         fail("unknown compile-time metadata type")
     if accept(40):
         return readTupleType()
@@ -2319,11 +2333,17 @@ def signatureModeAxis(name: i32) returns i32:
     local fn = state(typeFunctionKey) - 1
     if fn < 0:
         return 0
-    local definition = templateOf(fn)
-    local declared = cell(definition, fnModeNameLane)
-    if declared != 0 and same(name, declared):
-        return cell(definition, fnModeAxisLane)
+    local row = signatureModeRow(templateOf(fn), name)
+    if row >= 0:
+        return cell(row, fnModeAxisLane)
     return 0
+
+def signatureModeRow(fn: i32, name: i32) returns i32:
+    for index in (0, cell(fn, fnModeCountLane)):
+        local row = fn * 8 + index
+        if same(name, cell(row, fnModeNameLane)):
+            return row
+    return -1
 
 def bindSignatureMode(typ: i32, name: i32, slot: i32, axis: i32) returns i32:
     if slot == 0:
@@ -2341,18 +2361,20 @@ def bindSignatureMode(typ: i32, name: i32, slot: i32, axis: i32) returns i32:
     elseif not borrowedView(typ):
         bootFail(cell(name, startLane), "a locality parameter requires a borrowed type")
     local fn = state(typeFunctionKey) - 1
+    local row = signatureModeRow(templateOf(fn), name)
+    local input = cell(row, fnModeInputLane)
     if slot < 0:
-        local input = cell(fn, fnModeInputLane)
         if input == 0:
             bootFail(cell(name, startLane), "a mode result must share the mode of a borrowed input")
         if axis == 32 or axis == 4:
             if qualified != param(fn, input - 1, argTypeLane):
                 bootFail(cell(name, startLane), "a forwarded mode result must have the mode-bound input type")
             put(fn, fnForwardModeLane, axis)
+            put(fn, fnForwardInputLane, input)
     else:
-        if cell(fn, fnModeInputLane) != 0:
+        if input != 0:
             bootFail(cell(name, startLane), "only one input can bind a mode parameter")
-        put(fn, fnModeInputLane, slot)
+        put(row, fnModeInputLane, slot)
     return qualified
 
 def readModes(typ: i32, signatureSlot: i32) returns i32:
@@ -2999,8 +3021,8 @@ def header() returns unit:
             if parameterType(generic) != 0 or findType(generic) != 0 or findEffectParameter(fn, generic) >= 0 or findConstParameter(fn, generic) >= 0 or signatureModeAxis(generic) != 0:
                 fail("duplicate generic parameter")
             if modeParameter:
-                if modeCount != 0 or external or asynchronous or comptimeFunction:
-                    fail("one mode parameter is available on a synchronous Dahl function")
+                if external or asynchronous or comptimeFunction:
+                    fail("mode parameters are available on synchronous Dahl functions")
                 expect(58, "expected a mode parameter axis")
                 local mutable axis = 1
                 if not eat("locality"):
@@ -3012,9 +3034,11 @@ def header() returns unit:
                         fail("mode parameters support the locality, access, and multiplicity axes")
                 if modeAxis(generic) != 0:
                     fail("a mode parameter cannot use an existing mode name")
-                put(fn, fnModeNameLane, generic)
-                put(fn, fnModeAxisLane, axis)
-                modeCount = 1
+                local mode = fn * 8 + modeCount
+                put(mode, fnModeNameLane, generic)
+                put(mode, fnModeAxisLane, axis)
+                modeCount = modeCount + 1
+                put(fn, fnModeCountLane, modeCount)
             elseif modeCount != 0:
                 fail("mode parameters must follow the other generic parameters")
             elseif effectParameter:
@@ -3078,8 +3102,9 @@ def header() returns unit:
     else:
         result = variable()
     put(fn, fnResultLane, result)
-    if cell(fn, fnModeNameLane) != 0 and cell(fn, fnModeInputLane) == 0:
-        fail("a mode parameter must be bound by a borrowed input")
+    for mode in (0, cell(fn, fnModeCountLane)):
+        if cell(fn * 8 + mode, fnModeInputLane) == 0:
+            fail("a mode parameter must be bound by a function input")
     local mutable allowed = -1
     if isPure:
         allowed = 0
@@ -7419,7 +7444,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
         local mutable chosen = 0
         if not openCallable(expected) or allRowsExplicit(expected, frame):
             chosen = formalType(expected, frame)
-        local modeInput = host == 0 and cell(fn, fnModeInputLane) == argument + 1
+        local modeInput = host == 0 and cell(fn, fnForwardInputLane) == argument + 1
         if modeInput and cell(fn, fnForwardModeLane) == 4:
             chosen = 0
         if chosen == 0 and expected == typ and current() == tkNumber:
@@ -8245,10 +8270,47 @@ def reflectedFieldOffset(typ: i32, index: i32) returns i32:
     return alignSize(offset, typeAlignment(fieldType(typ, index)))
 
 def scalarComptime(typ: i32) returns bool:
-    return runtimeComptime(typ) or (typ >= tyMetaType and typ <= tyMetaBundle and typ != tyBulkPlan)
+    return reifiableComptime(typ, 0) or typ == tyMetaExpression or (typ >= tyMetaType and typ <= tyMetaBundle and typ != tyBulkPlan)
 
 def runtimeComptime(typ: i32) returns bool:
     return isInt(typ) or typ == tyBool or typ == tyUnit
+
+def reifiableComptime(typ: i32, depth: i32) returns bool:
+    local height = ctValueHeight(typ, depth)
+    return height > 0 and height + depth <= 64
+
+def ctValueHeight(typ: i32, depth: i32) returns i32:
+    if runtimeComptime(typ):
+        return 1
+    if typeKind(typ) != kindRecord or unresolvedType(typ):
+        return 0
+    if depth >= 64:
+        return 65
+    local row = typ - nominalBase
+    local memo = state(layoutsReadyKey) != 0
+    if memo:
+        local previous = cell(row, ctValueHeightLane)
+        if previous > 0:
+            return previous
+        if previous < 0:
+            return 0
+        put(row, ctValueHeightLane, -1)
+    local mutable height = 1
+    for member in (0, typeCount(typ)):
+        local memberHeight = ctValueHeight(fieldType(typ, member), depth + 1)
+        if memberHeight == 0:
+            return 0
+        if memberHeight >= 65:
+            if memo:
+                put(row, ctValueHeightLane, 0)
+            return 65
+        if memberHeight >= height:
+            height = memberHeight + 1
+    if memo and height <= 64:
+        put(row, ctValueHeightLane, height)
+    elseif memo:
+        put(row, ctValueHeightLane, 0)
+    return height
 
 def ctWord(input: i32) returns usize:
     local mutable rest = input
@@ -8273,18 +8335,26 @@ def ctIndex(input: usize) returns i32:
             place = place * 2
     return value
 
-def ctMake(name: i32, typ: i32, value: usize) returns usize:
+def reserveCtValues(count: i32) returns i32:
     local row = state(ctDeclKey) + 1
-    if row > 65536:
-        fail("generated declaration limit exceeded")
-    put(row, compileNameLane, name)
-    put(row, compileTypeLane, typ)
+    local last = row + count - 1
+    if last > 65536:
+        fail("compile-time aggregate and generated declaration limit exceeded")
+    set(ctDeclKey, last)
+    return row
+
+def storeCtValue(row: i32, value: usize):
     local middle = value / 2147483648usize
     local high = middle / 2147483648usize
     put(row, compileLowLane, ctIndex(value - middle * 2147483648usize))
     put(row, compileMiddleLane, ctIndex(middle - high * 2147483648usize))
     put(row, compileHighLane, ctIndex(high))
-    set(ctDeclKey, row)
+
+def ctMake(name: i32, typ: i32, value: usize) returns usize:
+    local row = reserveCtValues(1)
+    put(row, compileNameLane, name)
+    put(row, compileTypeLane, typ)
+    storeCtValue(row, value)
     return ctWord(row)
 
 def ctBatch(first: usize, second: usize) returns usize:
@@ -8410,7 +8480,7 @@ def ctBind(name: i32, typ: i32, writable: bool) returns i32:
         if writable or state(regionHeapKey) == 0:
             fail("owned bindings in a handler require immutable bindings and a heap handler")
     elseif not scalarComptime(typ) and not (state(regionFamilyKey) != 0 and (typ == tyText or isFloat(typ))):
-        fail("compile-time bindings require integer, bool, or unit types")
+        fail("unsupported local binding type during compile-time evaluation")
     put(row, ctNameLane, name)
     put(row, ctTypeLane, typ)
     local mutable flag = 0
@@ -8431,7 +8501,7 @@ def ctNamedConstant(index: i32) returns i32:
         fail("cyclic compile-time constant dependency")
     local typ = cell(index, constTypeLane)
     if not scalarComptime(typ):
-        fail("the compile-time evaluator requires a scalar constant")
+        fail("the compile-time evaluator requires a reifiable constant")
     local generated = cell(index, generatedConstLane)
     if generated != 0:
         ctInstructionAt(ctGenerated, generated, 0, position())
@@ -8461,14 +8531,14 @@ def ctNamedCall(fn: i32, name: i32) returns i32:
         bootFail(cell(name, startLane), "compile-time execution cannot perform runtime effects")
     local result = cell(fn, fnResultLane)
     if not scalarComptime(result):
-        bootFail(cell(name, startLane), "compile-time function results must be integer, bool, or unit")
+        bootFail(cell(name, startLane), "unsupported compile-time function result type")
     local count = cell(fn, fnParamsLane)
     for i in (0, count):
         if i != 0:
             expect(44, "expected another compile-time call argument")
         local typ = param(fn, i, argTypeLane)
         if not scalarComptime(typ):
-            fail("compile-time function parameters must be integer, bool, or unit")
+            fail("unsupported compile-time function parameter type")
         local site = position()
         ctType(ctExpression(1, typ), typ, site)
     expect(41, "expected end of compile-time call arguments")
@@ -8529,6 +8599,8 @@ def ctPrefix(hint: i32) returns i32:
         if state(regionFamilyKey) != 0 and accept(41):
             ctInstructionAt(ctSmall, 0, 0, site)
             return tyUnit
+        if state(regionFamilyKey) == 0 and tupleLiteralAhead(position()):
+            return ctTuple(hint, site)
         local typ = ctExpression(1, hint)
         expect(41, "expected the end of the compile-time expression")
         return typ
@@ -8583,7 +8655,7 @@ def ctPrefix(hint: i32) returns i32:
             local start = state(ctCodeKey)
             local typ = ctExpression(1, 0)
             expect(41, "expected end of typeOf")
-            if not runtimeComptime(typ):
+            if not reifiableComptime(typ, 0):
                 fail("typeOf requires a compile-time-checkable runtime value")
             set(ctCodeKey, start)
             ctInstructionAt(ctSmall, typ, tyMetaType, site)
@@ -8624,6 +8696,8 @@ def ctPrefix(hint: i32) returns i32:
     local name = qualifiedName(first)
     local owner = state(lookupModuleKey)
     local requester = state(moduleKey)
+    if state(regionFamilyKey) == 0 and accept(123):
+        return ctRecord(typeInModule(owner, name), hint, name)
     if accept(40):
         local fn = resolveSymbol(requester, owner, name, symbolFunction)
         if fn >= 0:
@@ -8654,6 +8728,24 @@ def ctReadCodeBuilder(site: i32) returns i32:
     expect(46, "expected a typed code builder")
     local builder = readName()
     expect(40, "expected typed code builder arguments")
+    if atWord(builder, "literal"):
+        local typ = ctExpression(1, 0)
+        if not quoteScalar(typ):
+            bootFail(cell(site, startLane), "an expression literal requires an integer or bool")
+        expect(41, "expected end of the expression literal")
+        ctInstructionAt(ctQuoteLiteral, typ, 0, site)
+        return tyMetaExpression
+    local operation = wrappingOperator(builder)
+    if operation != 0 or atWord(builder, "equal"):
+        ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, site)
+        expect(44, "expected the second expression node")
+        ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, site)
+        expect(41, "expected end of the expression builder")
+        local mutable opcode = -operation
+        if operation == 0:
+            opcode = tkEq
+        ctInstructionAt(ctQuoteBuild, opcode, 0, site)
+        return tyMetaExpression
     if atWord(builder, "concat"):
         ctType(ctExpression(1, tyMetaDeclarations), tyMetaDeclarations, site)
         expect(44, "expected a second declaration batch")
@@ -8682,7 +8774,77 @@ def ctReadCodeBuilder(site: i32) returns i32:
     expect(41, "expected end of the typed code builder")
     return tyMetaDeclarations
 
+def ctTuple(hint: i32, site: i32) returns i32:
+    # Reserve the type-parser row while parsing the element expressions.
+    local depth = state(typeParseKey)
+    local scratch = depth * 8
+    set(typeParseKey, depth + 1)
+    local mutable count = 0
+    local mutable more = true
+    while more:
+        if count == 8:
+            fail("a compile-time tuple has at most eight elements")
+        local mutable expected = 0
+        if isTuple(hint) and count < typeCount(hint):
+            expected = fieldType(hint, count)
+        ctInstructionAt(ctSmall, count, tyUsize, site)
+        local typ = ctExpression(1, expected)
+        ctType(typ, expected, site)
+        if not reifiableComptime(typ, 0):
+            bootFail(cell(site, startLane), "compile-time tuple elements require reifiable data")
+        put(scratch + count, typeScratchLane, typ)
+        count = count + 1
+        more = accept(44) and current() != 41
+    expect(41, "expected closing parenthesis after compile-time tuple")
+    local typ = internType(tupleTemplate(count), scratch)
+    set(typeParseKey, depth)
+    ctInstructionAt(ctAggregate, typ, count, site)
+    return typ
+
+def ctRecord(base: i32, hint: i32, site: i32) returns i32:
+    local mutable typ = base
+    if typeKind(base) != kindRecord:
+        bootFail(cell(site, startLane), "expected a compile-time record type")
+    if typeGenerics(base) != 0:
+        if not isNominal(hint) or typeBase(hint) != base:
+            bootFail(cell(site, startLane), "a compile-time generic record requires a concrete type annotation")
+        typ = hint
+    if not reifiableComptime(typ, 0):
+        bootFail(cell(site, startLane), "compile-time record fields require reifiable data")
+    local scratch = state(ctParseDepthKey) * 32
+    local count = typeCount(typ)
+    for i in (0, count):
+        put(scratch + i, ctRecordSeenLane, 0)
+    local mutable initialized = 0
+    local mutable more = current() != 125
+    while more:
+        local fieldName = readName()
+        local field = findMember(typ, fieldName, fieldNameLane)
+        if field < 0:
+            bootFail(cell(fieldName, startLane), "unknown compile-time record field")
+        requireField(typ, field)
+        if cell(scratch + field, ctRecordSeenLane) != 0:
+            bootFail(cell(fieldName, startLane), "duplicate compile-time record field")
+        put(scratch + field, ctRecordSeenLane, 1)
+        expect(61, "expected a compile-time record field initializer")
+        ctInstructionAt(ctSmall, field, tyUsize, fieldName)
+        local expected = fieldType(typ, field)
+        ctType(ctExpression(1, expected), expected, fieldName)
+        initialized = initialized + 1
+        more = accept(44) and current() != 125
+    expect(125, "expected end of the compile-time record literal")
+    if initialized != count:
+        bootFail(cell(site, startLane), "compile-time record literal must initialize every field")
+    ctInstructionAt(ctAggregate, typ, count, site)
+    return typ
+
 def ctMetadataMember(typ: i32) returns i32:
+    if typeKind(typ) == kindRecord:
+        local site = position()
+        local field = readField(typ)
+        local item = fieldType(typ, field)
+        ctInstructionAt(ctProject, field, item, site)
+        return item
     if typ == tyMetaFunction:
         return ctFunctionMember()
     if typ == tyMetaBody:
@@ -8976,11 +9138,11 @@ def ctBodyMember() returns i32:
 def freezeScalarBody(fn: i32, site: i32):
     if cell(fn, bodySnapshotStartLane) != 0:
         return
-    if effective(fn) != 0 or cell(fn, fnUserEffectLane) != 0 or cell(fn, fnAsyncLane) != 0 or generatedFunction(fn) or not runtimeComptime(cell(fn, fnResultLane)):
-        bootFail(cell(site, startLane), "body metadata requires an ordinary effect-free scalar function")
+    if effective(fn) != 0 or cell(fn, fnUserEffectLane) != 0 or cell(fn, fnAsyncLane) != 0 or generatedFunction(fn) or not reifiableComptime(cell(fn, fnResultLane), 0):
+        bootFail(cell(site, startLane), "body metadata requires an ordinary effect-free function with evaluator-supported types")
     for i in (0, cell(fn, fnParamsLane)):
-        if not runtimeComptime(param(fn, i, argTypeLane)):
-            bootFail(cell(site, startLane), "body metadata requires scalar parameters")
+        if not reifiableComptime(param(fn, i, argTypeLane), 0):
+            bootFail(cell(site, startLane), "body metadata requires evaluator-supported parameter types")
     local existed = cell(fn, ctEntryLane)
     ctCompileFunction(fn)
     put(fn, bodySnapshotStartLane, cell(fn, ctEntryLane))
@@ -9009,6 +9171,10 @@ def checkedBodyInfo(fn: i32, query: i32, index: usize, requester: i32, site: i32
     return ctWord(checkedBodyNodeType(fn, row, opcode))
 
 def checkedBodyNodeType(fn: i32, row: i32, opcode: i32) returns i32:
+    if opcode == ctAggregate:
+        return cell(row, ctOperandLane)
+    if opcode == ctProject:
+        return cell(row, ctExtraLane)
     if opcode == ctLiteral:
         return cell(row, ctLiteralTypeLane)
     if opcode == ctCall:
@@ -9279,13 +9445,7 @@ def quotePrefix(quote: i32, hint: i32) returns i32:
         expect(41, "expected end of quoted expression")
         return typ
     if eat("splice"):
-        expect(40, "expected a compile-time splice value")
-        local typ = ctExpression(1, hint)
-        if not quoteScalar(typ):
-            bootFail(cell(site, startLane), "splice requires a compile-time integer or bool")
-        expect(41, "expected end of splice")
-        ctInstructionAt(ctQuoteLiteral, typ, 0, site)
-        return typ
+        return readQuoteSplice(quote, hint, site)
     local op = wrappingOperator(site)
     if op != 0 and cell(site + 1, kindLane) == 40:
         skip()
@@ -9321,6 +9481,40 @@ def quotePrefix(quote: i32, hint: i32) returns i32:
             return typ
     bootFail(cell(name, startLane), "quoted names must be parameters; use splice for compile-time values")
     return tyUnit
+
+def readQuoteSplice(quote: i32, hint: i32, site: i32) returns i32:
+    local mutable expected = 0
+    if accept(60):
+        expected = readType()
+        if not quoteScalar(expected):
+            bootFail(cell(site, startLane), "a typed splice requires an integer or bool type")
+        expect(62, "expected end of the splice type")
+    expect(40, "expected a compile-time splice value")
+    local typ = ctExpression(1, hint)
+    expect(41, "expected end of splice")
+    if quoteScalar(typ):
+        ctType(typ, expected, site)
+        ctInstructionAt(ctQuoteLiteral, typ, 0, site)
+        return typ
+    if expected == 0:
+        bootFail(cell(site, startLane), "expression or function splicing needs an explicit result type")
+    if typ == tyMetaExpression:
+        ctInstructionAt(ctQuoteSplice, expected, 0, site)
+        return expected
+    if typ != tyMetaFunction:
+        bootFail(cell(site, startLane), "splice requires a scalar, expression, or resolved function handle")
+    expect(40, "expected quoted function call arguments after the splice")
+    local mutable count = 0
+    local mutable more = current() != 41
+    while more:
+        if count == 32:
+            fail("a quoted call takes at most 32 arguments")
+        local argument = quoteExpression(quote, 1, 0)
+        count = count + 1
+        more = accept(44) and current() != 41
+    expect(41, "expected end of the quoted call")
+    ctInstructionAt(ctQuoteCall, expected, count, site)
+    return expected
 
 def ctRange(site: i32):
     if state(regionFamilyKey) != 0:
@@ -9393,6 +9587,9 @@ def ctStatement() returns bool:
     local site = position()
     if eat("local"):
         local writable = eat("mutable")
+        if accept(40):
+            ctTuplePattern(site, writable)
+            return false
         local name = readName()
         local mutable annotation = 0
         if accept(58):
@@ -9460,6 +9657,29 @@ def ctStatement() returns bool:
         expect(tkLine, "expected end of compile-time statement")
     return false
 
+def ctTuplePattern(site: i32, writable: bool):
+    if state(regionFamilyKey) != 0:
+        bootFail(cell(site, startLane), "tuple patterns require compile-time evaluation outside a resumable handler")
+    local names = position()
+    local count = readTuplePattern()
+    expect(61, "expected a compile-time tuple initializer")
+    local typ = ctExpression(1, 0)
+    if not isTuple(typ) or typeCount(typ) != count:
+        bootFail(cell(site, startLane), "compile-time tuple pattern needs a tuple of the same length")
+    expect(tkLine, "expected end of the compile-time tuple binding")
+    ctInstructionAt(ctUnpackTuple, count, 0, site)
+    local after = position()
+    set(posKey, names)
+    for i in (0, count):
+        local name = readName()
+        for previous in (0, i):
+            if same(name, names + previous * 2):
+                bootFail(cell(name, startLane), "duplicate compile-time tuple binding")
+        local item = fieldType(typ, i)
+        ctInstructionAt(ctStore, ctBind(name, item, writable), item, name)
+        local separator = accept(44)
+    set(posKey, after)
+
 def ctDeclareLocal(name: i32, annotation: i32, writable: bool, site: i32):
     if state(regionContinuationKey) > 0 and same(name, state(regionContinuationKey)):
         bootFail(cell(name, startLane), "a local cannot shadow the continuation within its case")
@@ -9486,7 +9706,7 @@ def ctCompileFunction(fn: i32):
     local result = state(ctResultKey)
     local typ = cell(fn, fnResultLane)
     if not scalarComptime(typ):
-        bootFail(cell(site, startLane), "compile-time function results must be integer, bool, or unit")
+        bootFail(cell(site, startLane), "unsupported compile-time function result type")
     set(posKey, cell(fn, fnBodyLane))
     set(moduleKey, cell(fn, fnModuleLane))
     set(typeFunctionKey, fn + 1)
@@ -9644,6 +9864,26 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32) returns (usi
         elseif op == ctStore:
             stack = stack - 1
             memory[base + ctWord(operand)] = memory[stack]
+        elseif op == ctAggregate:
+            stack = stack - ctWord(extra * 2)
+            local row = reserveCtValues(extra + 1)
+            put(row, compileTypeLane, operand)
+            for member in (0usize, ctWord(extra)):
+                local start = stack + member * 2
+                local field = ctIndex(memory[start])
+                storeCtValue(row + field + 1, memory[start + 1])
+            memory[stack] = ctWord(row)
+            stack = stack + 1
+        elseif op == ctProject:
+            memory[stack - 1] = ctGeneratedValue(ctIndex(memory[stack - 1]) + operand + 1)
+        elseif op == ctUnpackTuple:
+            stack = stack - 1
+            local row = ctIndex(memory[stack])
+            if ctWord(operand) >= ceiling - stack:
+                bootFail(cell(site, startLane), "compile-time operand stack limit exceeded")
+            for index in (operand, 0, -1):
+                memory[stack] = ctGeneratedValue(row + index)
+                stack = stack + 1
         elseif op == ctBinary:
             stack = stack - 1
             memory[stack - 1] = ctBinaryValue(operand, extra, memory[stack - 1], memory[stack], site)
@@ -9749,6 +9989,35 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32) returns (usi
             put(ctIndex(handle), compileQuoteLane, operand + 1)
             put(ctIndex(handle), quoteLeftLane, ctIndex(memory[stack - 1]))
             memory[stack - 1] = handle
+        elseif op == ctQuoteSplice:
+            ctType(cell(ctIndex(memory[stack - 1]), compileTypeLane), operand, site)
+        elseif op == ctQuoteBuild:
+            stack = stack - 1
+            local left = ctIndex(memory[stack - 1])
+            local right = ctIndex(memory[stack])
+            local typ = cell(left, compileTypeLane)
+            ctType(cell(right, compileTypeLane), typ, site)
+            local mutable result = typ
+            if operand == tkEq:
+                result = tyBool
+            elseif not isInt(typ):
+                bootFail(cell(site, startLane), "a wrapping expression builder requires integer operands")
+            memory[stack - 1] = quoteBinaryNode(operand, result, left, right, site)
+        elseif op == ctQuoteCall:
+            stack = stack - ctWord(extra)
+            local fn = ctIndex(memory[stack - 1])
+            local row = quoteCallNode(fn, operand, extra, site)
+            local mutable height = 0
+            for i in (0, extra):
+                local child = ctIndex(memory[stack + ctWord(i)])
+                ctType(cell(child, compileTypeLane), param(fn, i, argTypeLane), site)
+                put(row + i + 1, quoteLeftLane, child)
+                if cell(child, quoteHeightLane) > height:
+                    height = cell(child, quoteHeightLane)
+            if height >= 63:
+                bootFail(cell(site, startLane), "quoted expression exceeds the generated tree depth limit")
+            put(row, quoteHeightLane, height + 1)
+            memory[stack - 1] = ctWord(row)
         elseif op == ctGenerated:
             memory[stack] = ctGeneratedValue(operand)
             stack = stack + 1
@@ -9935,7 +10204,7 @@ def requireWorkspaceEligibility(status: i32, site: i32):
         bootFail(cell(site, startLane), "child workspace failed")
 
 def replacementFunction(fn: i32) returns bool:
-    return cell(fn, fnModeNameLane) == 0 and cell(fn, fnUserEffectLane) == 0 and cell(fn, fnAsyncLane) == 0 and not isEntry(fn)
+    return cell(fn, fnModeCountLane) == 0 and cell(fn, fnUserEffectLane) == 0 and cell(fn, fnAsyncLane) == 0 and not isEntry(fn)
 
 def proposeReplacement(target: i32, implementation: i32, requester: i32, site: i32, rewrite: bool):
     local source = cell(site, startLane)
@@ -10003,6 +10272,13 @@ def applyBodyRewrites():
         effects()
 
 def ctEmitValue(value: usize, typ: i32) returns i32:
+    if typeKind(typ) == kindRecord:
+        local row = ctIndex(value)
+        local mutable aggregate = 0
+        for member in (0, typeCount(typ)):
+            local field = ctEmitValue(ctGeneratedValue(row + member + 1), fieldType(typ, member))
+            aggregate = insertMember(typ, aggregate, member, field)
+        return aggregate
     if not runtimeComptime(typ):
         fail("compile-time metadata and declarations cannot become runtime values")
     if typ == tyBool:
@@ -10077,6 +10353,19 @@ def quoteBinaryNode(op: i32, typ: i32, left: i32, right: i32, site: i32) returns
     put(row, quoteRightLane, right)
     put(row, quoteHeightLane, height + 1)
     return handle
+
+def quoteCallNode(fn: i32, typ: i32, count: i32, site: i32) returns i32:
+    if cell(fn, fnEffectsLane) != 0 or cell(fn, fnUserEffectLane) != 0 or cell(fn, fnAsyncLane) != 0 or isEntry(fn) or requiresSignature(fn):
+        bootFail(cell(site, startLane), "quoted calls require a concrete synchronous pure function")
+    if count != cell(fn, fnParamsLane):
+        bootFail(cell(site, startLane), "quoted call has the wrong number of arguments")
+    ctType(cell(fn, fnResultLane), typ, site)
+    local row = reserveCtValues(count + 1)
+    put(row, compileTypeLane, typ)
+    put(row, quoteOpLane, quoteCall)
+    put(row, quoteLeftLane, fn + 1)
+    put(row, quoteRightLane, count)
+    return row
 
 def publishQuotedFunction(declaration: i32, visibility: i32):
     local quote = cell(declaration, compileQuoteLane) - 1
@@ -12782,7 +13071,7 @@ def resultStatement() returns unit:
     local site = position() - 1
     local definition = templateOf(state(fnKey))
     if cell(definition, fnForwardModeLane) != 0:
-        local bound = cell(definition, fnModeInputLane) - 1
+        local bound = cell(definition, fnForwardInputLane) - 1
         if not word("move") or cell(position() + 1, kindLane) != tkName or lookupLocal(position() + 1) != bound or cell(position() + 2, kindLane) != tkLine:
             if cell(definition, fnForwardModeLane) == 32:
                 bootFail(cell(site, startLane), "an access-mode result must return move of the mode-bound input")
@@ -13529,6 +13818,8 @@ def emitQuoteExpression(node: i32) returns i32:
     local typ = cell(node, compileTypeLane)
     if op == 0:
         return ctEmitValue(ctGeneratedValue(node), typ)
+    if op == quoteCall:
+        return emitQuoteCall(node, typ)
     if op == quoteArgument:
         local value = valueOf(typ)
         lhs(value)
@@ -13549,6 +13840,29 @@ def emitQuoteExpression(node: i32) returns i32:
     if op == 43 or op == 45 or op == 42 or op == 47:
         return arithmetic(op, left, right, false)
     return compare(op, left, right)
+
+def emitQuoteCall(node: i32, typ: i32) returns i32:
+    local fn = cell(node, quoteLeftLane) - 1
+    local count = cell(node, quoteRightLane)
+    local depth = state(callKey)
+    local frame = depth * 32
+    set(callKey, depth + 1)
+    for i in (0, count):
+        put(frame + i, callValueLane, emitQuoteExpression(cell(node + i + 1, quoteLeftLane)))
+    local result = valueOf(typ)
+    lhs(result)
+    write("call ")
+    irType(typ)
+    write(" ")
+    irFunction(fn)
+    write("(")
+    for i in (0, count):
+        if i != 0:
+            write(", ")
+        typed(cell(frame + i, callValueLane))
+    write(")\n")
+    set(callKey, depth)
+    return result
 
 def emitQuoteLogical(left: i32, rightNode: i32, conjunction: bool) returns i32:
     local rightBlock = fresh()

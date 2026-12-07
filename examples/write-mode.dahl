@@ -20,11 +20,29 @@ pure def forwardCallable<mode M: multiplicity>(
 pure def twice(value: u32) returns u32:
     return wrappingAdd(value, value)
 
+def writeTransformed<mode A: access, mode M: multiplicity>(
+    buffer: mutableSlice<u32> @ A,
+    callback: (def(u32) returns u32) @ M
+) returns mutableSlice<u32> @ A uses mutation:
+    buffer[0] = callback(13)
+    return move buffer
+
+pure def throughTwo<mode First: multiplicity, mode Second: multiplicity>(
+    left: (def(u32) returns u32) @ First,
+    right: (def(u32) returns u32) @ Second
+) returns (def(u32) returns u32) @ Second:
+    local checked = left(1)
+    return move right
+
 pure def checkMultiplicity() returns bool:
     local many = forwardCallable(twice)
     local one: (def(u32) returns u32) @ once = twice
     local forwarded = forwardCallable(move one)
-    return many(21) == 42 and many(1) == 2 and forwarded(21) == 42
+    if many(21) != 42 or many(1) != 2 or forwarded(21) != 42:
+        return false
+    local first: (def(u32) returns u32) @ once = twice
+    local second = throughTwo(move first, twice)
+    return second(21) == 42 and second(1) == 2
 
 def check() returns result<bool, allocError>:
     local mutable storage = array.tryFilled(heap, 3, 0u32)?
@@ -39,6 +57,12 @@ def check() returns result<bool, allocError>:
         local readable = writeFirst(storage.asMutableSlice())
         if readable[0] != 27:
             return result.ok(false)
+    scope:
+        local once: (def(u32) returns u32) @ once = twice
+        local readable = writeTransformed(storage.asMutableSlice(), move once)
+        if readable[0] != 26:
+            return result.ok(false)
+        readable[0] = 27
     local title = string.tryCopy(heap, "Dahl")?
     local view = forwardText(title.asText())
     return result.ok(storage[0] == 27 and storage[1] == 27 and storage[2] == 27 and view == globalText())

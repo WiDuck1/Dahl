@@ -838,5 +838,40 @@
     "name": "quote_duplicate_parameter",
     "source": "comptime def generate() returns meta.Declarations:\n    return quote def shift(value: i32, value: i32) returns i32:\n        return value\nemit generate()\n",
     "diagnostic": "duplicate quoted parameter"
+  },
+  {
+    "name": "comptime_tuple_wrong_pattern",
+    "source": "comptime def check():\n    local (only,) = (1, true)\ncomptime(check())\n",
+    "diagnostic": "compile-time tuple pattern needs a tuple of the same length"
+  },
+  {
+    "name": "comptime_record_missing_field",
+    "source": "record Pair:\n    first: i32\n    second: bool\nconstant Broken: Pair = comptime(Pair { first = 1 })\n",
+    "diagnostic": "compile-time record literal must initialize every field"
+  },
+  {
+    "name": "comptime_record_duplicate_field",
+    "source": "record Pair:\n    first: i32\n    second: bool\nconstant Broken: Pair = comptime(Pair { first = 1, first = 2 })\n",
+    "diagnostic": "duplicate compile-time record field"
+  },
+  {
+    "name": "quote_expression_splice_wrong_type",
+    "source": "comptime def generate() returns meta.Declarations:\n    local value = meta.code.literal(true)\n    return quote def example() returns i32:\n        return splice<i32>(value)\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "quote_resolved_call_effectful",
+    "source": "def log(value: i32) returns i32 uses io, blocking:\n    print(value)\n    return value\ncomptime def generate() returns meta.Declarations:\n    return quote def example() returns i32:\n        return splice<i32>(meta.function<log>())(3)\nemit generate()\n",
+    "diagnostic": "quoted calls require a concrete synchronous pure function"
+  },
+  {
+    "name": "quote_resolved_call_argument_type",
+    "source": "pure def sameValue(value: i32) returns i32:\n    return value\ncomptime def generate() returns meta.Declarations:\n    return quote def example() returns i32:\n        return splice<i32>(meta.function<sameValue>())(true)\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "second_mode_must_bind_input",
+    "source": "pure def invalid<mode L: locality, mode M: multiplicity>(name: text @ L) returns usize:\n    return name.byteLen()\n",
+    "diagnostic": "a mode parameter must be bound by a function input"
   }
 ]

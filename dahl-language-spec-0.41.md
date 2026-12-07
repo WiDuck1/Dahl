@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.40**
+**Draft specification 0.41**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.40 draft
+## 11. Advanced language features in the 0.41 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -831,7 +831,9 @@ The compiler emits native LLVM blocks and explicit saved program counters. `hand
 
 ### Compile-time execution, generation, and metadata
 
-`comptime(expression)` evaluates a typed expression in the compiler and can embed an integer, `bool`, or `unit` result. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these scalar types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, integer `for` ranges, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and division by zero during evaluation also produce compile errors.
+`comptime(expression)` evaluates a typed expression in the compiler and can embed integers, `bool`, `unit`, and tuples or records made from those types. Fully annotated compile-time and ordinary synchronous functions may be evaluated with these types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, integer `for` ranges, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Runtime resources and host effects are unavailable to the evaluator. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and division by zero during evaluation also produce compile errors.
+
+Tuple and record literals evaluate member expressions in source order. Tuples support positional projection and `local (first, second) = value` destructuring. Record fields follow ordinary visibility rules. A record literal must initialize each field once. A generic record constructor uses a concrete type supplied by context. Aggregate values can pass through evaluator calls or be embedded as ordinary inline values in runtime code. Aggregate evaluation supports up to 64 levels of nested data and shares the 65,536-entry allocation limit for values and generated declarations. Array and enum evaluation and floating-point arithmetic in the evaluator remain outside this draft.
 
 `for index in (start, stop, step):` evaluates the bounds and step once, from left to right, and binds an immutable integer for the block. As at runtime, the stop is exclusive, the omitted step is one, and signed negative steps count down. A zero step is a compile error, even if the range is empty. Advancing past the integer type's limit ends the range. In compile-time `for` and `while` loops, `break` exits the innermost loop and `continue` starts its next iteration. The evaluator supports integer ranges. Array iteration remains outside this draft.
 
@@ -871,7 +873,9 @@ emit makeAdder(14)
 
 `return quote def` in a compile-time function constructs an immutable declaration. It has explicit integer or Boolean parameter and result types and a body with one return expression. The quoted expression supports parameters, scalar literals, arithmetic, comparisons, and short-circuit Boolean operators. `splice(expression)` evaluates its operand in the generator's compile-time scope and inserts its integer or Boolean value. Ordinary quoted names refer to the generated function's parameters. A parameter with the same name as a generator local does not affect that local's lookup inside `splice`.
 
-The compiler checks the generated expression's operand and result types. Runtime evaluation preserves checked arithmetic and short-circuit order. Emitting the quotation installs a pure runtime function in the receiving module under the ordinary visibility and collision rules. Quoted declarations can use `meta.code.concat` and `meta.code.exported` like other generated declarations. Unrestricted quoted statements, references to resolved runtime symbols, and expression or statement code-node splices remain outside this draft.
+The compiler checks the generated expression's operand and result types. Runtime evaluation preserves checked arithmetic and short-circuit order. Emitting the quotation installs a pure runtime function in the receiving module under the ordinary visibility and collision rules. Quoted declarations can use `meta.code.concat` and `meta.code.exported` like other generated declarations.
+
+`meta.code.literal(value)` creates an immutable `meta.Expression` handle for an integer or Boolean. `meta.code.wrappingAdd`, `wrappingSub`, `wrappingMul`, and `equal` combine two expression handles and check the operand types when the builder runs. Use `splice<T>(node)` to insert an expression handle under an explicit integer or Boolean type. Use `splice<T>(functionHandle)(arguments...)` to make a direct call to a resolved concrete synchronous function with an explicit pure bound. Argument expressions follow quotation rules, and the function's parameter and result types must match exactly. A handle introduced through `meta.function<name>()` is resolved under the ordinary visibility rules at its lookup site. Statement code nodes and general quoted bodies remain outside this draft.
 
 ### Runtime type reflection
 
@@ -898,7 +902,7 @@ comptime build:
     build.check(verifyDouble)
 ```
 
-In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. `body()` gives that module a read-only `meta.Body` snapshot for an ordinary concrete pure function supported by the scalar evaluator. The snapshot exposes `nodeCount()`, `nodeTypeAt(index)`, `opcodeAt(index)`, and `calleeAt(index)`. Indices are zero-based, and `calleeAt` requires a named call node. Opcodes describe scalar evaluator instructions and are specific to this draft. For example, literal, local read, named call, and return have opcodes 1, 3, 8, and 9 respectively. Validators inspect the original checked facts before any edit is applied.
+In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. `body()` gives that module a read-only `meta.Body` snapshot for an ordinary concrete pure function supported by the evaluator, including supported aggregate types. The snapshot exposes `nodeCount()`, `nodeTypeAt(index)`, `opcodeAt(index)`, and `calleeAt(index)`. Indices are zero-based, and `calleeAt` requires a named call node. Opcodes describe evaluator instructions and are specific to this draft. For example, literal, local read, named call, and return have opcodes 1, 3, 8, and 9 respectively. Validators inspect the original checked facts before any edit is applied.
 
 `isExported()` checks a function declaration's visibility. `uses<Label>()` tests its effective effect row for a built-in effect or a visible nominal effect family. Aliases resolve to the same family. `meta.module()` yields the current module and `meta.module<name>()` resolves a visible module or dependency library through its ordinary source spelling. Both yield an opaque `meta.Module` handle. `functionCount()` and `functionAt(index)` enumerate visible concrete runtime definitions in source order with generated definitions appended in generation order. Re-exported functions are accessible by name and are not included as new definitions. In the declaring module, `importCount()` and `importAt(index)` enumerate imports that refer to modules in source order.
 
@@ -923,7 +927,7 @@ pure def forward<mode L: locality>(value: text @ L read) returns text @ L:
     return value
 ```
 
-One mode parameter can follow the other generic parameters in a synchronous function declaration. A `mode L: locality` on a borrowed input and result preserves the argument's lifetime. The same implementation accepts a local borrow or a program-lifetime value, and the origin checks still prevent a local borrow from escaping.
+Mode parameters follow the type, constant, and effect parameters in a synchronous function declaration and count toward its eight generic binders. Each mode parameter binds one top-level input. A `mode L: locality` on a borrowed input and result preserves the argument's lifetime. The same implementation accepts a local borrow or a program-lifetime value, and the origin checks still prevent a local borrow from escaping.
 
 ```dahl
 def clearFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A uses mutation:
@@ -931,7 +935,7 @@ def clearFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSli
     return move buffer
 ```
 
-A `mode A: access` binds a readable or write-only concrete mutable slice. The body checks against write-only access. A `mode M: multiplicity` binds a concrete callable, which the body may invoke at most once. If a result shares either mode, it must transfer the bound input directly. A direct call preserves the input's readability or callable reuse on that result. These modes add no runtime argument or wrapper. Other parameterized axes and richer mode-flow inference remain future work.
+A `mode A: access` binds a readable or write-only concrete mutable slice. The body checks against write-only access. A `mode M: multiplicity` binds a concrete callable, which the body may invoke at most once. A signature can combine axes or bind separate parameters of the same axis. If the result shares an access or multiplicity mode, it must transfer the input bound by that particular mode directly. A direct call preserves that input's readability or callable reuse on the result. Every input still obeys ordinary lifetime and ownership checks. These modes add no runtime argument or wrapper. Other parameterized axes and broader mode inference remain future work.
 
 ### Bulk slice operations
 
