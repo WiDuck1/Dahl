@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.36**
+**Draft specification 0.37**
 
 ## 1. Purpose and scope
 
@@ -763,7 +763,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.36 draft
+## 11. Advanced language features in the 0.37 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -784,7 +784,7 @@ A callback can carry a user-defined family whose operations use the argument-fre
 
 ### Effect handlers and one-shot continuations
 
-An effect family contains one to eight operations. Operations accept at most eight typed payloads of integer, Boolean, unit, or owned `string` type. Operation results may be integers, Booleans, unit, or owned strings. The tail-resume path also accepts argument-free floating-point operations. Synchronous functions can declare multiple families alongside built-in effects. Effects follow ordinary module visibility and imports. A function's visibility cannot exceed that of an effect in its signature. A `perform` or call forwarding a family requires a matching enclosing handler or declaration. Entry points and worker entry functions must discharge user-defined effects before returning. The compiler accepts at most 16 families in one build.
+An effect family contains one to eight operations. Operations accept at most eight typed payloads. The supported payload and result types are integer, Boolean, unit, program-lifetime `text`, owned `string`, and owned `array<T>` over supported copyable elements. The tail-resume path also accepts argument-free floating-point operations. Synchronous functions can declare multiple families alongside built-in effects. Effects follow ordinary module visibility and imports. A function's visibility cannot exceed that of an effect in its signature. A `perform` or call forwarding a family requires a matching enclosing handler or declaration. Entry points and worker entry functions must discharge user-defined effects before returning. The compiler accepts at most 16 families in one build.
 
 ```dahl
 effect Reader:
@@ -812,7 +812,9 @@ The resumable path supports scalar captures by value, scalar clause bodies, and 
 
 Clauses run outside the matched handler. A clause can perform an argument-free scalar operation supplied by an outer tail handler or declared tail effect. Active borrows, bulk plans, arena frames, locks, and unfinished worker and task groups prevent suspension.
 
-Heap handlers accept immutable owned string locals, owned string operation payloads, and owned string resume values. Use `move` to transfer a bound string. A case owns the string payload it receives. Explicit and implicit cancellation drop any still-owned strings in suspended protected frames from innermost to outermost. Normally leaving a scope or case drops its remaining strings. A heap handler can call a concrete synchronous helper with an effect bound of at most `heap` to create or consume an owned string. The runtime allocates a small owning descriptor when a string enters the handler and moves that descriptor between activations. The protected expression and whole handler still return scalar results. Other owned types, borrowed payloads, general nested resumable delegation, and cleanup through `?` in handler cases remain outside this draft.
+Heap handlers accept owned strings and supported owned arrays as immutable locals, operation payloads, resume arguments, and answers. Use `move` to transfer a bound owner. A case owns the payload it receives. A named protected function may take owned values in its first eight argument positions and return an owned result. The normal-return clause can consume the owned result of the protected expression. Explicit and implicit cancellation drop live owners in suspended protected frames from innermost to outermost. Normally leaving a scope or case drops its remaining owners. A concrete synchronous helper with an effect bound of at most `heap` can create or consume owners. The runtime boxes a small pointer-and-length descriptor when ownership first enters the handler, transfers the descriptor between activations, and unboxes any final answer. The backing buffer stays in place.
+
+Both local and heap frames can pass program-lifetime `text` through payloads, resume arguments, and results. Use a string literal, an existing text value from the same region, or a named protected call that produces supported text inside the region. A case can read this text through a synchronous helper. Text borrowed from a `string` owner cannot cross suspension. Literal-backed text uses an immutable descriptor table and requires no allocation in a local handler. General borrowed payloads, other move-only types, general nested resumable delegation, and cleanup through `?` in handler cases remain outside this draft.
 
 The compiler emits native LLVM blocks and explicit saved program counters. `handle local` reserves bounded stack storage without heap allocation. `handle heap` accounts for `heap` and releases its frame after producing an answer. Deep, argument-free handlers with scalar literal or compile-time tail resumptions retain the existing ordinary-call lowering. This path passes scalar substitutions and allocates no continuation frame.
 
@@ -857,9 +859,11 @@ comptime build:
     build.check(verifyDouble)
 ```
 
-In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. Validators inspect the original checked facts.
+In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. `body()` gives that module a read-only `meta.Body` snapshot for an ordinary concrete pure function supported by the scalar evaluator. The snapshot exposes `nodeCount()`, `nodeTypeAt(index)`, `opcodeAt(index)`, and `calleeAt(index)`. Indices are zero-based, and `calleeAt` requires a named call node. Opcodes describe scalar evaluator instructions and are specific to this draft. For example, literal, local read, named call, and return have opcodes 1, 3, 8, and 9 respectively. Validators inspect the original checked facts before any edit is applied.
 
-`build.replace(target, implementation)` takes two function handles. A validator defined in the selected root module can replace one of that module's synchronous ordinary function bodies with a direct call to a checked implementation. The compiler preserves the target symbol and parameter and result types, checks that its effect bound stays valid, and rechecks the totality of replacements used as fused or pooled kernels. It rejects duplicate replacements, forwarding cycles, and edits to bodies used by the compile-time evaluator or a resumable frame. General typed-body inspection and quotation, arbitrary body rewrites, child workspaces, tool capabilities, and opt-in runtime descriptors remain future work.
+`build.replace(target, implementation)` takes two function handles. A validator defined in the selected root module can replace one of that module's synchronous ordinary function bodies with a direct call to a checked implementation. `build.rewrite(target, implementation)` instead installs the handwritten implementation body and its lexical parameter names under the target's original signature. Both rewrite bodies must belong to the selected root module. The compiler rechecks changed bodies, any new specializations, and their effects after validation. Both edits preserve the target symbol and types and require the target's effect bound and kernel-totality guarantees to hold. The validator rejects duplicate edits, replacement cycles, and edits to bodies used by compile-time evaluation or a resumable frame. General typed quotation and splicing, tool capabilities, and opt-in runtime descriptors remain future work.
+
+Inside the selected root module's `comptime build` block, `build.workspace("preview-check", "preview")` registers an isolated check of another executable declared in the same explicit `bundle.toml`. Both arguments are literals. After the parent validators pass, the compiler checks each child in registration order with a fresh module graph, symbol table, and compile-time state. The child's own validators run in that workspace. The parent publishes an artifact only if every child succeeds. Children are check-only, and their diagnostics include the registered label. The root can register up to 16 children with unique names and targets. Children cannot register workspaces of their own or refer back to the parent target.
 
 ### Mode annotations
 
@@ -904,7 +908,11 @@ Map, zip and prefix fold require equal lengths. `filterInto` requires capacity f
 
 `par.gatherIntoOn(pool, input, indexes, move output, grain)` validates lengths and every index before submitting a copy job. Repeated gather indexes are allowed. `par.scatterIntoOn(pool, values, indexes, move output, grain, move scratch)` uses the same `result<unit, parError>` preflight as serial scatter. Only valid, distinct destinations can reach dispatch. Both operations reuse the existing pool and need 40 bytes per job slot for nonempty work.
 
-`par.scratchNeeded(filter, length, workers, grain)` returns `result<(usize, usize), parError>` with byte size and alignment. It includes the filter mask padded to alignment 8 and one eight-byte count per chunk. With `reduce` or `scan`, it includes only the chunk entries. Empty input requires zero bytes. Invalid worker or grain counts and unrepresentable sizes return `parError.scratch`. The pooled operations still take separate typed scratch slices.
+`par.segmentedScanIntoOn(pool, input, offsets, move output, monoid, grain, move scratch)` has the same offset and length requirements as the serial segmented scan. It computes per-chunk prefixes and then carries prefixes across chunk boundaries within each continuing segment. It preserves operand order, including for affine composition. Supply one `usize` scratch entry per chunk and at least 72 bytes per job slot for nonempty work.
+
+`par.treeReduceOn(pool, input, identity, combine, grain, move firstScratch, move secondScratch)` uses the same fixed pairing order as the serial tree, independently of worker count or grain. `combine` must be a named, provably total scalar kernel. For at least two inputs, the first scratch slice needs `ceil(input.len() / 2)` entries. If that first level contains more than one element, the second scratch slice needs `ceil(firstLevelLength / 2)` entries. Levels alternate between the scratch slices. An odd trailing element advances unchanged. Empty input returns the identity and a singleton returns its element without dispatch. Nonempty batches with pairs need 24 bytes per job slot.
+
+`par.scratchNeeded(filter, length, workers, grain)` returns `result<(usize, usize), parError>` with byte size and alignment. It includes the filter mask padded to alignment 8 and one eight-byte count per chunk. With `reduce`, `scan`, or `segmentedScan`, it includes only the chunk entries. Empty input requires zero bytes. Invalid worker or grain counts and unrepresentable sizes return `parError.scratch`. The pooled operations still take separate typed scratch slices.
 
 Use `par.input`, `par.map`, and `par.zipMap` inline or bind them to immutable locals. Compose or reuse a named plan with `par.writeInto` or `par.reducePlan`. Its input loans remain live for the binding's scope. A plan stays inside the declaring function and cannot cross suspension. The compiler validates reachable shapes before execution and evaluates a shared node once per element per traversal, without intermediate arrays. Plans and pool maps currently certify named single-return scalar kernels using wrapping operations, comparisons, and Boolean logic. Additional pooled operators, last-use loan shortening, and a general totality proof remain future work.
 

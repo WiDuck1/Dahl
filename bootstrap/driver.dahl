@@ -57,7 +57,8 @@ constant compilerMode: usize = 120
 constant paths: usize = 128
 constant pathCount: usize = 136
 constant diagnosticKind: usize = 144
-constant stateSize: usize = 152
+constant workspaceName: usize = 152
+constant stateSize: usize = 160
 constant objectCacheMagic: usize = 3696136833669847364
 constant cacheLimit: usize = 33554432
 constant llvmAssembly: i32 = 0
@@ -148,6 +149,7 @@ def cleanup():
 
 def fatal(reason: text):
     local errors = GetStdHandle(4294967284u32)
+    workspaceDiagnostic(errors)
     message(errors, "dahlc-native: ")
     message(errors, reason)
     message(errors, "\n")
@@ -250,6 +252,16 @@ def path(id: i32) returns pointer:
         fatal("invalid source path handle")
     return at(ptr(state(), paths), rawUsize(id) * pathStride)
 
+def workspaceDiagnostic(errors: pointer):
+    local context = state()
+    if context == nil():
+        return
+    local workspace = ptr(context, workspaceName)
+    if workspace != nil():
+        message(errors, "[workspace ")
+        local shown = send(errors, workspace, length(workspace))
+        message(errors, "] ")
+
 def beginDiagnostic(position: i32, severity: i32):
     local context = state()
     local mutable origin = 0
@@ -271,6 +283,7 @@ def beginDiagnostic(position: i32, severity: i32):
         elseif byte < 128 or byte >= 192:
             column = column + 1
     local errors = GetStdHandle(4294967284u32)
+    workspaceDiagnostic(errors)
     local shown = send(errors, name, length(name))
     message(errors, ":")
     sendNumber(errors, line)
@@ -565,8 +578,38 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         local name = path(a)
         local written = dahl_boot_write(name, length(name))
         return 0
+    if operation == 23:
+        return rawI32(ptr(context, workspaceName) != nil())
+    if operation == 24:
+        return checkWorkspace(a, b, c)
     fatal("unknown filesystem primitive")
     return -1
+
+def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
+    local parent = state()
+    if ptr(parent, workspaceName) != nil() or not validSpan(nameStart, nameLength) or nameLength < 1 or nameLength > 63:
+        fatal("invalid child workspace request")
+    local source = path(sourceId)
+    local root = path(rawI32(number(parent, inputRoot)))
+    local label = rawStack(64)
+    local copied = memcpy(label, at(ptr(parent, sourcePtr), rawUsize(nameStart)), rawUsize(nameLength))
+    rawStore(at(label, rawUsize(nameLength)), 0u8)
+    local child = allocate(stateSize)
+    setPtr(child, workspaceName, label)
+    setPtr(child, sourceName, source)
+    setPtr(child, outputMemory, allocate(initialIRBytes))
+    setNumber(child, outputCapacity, initialIRBytes)
+    rawStore(rawCounterBank(), child)
+    setNumber(child, inputRoot, rawUsize(intern(root)))
+    setNumber(child, inputPath, rawUsize(intern(source)))
+    local result = dahl_m0_bootstrapCompile()
+    rawStore(rawCounterBank(), parent)
+    release(ptr(child, sourcePtr))
+    release(ptr(child, scratchPtr))
+    release(ptr(child, paths))
+    release(ptr(child, outputMemory))
+    release(child)
+    return result
 
 def tempNextTo(dest: pointer, slot: usize) returns pointer:
     local absolute = rawStack(260)

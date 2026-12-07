@@ -1,0 +1,7 @@
+[bundle]
+name = "workspaceExample"
+version = "0.1.0"
+
+[executables]
+game = "game.dahl"
+preview = "preview.dahl"

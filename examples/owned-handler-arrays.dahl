@@ -1,0 +1,34 @@
+effect Exchange:
+    op swap(values: array<u32>) returns array<u32>
+
+def allocate() returns array<u32> uses heap:
+    match array.tryFilled(heap, 3, 14u32):
+        case result.ok(values):
+            return move values
+        case result.err(error):
+            while true:
+                pass
+
+def relay(values: array<u32>) returns array<u32> uses {Exchange, heap}:
+    return perform Exchange.swap(move values)
+
+def exchange() returns array<u32> uses heap:
+    return handle heap Exchange in relay(allocate()):
+        case return(values):
+            return move values
+        case swap(values, rest):
+            return resume(move rest, move values)
+
+def discardPending() returns array<u32> uses heap:
+    return handle shallow heap Exchange in relay(allocate()):
+        case swap(values, rest):
+            cancel(move rest)
+            return move values
+        case return(values):
+            return move values
+
+def main():
+    local values = exchange()
+    local afterCancel = discardPending()
+    if values[0] + values[1] + afterCancel[2] != 42:
+        return 1

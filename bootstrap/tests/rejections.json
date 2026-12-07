@@ -47,12 +47,12 @@
   {
     "name": "owned_effect_maybe_moved",
     "source": "effect Log:\n    op send(textValue: string) returns i32\ndef make() returns string uses heap:\n    return f\"message\"\ndef measure(textValue: string) returns i32 uses heap:\n    return 1\ndef example(flag: bool) returns i32 uses heap:\n    return handle heap Log in perform Log.send(make()):\n        case return(value):\n            return value\n        case send(textValue, rest):\n            if flag:\n                local size = measure(move textValue)\n            return measure(move textValue)\n",
-    "diagnostic": "owned string may be uninitialized after a move"
+    "diagnostic": "owned value may be uninitialized after a move"
   },
   {
     "name": "owned_effect_move_required",
     "source": "effect Log:\n    op send(textValue: string) returns i32\ndef make() returns string uses heap:\n    return f\"message\"\ndef measure(textValue: string) returns i32 uses heap:\n    return 1\ndef example() returns i32 uses heap:\n    return handle heap Log in perform Log.send(make()):\n        case return(value):\n            return value\n        case send(textValue, rest):\n            return measure(textValue)\n",
-    "diagnostic": "an owned string must be transferred explicitly with move"
+    "diagnostic": "an owned value must be transferred explicitly with move"
   },
   {
     "name": "build_callback_signature",
@@ -743,5 +743,20 @@
     "name": "diagnostic_expected_and_found",
     "source": "def main():\n    local flag: bool = 42u32\n",
     "diagnostic": "type mismatch: expected bool, found u32"
+  },
+  {
+    "name": "effect_text_from_owned_string",
+    "source": "effect Lookup:\n    op find(key: text) returns text\ndef search(message: string) returns text uses {Lookup, heap}:\n    return perform Lookup.find(message.asText())\n",
+    "diagnostic": "borrowed effect text must have program lifetime"
+  },
+  {
+    "name": "body_metadata_noncall",
+    "source": "pure def answer() returns u32:\n    return 42\ncomptime def validate():\n    local call = meta.function<answer>().body().calleeAt(0)\ncomptime build:\n    build.check(validate)\n",
+    "diagnostic": "calleeAt requires a call node"
+  },
+  {
+    "name": "workspace_without_bundle",
+    "source": "comptime build:\n    build.workspace(\"example\", \"child\")\ndef main():\n    pass\n",
+    "diagnostic": "build.workspace requires an explicit bundle.toml"
   }
 ]

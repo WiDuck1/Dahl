@@ -1,0 +1,12 @@
+pure def score() returns u32:
+    return 7
+
+comptime def verifyPreview():
+    meta.require(meta.function<score>().result() == meta.type<u32>(), "preview uses its own score type")
+
+comptime build:
+    build.check(verifyPreview)
+
+def main():
+    if score() != 7:
+        return 1

@@ -1,0 +1,13 @@
+pure def score() returns i32:
+    return 42
+
+comptime def verifyGame():
+    meta.require(meta.function<score>().result() == meta.type<i32>(), "game score type")
+
+comptime build:
+    build.check(verifyGame)
+    build.workspace("preview-check", "preview")
+
+def main():
+    if score() != 42:
+        return 1

@@ -69,6 +69,12 @@ export def dahl_runtime_check(status: i32) returns i32:
         return 112
     if auditMode == 13 and (allocations != 9 or sampleCount(countThreads) != 3):
         return 113
+    if auditMode == 14 and (allocations != 6 or sampleCount(countThreads) != 0):
+        return 114
+    if auditMode == 15 and (allocations != 80 or sampleCount(countThreads) != 20):
+        return 115
+    if auditMode == 16 and (allocations != 0 or sampleCount(countThreads) != 0):
+        return 116
     return 0
 
 export def memcpy(destination: pointer, source: pointer, count: usize) returns pointer:
@@ -187,23 +193,24 @@ def effectDetach(head: pointer, box: pointer):
     if next != nil():
         rawStore(rawOffset(next, 16), previous)
 
-export def dahl_effect_string_own(frame: pointer, data: pointer, length: usize) returns usize:
+export def dahl_effect_owner_box(frame: pointer, data: pointer, length: usize) returns usize:
     local box = dahl_native_require(32)
     rawStore(box, data)
     rawStore(rawOffset(box, 8), length)
     effectAttach(effectAddress(effectCurrent(frame), 3), box)
     return rawUsize(box)
 
-export def dahl_effect_string_release(frame: pointer, word: usize, destroy: usize):
+export def dahl_effect_owner_release(frame: pointer, word: usize, action: usize):
     if word == 0:
         return
     local box = rawFromAddress(word)
-    effectDetach(effectAddress(effectCurrent(frame), 3), box)
-    if destroy != 0:
+    if action != 2:
+        effectDetach(effectAddress(effectCurrent(frame), 3), box)
+    if action == 1:
         dahl_native_free(rawPointer(box))
     dahl_native_free(box)
 
-export def dahl_effect_string_bind(frame: pointer, word: usize):
+export def dahl_effect_owner_bind(frame: pointer, word: usize):
     local box = rawFromAddress(word)
     local head = effectAddress(effectCurrent(frame), 3)
     effectDetach(head, box)
@@ -272,6 +279,18 @@ def effectPassArgs(frame: pointer, destination: usize, arguments: usize):
     for i in (0usize, arguments):
         rawStore(effectAddress(activation, 4 + arguments - i - 1), dahl_effect_pop(frame))
 
+def effectPassOwners(frame: pointer, source: usize, destination: usize, arguments: usize, owners: usize):
+    if owners == 0:
+        return
+    local from = effectOwnerHead(frame, source)
+    local to = effectOwnerHead(frame, destination)
+    local activation = effectActivation(frame, destination)
+    for index in (0usize, arguments):
+        if rawAnd(owners, rawShiftLeft(1, index)) != 0:
+            local box = rawPointer(effectAddress(activation, 4 + index))
+            effectDetach(from, box)
+            effectAttach(to, box)
+
 def effectPushClause(frame: pointer, arguments: usize, owners: usize):
     local source = rawSize(effectAddress(frame, effectActive))
     local depth = rawSize(effectAddress(frame, effectDepth)) + 1
@@ -280,22 +299,16 @@ def effectPushClause(frame: pointer, arguments: usize, owners: usize):
     effectPassArgs(frame, destination, arguments)
     rawStore(effectAddress(frame, effectDepth), depth)
     effectOpen(frame, destination)
-    if owners != 0:
-        local from = effectOwnerHead(frame, source)
-        local to = effectOwnerHead(frame, destination)
-        local activation = effectActivation(frame, destination)
-        for index in (0usize, arguments):
-            if rawAnd(owners, rawShiftLeft(1, index)) != 0:
-                local box = rawPointer(effectAddress(activation, 4 + index))
-                effectDetach(from, box)
-                effectAttach(to, box)
+    effectPassOwners(frame, source, destination, arguments, owners)
 
-export def dahl_effect_call(frame: pointer, nextPc: usize, arguments: usize):
+export def dahl_effect_call(frame: pointer, nextPc: usize, arguments: usize, owners: usize):
     local callee = effectAddress(frame, effectCallee)
-    local destination = rawSize(callee) + 2
+    local source = rawSize(callee)
+    local destination = source + 2
     effectReserve(frame, destination)
     effectPassArgs(frame, destination, arguments)
     effectOpen(frame, destination)
+    effectPassOwners(frame, source, destination, arguments, owners)
     rawStore(effectAddress(effectCurrent(frame), 1), nextPc)
     rawStore(callee, destination)
 
@@ -334,35 +347,48 @@ export def dahl_effect_cancel(frame: pointer):
     local discarded = effectConsume(frame)
     effectDiscardProtected(frame)
 
-def effectDeliver(frame: pointer, depth: usize, answer: usize) returns usize:
+def effectMoveAnswer(frame: pointer, source: usize, destination: usize, answer: usize, owned: usize):
+    if owned != 0:
+        local box = rawFromAddress(answer)
+        effectDetach(effectOwnerHead(frame, source), box)
+        effectAttach(effectOwnerHead(frame, destination), box)
+    effectDropOwners(frame, source)
+
+def effectDeliver(frame: pointer, source: usize, depth: usize, answer: usize, owned: usize) returns usize:
     rawStore(effectAddress(frame, effectDepth), depth)
     if depth == 0:
+        if owned != 0:
+            effectDetach(effectOwnerHead(frame, source), rawFromAddress(answer))
+        effectDropOwners(frame, source)
         rawStore(effectAddress(frame, effectAnswer), answer)
         return 0
-    rawStore(effectAddress(frame, effectActive), depth * 2 - 1)
+    local destination = depth * 2 - 1
+    effectMoveAnswer(frame, source, destination, answer, owned)
+    rawStore(effectAddress(frame, effectActive), destination)
     dahl_effect_push(frame, answer)
     return rawSize(effectAddress(effectCurrent(frame), 1))
 
-export def dahl_effect_complete(frame: pointer, answer: usize) returns usize:
+export def dahl_effect_complete(frame: pointer, answer: usize, owned: usize) returns usize:
     local depth = rawSize(effectAddress(frame, effectDepth))
     local active = rawSize(effectAddress(frame, effectActive))
     if rawSize(effectAddress(frame, effectSuspended)) != 0:
         effectDiscardProtected(frame)
     rawStore(effectAddress(frame, effectSuspended), 0usize)
-    effectDropOwners(frame, active)
     if active == 0:
         if depth != 0 and rawSize(effectAddress(frame, effectMode)) == 1:
-            return effectDeliver(frame, depth, answer)
-        effectPushClause(frame, 0, 0)
-        dahl_effect_store(frame, 0, answer)
+            return effectDeliver(frame, active, depth, answer, owned)
+        dahl_effect_push(frame, answer)
+        effectPushClause(frame, 1, owned)
+        effectDropOwners(frame, active)
         return rawSize(effectAddress(frame, effectReturn))
     if remainder(active, 2) == 0:
         local target = rawSize(effectAddress(effectCurrent(frame), 1))
+        effectMoveAnswer(frame, active, active - 2, answer, owned)
         rawStore(effectAddress(frame, effectCallee), active - 2)
         rawStore(effectAddress(frame, effectActive), active - 2)
         dahl_effect_push(frame, answer)
         return target
-    return effectDeliver(frame, depth - 1, answer)
+    return effectDeliver(frame, active, depth - 1, answer, owned)
 
 export def dahl_effect_answer(frame: pointer) returns usize:
     local data = rawPointer(effectAddress(frame, effectData))
@@ -1435,6 +1461,126 @@ export def dahl_native_par_fold(poolValue: pointer, input: pointer, output: poin
         for chunk in (0usize, chunks):
             total = parCombine(operation, mask, total, rawSize(rawOffset(scratch, chunk * 8)))
     return total
+
+def parSegmentAt(offsets: pointer, count: usize, index: usize) returns usize:
+    local mutable first = 0usize
+    local mutable stop = count - 1
+    while stop - first > 1:
+        local midpoint = first + (stop - first) / 2
+        if rawSize(atWordOffset(offsets, midpoint)) <= index:
+            first = midpoint
+        else:
+            stop = midpoint
+    return first
+
+def atWordOffset(data: pointer, index: usize) returns pointer:
+    return rawOffset(data, index * 8)
+
+def parSegmentChunk(payload: pointer):
+    local input = rawPointer(payload)
+    local output = rawPointer(rawOffset(payload, 8))
+    local first = rawSize(rawOffset(payload, 16))
+    local stop = rawSize(rawOffset(payload, 24))
+    local offsets = rawPointer(rawOffset(payload, 32))
+    local offsetCount = rawSize(rawOffset(payload, 40))
+    local bytes = rawSize(rawOffset(payload, 48))
+    local operation = rawSize(rawOffset(payload, 56))
+    local subtotal = rawPointer(rawOffset(payload, 64))
+    local identity = parIdentity(operation, bytes)
+    local mask = parWordMask(bytes)
+    local mutable segment = parSegmentAt(offsets, offsetCount, first)
+    local mutable boundary = rawSize(atWordOffset(offsets, segment + 1))
+    local mutable accum = identity
+    for index in (first, stop):
+        if index == boundary:
+            while boundary <= index:
+                segment = segment + 1
+                boundary = rawSize(atWordOffset(offsets, segment + 1))
+            accum = identity
+        local offset = index * bytes
+        accum = parCombine(operation, mask, accum, parReadWord(rawOffset(input, offset), bytes, operation))
+        parWriteWord(rawOffset(output, offset), bytes, operation, accum)
+    rawStore(subtotal, accum)
+
+export def dahl_native_par_segmented(poolValue: pointer, input: pointer, output: pointer, offsets: pointer, length: usize, offsetCount: usize, bytes: usize, operation: usize, grain: usize, scratch: pointer, scratchLength: usize):
+    local chunks = parChunks(poolValue, length, grain, 72)
+    if chunks == 0:
+        return
+    parRequireSpan(length, bytes)
+    parRequireSpan(offsetCount, 8)
+    if scratchLength < chunks:
+        rawTrap()
+    local group = rawStack(16)
+    local payload = rawStack(72)
+    rawStore(payload, input)
+    rawStore(rawOffset(payload, 8), output)
+    rawStore(rawOffset(payload, 32), offsets)
+    rawStore(rawOffset(payload, 40), offsetCount)
+    rawStore(rawOffset(payload, 48), bytes)
+    rawStore(rawOffset(payload, 56), operation)
+    local mutable first = 0usize
+    dahl_native_jobs_open(poolValue, chunks, group)
+    for chunk in (0usize, chunks):
+        local stop = first + parAmount(length, chunks, chunk)
+        rawStore(rawOffset(payload, 16), first)
+        rawStore(rawOffset(payload, 24), stop)
+        rawStore(rawOffset(payload, 64), atWordOffset(scratch, chunk))
+        dahl_native_jobs_submit(group, rawFunction(parSegmentChunk), payload, 72)
+        first = stop
+    dahl_native_jobs_close(group)
+    if chunks == 1:
+        return
+    local mask = parWordMask(bytes)
+    local mutable carry = parIdentity(operation, bytes)
+    local mutable previousSegment = offsetCount
+    first = 0
+    rawStore(rawOffset(payload, 24), bytes)
+    rawStore(rawOffset(payload, 32), operation)
+    dahl_native_jobs_open(poolValue, chunks - 1, group)
+    for chunk in (0usize, chunks):
+        local stop = first + parAmount(length, chunks, chunk)
+        local firstSegment = parSegmentAt(offsets, offsetCount, first)
+        local lastSegment = parSegmentAt(offsets, offsetCount, stop - 1)
+        local subtotal = rawSize(atWordOffset(scratch, chunk))
+        if firstSegment == previousSegment:
+            local mutable endOfPrefix = rawSize(atWordOffset(offsets, firstSegment + 1))
+            if endOfPrefix > stop:
+                endOfPrefix = stop
+            rawStore(rawOffset(payload, 8), rawOffset(output, first * bytes))
+            rawStore(rawOffset(payload, 16), endOfPrefix - first)
+            rawStore(rawOffset(payload, 40), carry)
+            dahl_native_jobs_submit(group, rawFunction(parApplyPrefix), payload, 48)
+        if firstSegment == previousSegment and firstSegment == lastSegment:
+            carry = parCombine(operation, mask, carry, subtotal)
+        else:
+            carry = subtotal
+        previousSegment = lastSegment
+        first = stop
+    dahl_native_jobs_close(group)
+
+export def dahl_native_par_tree(poolValue: pointer, input: pointer, length: usize, primary: pointer, secondary: pointer, bytes: usize, grain: usize, worker: pointer) returns pointer:
+    if grain == 0:
+        rawTrap()
+    if length <= 1:
+        return input
+    parRequireSpan(length, bytes)
+    local mutable source = input
+    local mutable output = primary
+    local mutable other = secondary
+    local mutable count = length
+    while count > 1:
+        local pairs = count / 2
+        parMap(poolValue, source, nil(), output, pairs, bytes * 2, 0, bytes, grain, worker)
+        local even = pairs * 2
+        if even != count:
+            local copied = memcpy(rawOffset(output, pairs * bytes), rawOffset(source, even * bytes), bytes)
+            count = pairs + 1
+        else:
+            count = pairs
+        source = output
+        output = other
+        other = source
+    return source
 
 # Each cooperative task has an owning group link and a separate scheduler link.
 constant taskSibling: usize = 8

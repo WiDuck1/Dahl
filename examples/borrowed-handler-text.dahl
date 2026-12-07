@@ -1,0 +1,18 @@
+effect Lookup:
+    op find(key: text) returns text
+
+pure def textLength(value: text) returns usize:
+    return value.byteLen()
+
+pure def answer() returns text:
+    return handle local Lookup in perform Lookup.find("initial"):
+        case find(key, rest):
+            if textLength(key) == 7:
+                return resume(move rest, "42")
+            return "invalid"
+        case return(value):
+            return value
+
+def main():
+    if answer() != "42":
+        return 1
