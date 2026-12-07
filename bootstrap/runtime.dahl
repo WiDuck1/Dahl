@@ -61,6 +61,10 @@ export def dahl_runtime_check(status: i32) returns i32:
         return 108
     if auditMode == 9 and (allocations != 1 or sampleCount(countThreads) != 0):
         return 109
+    if auditMode == 10 and (allocations < 6 or sampleCount(countThreads) != 0):
+        return 110
+    if auditMode == 11 and (allocations != 9 or sampleCount(countThreads) != 4):
+        return 111
     return 0
 
 export def memcpy(destination: pointer, source: pointer, count: usize) returns pointer:
@@ -117,17 +121,18 @@ export def dahl_native_free(memory: pointer):
         if released != 0:
             countEvent(countFree)
 
-# Handler storage is an eight-word header followed by independently saved activations.
+# Handler storage starts inline. Even slots save protected calls and odd slots save cases.
 # The compiler emits all control-flow targets. Zero is the completed-handler target.
 constant effectActive: usize = 0
 constant effectDepth: usize = 1
 constant effectSuspended: usize = 2
 constant effectReturn: usize = 3
-constant effectShallow: usize = 4
+constant effectMode: usize = 4
 constant effectAnswer: usize = 5
-constant effectCallCapacity: usize = 6
+constant effectCapacity: usize = 6
 constant effectCallee: usize = 7
-constant effectHeader: usize = 8
+constant effectData: usize = 8
+constant effectHeader: usize = 9
 constant effectActivationWords: usize = 196
 constant effectStackStart: usize = 68
 
@@ -135,7 +140,24 @@ def effectAddress(frame: pointer, wordIndex: usize) returns pointer:
     return rawOffset(frame, wordIndex * 8)
 
 def effectActivation(frame: pointer, index: usize) returns pointer:
-    return effectAddress(frame, effectHeader + index * effectActivationWords)
+    return effectAddress(rawPointer(effectAddress(frame, effectData)), index * effectActivationWords)
+
+def effectReserve(frame: pointer, index: usize):
+    local capacityAddress = effectAddress(frame, effectCapacity)
+    local capacity = rawSize(capacityAddress)
+    if index < capacity:
+        return
+    if rawSize(effectAddress(frame, effectMode)) != 2 or index != capacity and index != capacity + 1:
+        rawTrap()
+    local bytes = capacity * effectActivationWords * 8
+    local dataAddress = effectAddress(frame, effectData)
+    local previous = rawPointer(dataAddress)
+    local expanded = dahl_native_require(bytes * 2)
+    local copied = memcpy(expanded, previous, bytes)
+    if previous != effectAddress(frame, effectHeader):
+        dahl_native_free(previous)
+    rawStore(dataAddress, expanded)
+    rawStore(capacityAddress, capacity * 2)
 
 def effectCurrent(frame: pointer) returns pointer:
     return effectActivation(frame, rawSize(effectAddress(frame, effectActive)))
@@ -147,13 +169,14 @@ def effectOpen(frame: pointer, index: usize):
     rawStore(effectAddress(activation, 2), 0usize)
     rawStore(effectAddress(frame, effectActive), index)
 
-export def dahl_effect_init(frame: pointer, returnPc: usize, shallow: usize, callCapacity: usize):
+export def dahl_effect_init(frame: pointer, returnPc: usize, mode: usize, capacity: usize):
     rawStore(effectAddress(frame, effectDepth), 0usize)
     rawStore(effectAddress(frame, effectSuspended), 0usize)
     rawStore(effectAddress(frame, effectReturn), returnPc)
-    rawStore(effectAddress(frame, effectShallow), shallow)
-    rawStore(effectAddress(frame, effectCallCapacity), callCapacity)
+    rawStore(effectAddress(frame, effectMode), mode)
+    rawStore(effectAddress(frame, effectCapacity), capacity)
     rawStore(effectAddress(frame, effectCallee), 0usize)
+    rawStore(effectAddress(frame, effectData), effectAddress(frame, effectHeader))
     effectOpen(frame, 0)
 
 export def dahl_effect_push(frame: pointer, value: usize):
@@ -183,26 +206,26 @@ def effectPassArgs(frame: pointer, destination: usize, arguments: usize):
     for i in (0usize, arguments):
         rawStore(effectAddress(activation, 4 + arguments - i - 1), dahl_effect_pop(frame))
 
-def effectPushClause(frame: pointer):
+def effectPushClause(frame: pointer, arguments: usize):
     local depth = rawSize(effectAddress(frame, effectDepth)) + 1
+    local destination = depth * 2 - 1
+    effectReserve(frame, destination)
+    effectPassArgs(frame, destination, arguments)
     rawStore(effectAddress(frame, effectDepth), depth)
-    effectOpen(frame, rawSize(effectAddress(frame, effectCallCapacity)) + depth - 1)
+    effectOpen(frame, destination)
 
 export def dahl_effect_call(frame: pointer, nextPc: usize, arguments: usize):
     local callee = effectAddress(frame, effectCallee)
-    local depth = rawSize(callee) + 1
-    if depth >= rawSize(effectAddress(frame, effectCallCapacity)):
-        rawTrap()
-    effectPassArgs(frame, depth, arguments)
-    effectOpen(frame, depth)
+    local destination = rawSize(callee) + 2
+    effectReserve(frame, destination)
+    effectPassArgs(frame, destination, arguments)
+    effectOpen(frame, destination)
     rawStore(effectAddress(effectCurrent(frame), 1), nextPc)
-    rawStore(callee, depth)
+    rawStore(callee, destination)
 
 export def dahl_effect_perform(frame: pointer, suspendedPc: usize, arguments: usize):
     rawStore(effectAddress(frame, effectSuspended), suspendedPc)
-    local destination = rawSize(effectAddress(frame, effectCallCapacity)) + rawSize(effectAddress(frame, effectDepth))
-    effectPassArgs(frame, destination, arguments)
-    effectPushClause(frame)
+    effectPushClause(frame, arguments)
 
 def effectConsume(frame: pointer) returns usize:
     local activation = effectCurrent(frame)
@@ -229,7 +252,7 @@ def effectDeliver(frame: pointer, depth: usize, answer: usize) returns usize:
     if depth == 0:
         rawStore(effectAddress(frame, effectAnswer), answer)
         return 0
-    rawStore(effectAddress(frame, effectActive), rawSize(effectAddress(frame, effectCallCapacity)) + depth - 1)
+    rawStore(effectAddress(frame, effectActive), depth * 2 - 1)
     dahl_effect_push(frame, answer)
     return rawSize(effectAddress(effectCurrent(frame), 1))
 
@@ -238,20 +261,23 @@ export def dahl_effect_complete(frame: pointer, answer: usize) returns usize:
     local active = rawSize(effectAddress(frame, effectActive))
     rawStore(effectAddress(frame, effectSuspended), 0usize)
     if active == 0:
-        if depth != 0 and rawSize(effectAddress(frame, effectShallow)) != 0:
+        if depth != 0 and rawSize(effectAddress(frame, effectMode)) == 1:
             return effectDeliver(frame, depth, answer)
-        effectPushClause(frame)
+        effectPushClause(frame, 0)
         dahl_effect_store(frame, 0, answer)
         return rawSize(effectAddress(frame, effectReturn))
-    if active < rawSize(effectAddress(frame, effectCallCapacity)):
+    if remainder(active, 2) == 0:
         local target = rawSize(effectAddress(effectCurrent(frame), 1))
-        rawStore(effectAddress(frame, effectCallee), active - 1)
-        rawStore(effectAddress(frame, effectActive), active - 1)
+        rawStore(effectAddress(frame, effectCallee), active - 2)
+        rawStore(effectAddress(frame, effectActive), active - 2)
         dahl_effect_push(frame, answer)
         return target
     return effectDeliver(frame, depth - 1, answer)
 
 export def dahl_effect_answer(frame: pointer) returns usize:
+    local data = rawPointer(effectAddress(frame, effectData))
+    if data != effectAddress(frame, effectHeader):
+        dahl_native_free(data)
     return rawSize(effectAddress(frame, effectAnswer))
 
 export def dahl_native_write(data: pointer, length: usize):
@@ -1125,6 +1151,131 @@ export def dahl_native_par_filter(poolValue: pointer, input: pointer, output: po
         position = position + amount
     dahl_native_jobs_close(group)
     return selected
+
+def parWordMask(bytes: usize) returns usize:
+    if bytes == 8:
+        return largest
+    return rawShiftLeft(1, bytes * 8) - 1
+
+def parIdentity(operation: usize, bytes: usize) returns usize:
+    if operation == 4 or operation == 5:
+        return parWordMask(bytes)
+    if operation == 7:
+        return 1
+    return 0
+
+def parCombine(operation: usize, mask: usize, left: usize, right: usize) returns usize:
+    if operation == 1:
+        return rawAnd(wrappingAdd(left, right), mask)
+    if operation == 2:
+        return wrappingSub(wrappingAdd(left, right), rawAnd(left, right))
+    if operation == 3:
+        return wrappingSub(wrappingAdd(left, right), rawShiftLeft(rawAnd(left, right), 1))
+    if operation == 4:
+        return rawAnd(left, right)
+    if operation == 7:
+        local a = rawU32(left)
+        local b = rawU32(rawShiftRight(left, 32))
+        local c = rawU32(right)
+        local d = rawU32(rawShiftRight(right, 32))
+        local scale = wrappingMul(c, a)
+        local offset = wrappingAdd(wrappingMul(c, b), d)
+        return rawUsize(scale) + rawShiftLeft(rawUsize(offset), 32)
+    if (operation == 5 and left < right) or (operation == 6 and left > right):
+        return left
+    return right
+
+def parReadWord(address: pointer, bytes: usize, operation: usize) returns usize:
+    if operation == 7:
+        return rawUsize(rawWord(address)) + rawShiftLeft(rawUsize(rawWord(rawOffset(address, 4))), 32)
+    if bytes == 1:
+        return rawUsize(rawByte(address))
+    if bytes == 4:
+        return rawUsize(rawWord(address))
+    return rawSize(address)
+
+def parWriteWord(address: pointer, bytes: usize, operation: usize, value: usize):
+    if operation == 7:
+        rawStore(address, rawU32(value))
+        rawStore(rawOffset(address, 4), rawU32(rawShiftRight(value, 32)))
+    elseif bytes == 1:
+        rawStore(address, rawU8(value))
+    elseif bytes == 4:
+        rawStore(address, rawU32(value))
+    else:
+        rawStore(address, value)
+
+def parFoldChunk(payload: pointer):
+    local input = rawPointer(payload)
+    local output = rawPointer(rawOffset(payload, 8))
+    local length = rawSize(rawOffset(payload, 16))
+    local bytes = rawSize(rawOffset(payload, 24))
+    local operation = rawSize(rawOffset(payload, 32))
+    local scratch = rawPointer(rawOffset(payload, 40))
+    local mask = parWordMask(bytes)
+    local mutable total = parIdentity(operation, bytes)
+    for index in (0usize, length):
+        local offset = index * bytes
+        total = parCombine(operation, mask, total, parReadWord(rawOffset(input, offset), bytes, operation))
+        if output != nil():
+            parWriteWord(rawOffset(output, offset), bytes, operation, total)
+    rawStore(scratch, total)
+
+def parApplyPrefix(payload: pointer):
+    local output = rawPointer(rawOffset(payload, 8))
+    local length = rawSize(rawOffset(payload, 16))
+    local bytes = rawSize(rawOffset(payload, 24))
+    local operation = rawSize(rawOffset(payload, 32))
+    local prefix = rawSize(rawOffset(payload, 40))
+    local mask = parWordMask(bytes)
+    for index in (0usize, length):
+        local target = rawOffset(output, index * bytes)
+        parWriteWord(target, bytes, operation, parCombine(operation, mask, prefix, parReadWord(target, bytes, operation)))
+
+export def dahl_native_par_fold(poolValue: pointer, input: pointer, output: pointer, length: usize, bytes: usize, operation: usize, grain: usize, scratch: pointer, scratchLength: usize) returns usize:
+    local chunks = parChunks(poolValue, length, grain, 48)
+    local mutable total = parIdentity(operation, bytes)
+    if chunks == 0:
+        return total
+    parRequireSpan(length, bytes)
+    if scratchLength < chunks:
+        rawTrap()
+    local group = rawStack(16)
+    local payload = rawStack(48)
+    rawStore(rawOffset(payload, 24), bytes)
+    rawStore(rawOffset(payload, 32), operation)
+    local mutable position = 0usize
+    dahl_native_jobs_open(poolValue, chunks, group)
+    for chunk in (0usize, chunks):
+        local amount = parAmount(length, chunks, chunk)
+        rawStore(payload, rawOffset(input, position * bytes))
+        if output == nil():
+            rawStore(rawOffset(payload, 8), nil())
+        else:
+            rawStore(rawOffset(payload, 8), rawOffset(output, position * bytes))
+        rawStore(rawOffset(payload, 16), amount)
+        rawStore(rawOffset(payload, 40), rawOffset(scratch, chunk * 8))
+        dahl_native_jobs_submit(group, rawFunction(parFoldChunk), payload, 48)
+        position = position + amount
+    dahl_native_jobs_close(group)
+    local mask = parWordMask(bytes)
+    if output != nil() and chunks > 1:
+        position = parAmount(length, chunks, 0)
+        total = rawSize(scratch)
+        dahl_native_jobs_open(poolValue, chunks - 1, group)
+        for chunk in (1usize, chunks):
+            local amount = parAmount(length, chunks, chunk)
+            rawStore(rawOffset(payload, 8), rawOffset(output, position * bytes))
+            rawStore(rawOffset(payload, 16), amount)
+            rawStore(rawOffset(payload, 40), total)
+            dahl_native_jobs_submit(group, rawFunction(parApplyPrefix), payload, 48)
+            total = parCombine(operation, mask, total, rawSize(rawOffset(scratch, chunk * 8)))
+            position = position + amount
+        dahl_native_jobs_close(group)
+    else:
+        for chunk in (0usize, chunks):
+            total = parCombine(operation, mask, total, rawSize(rawOffset(scratch, chunk * 8)))
+    return total
 
 # Each cooperative task has an owning group link and a separate scheduler link.
 constant taskSibling: usize = 8

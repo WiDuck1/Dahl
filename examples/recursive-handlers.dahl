@@ -1,0 +1,44 @@
+effect Reader:
+    op read(position: i32) returns i32
+
+def sumFrom(position: i32) returns i32 uses Reader:
+    if position == 0:
+        return 0
+    local value = perform Reader.read(position)
+    return wrappingAdd(value, advance(position - 1))
+
+def advance(position: i32) returns i32 uses Reader:
+    return sumFrom(position)
+
+def repeated(count: i32) returns i32 uses Reader:
+    local mutable position = 0
+    local mutable total = 0
+    while position < count:
+        total = wrappingAdd(total, perform Reader.read(position))
+        position = position + 1
+    return total
+
+def recursive(count: i32, stop: i32) returns i32 uses heap:
+    return handle heap Reader in sumFrom(count):
+        case return(total):
+            return total
+        case read(position, rest):
+            if position == stop:
+                cancel(move rest)
+                return 0
+            return wrappingAdd(resume(move rest, position), 1)
+
+def iterative(count: i32) returns i32 uses heap:
+    return handle heap Reader in repeated(count):
+        case read(position, rest):
+            return wrappingAdd(resume(move rest, position), 1)
+        case return(total):
+            return total
+
+def main():
+    if recursive(1000, 0) != 501500:
+        return 1
+    if iterative(1000) != 500500:
+        return 2
+    if recursive(1000, 4) != 996:
+        return 3

@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.34**
+**Draft specification 0.35**
 
 ## 1. Purpose and scope
 
@@ -763,7 +763,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.34 draft
+## 11. Advanced language features in the 0.35 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -806,7 +806,9 @@ The example returns `50`. Write one clause per operation and one `case return(va
 
 `cancel(move rest)` consumes the continuation and yields unit. Returning before consuming it cancels it implicitly. The checker rejects use after consumption, including consumption in a branch that can reach a second use. A clause can consume its continuation in either of two mutually exclusive branches.
 
-The resumable path supports scalar captures by value, scalar clause bodies, and concrete, nonrecursive scalar calls in the protected expression. It accepts `if`, locals, and scalar arithmetic in those calls. Clauses can call concrete scalar functions with an empty effect row. The resumable path rejects loops in the protected call graph and outward operations in clauses. Active borrows, arena frames, locks, and unfinished worker and task groups prevent suspension. Owned and borrowed operation payloads, suspended owner cleanup, recursive resumable paths, and forwarding user-defined families through open effect rows remain outside this draft.
+The resumable path supports scalar captures by value, scalar clause bodies, and concrete scalar calls in the protected expression. It accepts `if`, locals, and scalar arithmetic in those calls. A deep `handle heap` also accepts `while` and recursive calls, including mutual recursion. Its dispatcher grows heap storage for protected calls and waiting cases when needed. Recursive suspension and resumption use that storage instead of nesting native calls. Local and shallow handlers require an acyclic, bounded protected call graph.
+
+Clauses can call concrete scalar functions with an empty effect row. The resumable path rejects outward operations in clauses. Active borrows, bulk plans, arena frames, locks, and unfinished worker and task groups prevent suspension. Owned and borrowed operation payloads, suspended owner cleanup, shallow delegation, and forwarding user-defined families through open effect rows remain outside this draft.
 
 The compiler emits native LLVM blocks and explicit saved program counters. `handle local` reserves bounded stack storage without heap allocation. `handle heap` accounts for `heap` and releases its frame after producing an answer. Deep, argument-free handlers with scalar literal or compile-time tail resumptions retain the existing ordinary-call lowering. This path passes scalar substitutions and allocates no continuation frame.
 
@@ -832,7 +834,26 @@ record Actor:
 emit meta.code.constant("ActorBytes", meta.type<Actor>().size())
 ```
 
-Derives on concrete records and enums run in declaration order, then module-level compile-time actions run in source order. `meta.code.constant` makes one module-local typed constant from a literal identifier and a reifiable scalar. `emit` inserts it subject to ordinary name-collision rules. Full typed-body inspection, quotation, declaration and body rewriting, build workspaces, and opt-in runtime descriptor tables remain future work.
+Derives on concrete records and enums run in declaration order, then module-level compile-time actions run in source order. `meta.code.constant` makes one module-local typed constant from a literal identifier and a reifiable scalar. `meta.code.getter(name, type, index)` makes one module-local pure function over a shared reference to a concrete record. The zero-based index selects a visible numeric or Boolean field, and that field determines the function's result type. `emit` or a derive inserts the typed declaration subject to ordinary name-collision rules.
+
+### Build validation
+
+The selected executable or library entry module may contain one `comptime build:` block. After declaration generation and constant checks, this block registers post-check validators by calling `build.check(functionName)`. A validator is a concrete, zero-argument `comptime def` that returns `unit`. Registration is limited to the selected module. Blocks in imported modules remain dormant. Validators run in registration order after runtime type, ownership, and effect checking. An assertion failure prevents artifact publication.
+
+```dahl
+pure def double(value: u32) returns u32:
+    return wrappingAdd(value, value)
+
+comptime def verifyDouble():
+    local info = meta.function<double>()
+    meta.require(info.parameterAt(0) == meta.type<u32>(), "double must take u32")
+    meta.require(info.isPure(), "double must remain pure")
+
+comptime build:
+    build.check(verifyDouble)
+```
+
+In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. Validators can inspect these checked facts and report diagnostics. General typed-body inspection, quotation and rewriting, child workspaces, tool capabilities, and opt-in runtime descriptors remain future work.
 
 ### Mode annotations
 
@@ -845,7 +866,15 @@ pure def forward<mode L: locality>(value: text @ L read) returns text @ L:
     return value
 ```
 
-One `mode L: locality` parameter can follow the other generic parameters in a synchronous function declaration. Bind it on one borrowed parameter. A borrowed result annotated with the same mode preserves the argument's lifetime. The same implementation accepts a local borrow or a program-lifetime value, and the origin checks still prevent a local borrow from escaping. The mode adds no runtime argument or wrapper. Other parameterized axes and richer mode-flow inference remain future work.
+One mode parameter can follow the other generic parameters in a synchronous function declaration. A `mode L: locality` on a borrowed input and result preserves the argument's lifetime. The same implementation accepts a local borrow or a program-lifetime value, and the origin checks still prevent a local borrow from escaping.
+
+```dahl
+def clearFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A uses mutation:
+    buffer[0] = 0
+    return move buffer
+```
+
+A `mode A: access` binds a readable or write-only concrete mutable slice. The body checks against write-only access. If a result shares the mode, it must transfer the bound input directly. A direct call preserves the input's readability on that result. These modes add no runtime argument or wrapper. Other parameterized axes and richer mode-flow inference remain future work.
 
 ### Bulk slice operations
 
@@ -855,6 +884,8 @@ Map, zip and prefix fold require equal lengths. `filterInto` requires capacity f
 
 `par.reduce(input, par.wrappingSum<u32>())` uses a certified associative operation and returns its identity for an empty input. `par.scanInto(input, move output, par.wrappingSum<u32>())` writes the inclusive prefixes to a same-length output. The supported unsigned-integer monoids are `wrappingSum`, `bitAnd`, `bitOr`, `bitXor`, `minimum`, and `maximum`. Their types must match the input element type. Use the ordered fold or prefix fold to preserve arbitrary callback order, including strict floating-point addition.
 
+`par.affineU32()` composes affine maps represented by `(u32, u32)` pairs. Combining `(a, b)` then `(c, d)` yields `(c * a, c * b + d)` with wrapping arithmetic, starting from the identity `(1, 0)`. The combination is associative and preserves operand order.
+
 `par.treeReduce(input, identity, combine, move scratch)` combines adjacent pairs left to right at each level, carries an odd trailing element, and repeats until one value remains. Empty input yields the identity. For input of two or more elements, scratch needs capacity for the first level rounded up. `par.segmentedScanInto(input, offsets, move output, monoid)` performs an inclusive scan per segment, including empty segments. The offsets must start at zero, be nondecreasing, and end at the input length. It checks offsets and lengths before writing.
 
 `par.scatterInto(values, indexes, move destination, move scratch)` returns `result<unit, parError>`. Scratch is a `u8` slice with space for one marker per destination element. The operation validates equal input lengths, scratch capacity, and valid distinct indexes before writing the destination. Errors are `parError.length`, `parError.scratch`, `parError.bounds`, or `parError.duplicate`. A failed operation preserves the destination. Scratch contents are temporary.
@@ -863,7 +894,9 @@ Map, zip and prefix fold require equal lengths. `filterInto` requires capacity f
 
 `par.filterIntoOn(pool, input, move output, predicate, grain, move mask, move counts)` returns the number of elements retained. Output capacity must be at least the input length. Supply a mutable `u8` mask with one byte per input element and a mutable `usize` count slice with one entry per chunk. For nonempty input the chunk count is the smaller of the worker count and `max(1, input.len() / grain)`. A nonempty filter batch requires 40 bytes per job slot. It validates all capacities before starting. Workers evaluate the predicate once per element and count each chunk's matches. Ordered chunk offsets give the copy jobs disjoint output ranges. The result preserves input order and leaves the unused output tail intact. The operation uses existing workers and caller-provided scratch, with no per-batch allocation.
 
-Use `par.input`, `par.map`, and `par.zipMap` as inline plans inside `par.writeInto` or `par.reducePlan`. The compiler validates shapes before execution and evaluates the plan in a single traversal without intermediate arrays. Inline plans and pool maps currently certify named single-return scalar kernels using wrapping operations, comparisons, and Boolean logic. Richer plan storage, additional pool-backed operators, and a general totality proof remain future work.
+`par.reduceOn(pool, input, monoid, grain, move scratch)` and `par.scanIntoOn(pool, input, move output, monoid, grain, move scratch)` accept the certified unsigned or affine monoids. Supply one `usize` scratch entry per chunk and at least 48 bytes per job slot for nonempty work. Each chunk computes ordered prefixes or a subtotal. For a scan, the compiler's runtime combines the subtotals in input order and applies the resulting prefix to each disjoint chunk. Empty reductions return the identity. Empty scans leave the output untouched. Both operations contribute `threads` and `mutation` and reuse the caller's pool and scratch.
+
+Use `par.input`, `par.map`, and `par.zipMap` inline or bind them to immutable locals. Compose or reuse a named plan with `par.writeInto` or `par.reducePlan`. Its input loans remain live for the binding's scope. A plan stays inside the declaring function and cannot cross suspension. The compiler validates reachable shapes before execution and evaluates a shared node once per element per traversal, without intermediate arrays. Plans and pool maps currently certify named single-return scalar kernels using wrapping operations, comparisons, and Boolean logic. Additional pooled operators, last-use loan shortening, and a general totality proof remain future work.
 
 ## Design references
 

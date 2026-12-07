@@ -1,5 +1,65 @@
 [
   {
+    "name": "build_callback_signature",
+    "source": "comptime def wrong() returns i32:\n    return 1\ncomptime build:\n    build.check(wrong)\ndef main():\n    pass\n",
+    "diagnostic": "build.check requires a concrete comptime def returning unit with no parameters"
+  },
+  {
+    "name": "build_registration_outside_root",
+    "source": "comptime def validate():\n    pass\ncomptime(build.check(validate))\ndef main():\n    pass\n",
+    "diagnostic": "build.check can register only in the selected root module's comptime build"
+  },
+  {
+    "name": "build_duplicate_validator",
+    "source": "comptime def validate():\n    pass\ncomptime build:\n    build.check(validate)\n    build.check(validate)\ndef main():\n    pass\n",
+    "diagnostic": "build validator is already registered"
+  },
+  {
+    "name": "reflection_early_function_query",
+    "source": "def value() returns i32:\n    return 42\ncomptime(meta.require(meta.function<value>().arity() == 0, \"arity\"))\ndef main():\n    pass\n",
+    "diagnostic": "function metadata queries require a post-check build validator"
+  },
+  {
+    "name": "reflection_getter_bounds",
+    "source": "record Status:\n    healthy: bool\nemit meta.code.getter(\"getStatus\", meta.type<Status>(), 1)\ndef main():\n    pass\n",
+    "diagnostic": "compile-time metadata index is out of bounds"
+  },
+  {
+    "name": "bulk_plan_loan",
+    "source": "pure def add(left: u32, right: u32) returns u32:\n    return wrappingAdd(left, right)\ndef invalid(first: ref array<u32>, second: ref mutable array<u32>) returns u32:\n    local merged = par.zipMap(par.input(first.asSlice()), par.input(second.asSlice()), add)\n    second[0] = 11\n    return par.reducePlan(merged, par.wrappingSum<u32>())\n",
+    "diagnostic": "place is borrowed by a live bulk plan"
+  },
+  {
+    "name": "bulk_plan_escape",
+    "source": "def invalid(input: slice<u32>):\n    local plan = par.input(input)\n    return plan\n",
+    "diagnostic": "a bulk plan can only be used as input to a bulk plan operation"
+  },
+  {
+    "name": "bulk_plan_suspension",
+    "source": "async def invalid() returns u32 uses heap, schedule, io:\n    match array.tryFilled(heap, 1, 1u32):\n        case result.ok(values):\n            local plan = par.input(values.asSlice())\n            await sleepMs(1)\n            return par.reducePlan(plan, par.wrappingSum<u32>())\n        case result.err(error):\n            return 0\n",
+    "diagnostic": "a bulk plan cannot remain live across suspension"
+  },
+  {
+    "name": "access_mode_read",
+    "source": "def invalid<mode A: access>(input: mutableSlice<u32> @ A) returns u32:\n    return input[0]\n",
+    "diagnostic": "a write-only element cannot be read"
+  },
+  {
+    "name": "access_mode_return_source",
+    "source": "def invalid<mode A: access>(input: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A:\n    local other = move input\n    return move other\n",
+    "diagnostic": "an access-mode result must return move of the mode-bound input"
+  },
+  {
+    "name": "access_mode_writeonly_result",
+    "source": "def identity<mode A: access>(input: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A:\n    return move input\ndef invalid(input: mutableSlice<u32> @ write) returns u32:\n    local result = identity(move input)\n    return result[0]\n",
+    "diagnostic": "a write-only element cannot be read"
+  },
+  {
+    "name": "pooled_fold_scratch",
+    "source": "def invalid(workers: ref mutable pool, input: slice<u32>, scratch: mutableSlice<u32>) returns u32:\n    return par.reduceOn(move workers, input, par.wrappingSum<u32>(), 1, move scratch)\n",
+    "diagnostic": "pooled folds need readable mutableSlice<usize> scratch"
+  },
+  {
     "name": "comptime_runtime_call",
     "source": "comptime def seed() returns i32:\n    return 2\ndef main():\n    return seed()\n",
     "diagnostic": "compile-time function requires comptime(...)"
@@ -92,12 +152,12 @@
   {
     "name": "locality_unbound_result",
     "source": "pure def invalid<mode L: locality>() returns text @ L:\n    return \"static\"\n",
-    "diagnostic": "a locality result must share the mode of a borrowed input"
+    "diagnostic": "a mode result must share the mode of a borrowed input"
   },
   {
     "name": "locality_duplicate_input",
     "source": "pure def invalid<mode L: locality>(first: text @ L, second: text @ L) returns text @ L:\n    return first\n",
-    "diagnostic": "only one input can bind a locality parameter"
+    "diagnostic": "only one input can bind a mode parameter"
   },
   {
     "name": "locality_owner_escape",

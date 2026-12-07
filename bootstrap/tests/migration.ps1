@@ -67,11 +67,15 @@ $examples = [ordered]@{
     derive = 'examples/derive.dahl'
     'nested-handlers' = 'examples/nested-handlers.dahl'
     continuations = 'examples/continuations.dahl'
+    'recursive-handlers' = 'examples/recursive-handlers.dahl'
+    'build-validation' = 'examples/build-validation.dahl'
+    'build-fixture' = 'bootstrap/tests/build-fixture/main.dahl'
     'effect-aliases' = 'examples/effect-aliases'
     'write-mode' = 'examples/write-mode.dahl'
     'parallel-preflight' = 'examples/parallel-preflight.dahl'
     'parallel-pool' = 'examples/parallel-pool.dahl'
     'parallel-fusion' = 'examples/parallel-fusion.dahl'
+    'parallel-prefixes' = 'examples/parallel-prefixes.dahl'
 }
 foreach ($optimization in 0, 2) {
     foreach ($example in $examples.Keys) {
@@ -81,7 +85,7 @@ foreach ($optimization in 0, 2) {
         if ($example -eq 'hello' -and $output -cne 'Health: 70') { throw "Unexpected hello output. $output" }
         if ($example -eq 'error-handling' -and ($output -join '|') -cne 'Doubled port: 16160|Invalid port') { throw "Unexpected error handling example output. $output" }
         $allowedImports = @('KERNEL32.DLL')
-        if ($example -eq 'continuations') { $allowedImports += 'KERNELBASE.DLL' }
+        if ($example -in 'continuations', 'recursive-handlers') { $allowedImports += 'KERNELBASE.DLL' }
         $imports = Assert-WindowsImports $path $allowedImports
         Write-Output "Ran $example at -O$optimization with PE imports $imports"
     }
@@ -101,7 +105,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion') {
+    foreach ($example in 'effect-rows', 'effect-handlers', 'reflection', 'parallel', 'advanced-language', 'comptime', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'build-validation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -136,6 +140,24 @@ if (!$heapHandler.Success -or $heapHandler.Value -notmatch 'call ptr @dahl_nativ
     throw 'The heap handler must allocate and release its frame'
 }
 Write-Output 'Verified stack-only local continuations and heap frame release in direct LLVM IR'
+
+$validationFile = Join-Path $build 'validation-atomic.dahl'
+$validationExe = Join-Path $build 'validation-atomic.exe'
+$validationSource = Get-Content -LiteralPath (Join-Path $root $examples['build-validation']) -Raw
+[IO.File]::WriteAllText($validationFile, $validationSource)
+$null = Invoke-Checked $compilerPath @('build', $validationFile, '-o', $validationExe)
+$previous = (Get-FileHash -LiteralPath $validationExe).Hash
+[IO.File]::WriteAllText($validationFile, $validationSource.Replace('target.arity() == 1', 'target.arity() == 2'))
+$validationDiagnostic = Join-Path $build 'validation-atomic.stderr'
+& $compilerPath build $validationFile -o $validationExe 2> $validationDiagnostic
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $validationDiagnostic) -notmatch 'compile-time assertion failed: "calculate must accept one argument"') {
+    throw "Unexpected build-validator result. $(Get-Content -Raw -LiteralPath $validationDiagnostic)"
+}
+if ((Get-FileHash -LiteralPath $validationExe).Hash -ne $previous) {
+    throw 'A failed post-check build validator replaced the previous executable'
+}
+$null = Invoke-Checked $validationExe @()
+Write-Output 'Verified that a failed post-check build validator preserves the previous executable'
 
 $fusedIR = Join-Path $build 'parallel-fusion.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-fusion']), '--emit', 'optimized-llvm', '-o', $fusedIR)
@@ -230,7 +252,7 @@ Copy-Item -LiteralPath $compilerPath -Destination $auditCompiler -Force
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'audit-startup.dahl'), '--platform-source', '--emit', 'object', '-o', $auditStartup)
 $runtimeSource = Get-Content -Raw (Join-Path $root 'bootstrap/runtime.dahl')
 $auditMode = 0
-foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations') {
+foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'formatted-strings', 'result-cleanup', 'parallel-pool', 'continuations', 'recursive-handlers', 'parallel-prefixes') {
     $auditMode++
     $runtimeSource.Replace('constant auditMode: i32 = 0', "constant auditMode: i32 = $auditMode") |
         Set-Content -LiteralPath $auditSource -Encoding ascii
@@ -239,7 +261,7 @@ foreach ($example in 'strings', 'references', 'arena', 'workers', 'tasks', 'form
     $source = $examples[$example]
     if ($example -eq 'result-cleanup') { $source = 'bootstrap/tests/error-handling.dahl' }
     $allowedImports = @('KERNEL32.DLL')
-    if ($example -eq 'continuations') { $allowedImports += 'KERNELBASE.DLL' }
+    if ($example -in 'continuations', 'recursive-handlers') { $allowedImports += 'KERNELBASE.DLL' }
     foreach ($optimization in 0, 2) {
         $path = Join-Path $audit "$example-O$optimization.exe"
         $null = Invoke-Checked $auditCompiler @('build', (Join-Path $root $source), '--opt', $optimization, '-o', $path)

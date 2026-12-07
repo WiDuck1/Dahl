@@ -1,8 +1,20 @@
 # Native Dahl compiler verification
 
+## Dahl 0.35 advanced language features
+
+The Windows x64 regression suite passed 138 invalid-source fixtures and 108 native example runs. The advanced examples ran at `-O0` through `-O3`. The existing floating-point suite passed 297 cases at each of `-O0` and `-O2`. All 20 marked book examples compiled. [Regression suite](tests/migration.ps1) · [Draft 0.35 specification](../dahl-language-spec-0.35.md)
+
+The recursive handler fixture resumes 1,000 requests through mutually recursive scalar functions and 1,000 requests through a loop. A separate branch cancels a deeply suspended continuation. Allocation checks confirm that the growing heap frames are released after normal completion and cancellation, while the local frame cases retain zero heap allocations. [Recursive handler example](../examples/recursive-handlers.dahl)
+
+Build validators inspect inferred types and checked call information. The regression suite verifies that an imported module's build block stays dormant and that a failed root validator preserves the previously published executable. The typed generation example emits and calls a derived record getter. The access-mode example exercises readable and write-only arguments and rejects an attempted read through a write-only result. [Build example](../examples/build-validation.dahl) · [Getter example](../examples/derive.dahl) · [Modes](../examples/write-mode.dahl)
+
+Stored plans pass borrow and suspension checks and retain vector lowering. Pooled scans and reductions preserve ordered affine composition across grain sizes, validate the empty identity, and agree with scalar unsigned wraparound and parity results. The pool audit counts only the four original workers and nine setup allocations. [Stored plans](../examples/parallel-fusion.dahl) · [Pooled prefixes](../examples/parallel-prefixes.dahl)
+
+Successive self-hosted generations agreed on all six compiler components. Rebuilding with Windows system directories on `PATH` reproduced both checked-in binary artifacts byte-for-byte. The portable build and simulated updater checks passed. The existing five-kernel C, C++, and Rust comparison retained its instruction counts and matched outputs. [Code generation benchmarks](tests/performance.ps1)
+
 ## Dahl 0.34 advanced language features
 
-The Windows x64 migration suite passed 126 invalid-source fixtures. The continuation, reflection, mode, and pooled-operation examples ran at all four optimization levels. The floating-point suite verified 297 IEEE round trips and special cases at both `-O0` and `-O2`. All 18 marked examples in the Dahl book compiled. [Regression driver](tests/migration.ps1) · [Draft 0.34 specification](../dahl-language-spec-0.34.md)
+The Windows x64 migration suite passed 126 invalid-source fixtures. The continuation, reflection, mode, and pooled-operation examples ran at all four optimization levels. The floating-point suite verified 297 IEEE round trips and special cases at both `-O0` and `-O2`. All 18 marked examples in the Dahl book compiled. [Regression driver](tests/migration.ps1) · [Draft 0.34 specification](https://github.com/WiDuck1/Dahl/blob/21d1a4cbde79fa7d8098d43df0ea3cdbc9ab2615/dahl-language-spec-0.34.md)
 
 The continuation suite checks two successive deep requests, independent shallow result types, implicit and explicit cancellation, named scalar calls, and multi-argument and unit operations. It also rejects reuse after consumption, including across a conditional join. Direct LLVM IR shows a native dispatch and stack storage for the local fixture. The runtime audit at `-O0` and `-O2` counted one allocation and release for the heap fixture and zero for all local cases. The larger native stack frames use Windows' `__chkstk` through `KERNELBASE.dll`. [Continuation example](../examples/continuations.dahl)
 

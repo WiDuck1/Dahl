@@ -8,11 +8,23 @@ pure def forwardText<mode L: locality>(view: text @ L read) returns text @ L:
 pure def globalText() returns text:
     return forwardText("Dahl")
 
+def writeFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A uses mutation:
+    buffer[0] = 27
+    return move buffer
+
 def check() returns result<bool, allocError>:
     local mutable storage = array.tryFilled(heap, 3, 0u32)?
     scope:
         local output: mutableSlice<u32> @ write = storage.asMutableSlice()
         fill(move output)
+    scope:
+        local output: mutableSlice<u32> @ write = storage.asMutableSlice()
+        local sameAccess = writeFirst(move output)
+        sameAccess[1] = 27
+    scope:
+        local readable = writeFirst(storage.asMutableSlice())
+        if readable[0] != 27:
+            return result.ok(false)
     local title = string.tryCopy(heap, "Dahl")?
     local view = forwardText(title.asText())
     return result.ok(storage[0] == 27 and storage[1] == 27 and storage[2] == 27 and view == globalText())

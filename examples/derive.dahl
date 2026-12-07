@@ -35,6 +35,14 @@ emit meta.code.constant("SignedConstant", -2147483648i32)
 emit meta.code.constant("UnsignedConstant", 18446744073709551615usize)
 comptime(meta.require(meta.type<Actor>().isRecord(), "Actor must remain a record"))
 
+comptime def healthGetter(info: meta.Type) returns meta.Declarations:
+    return meta.code.getter("getHealth", info, 1)
+
+@derive(healthGetter)
+record Player:
+    visible: bool
+    health: i32
+
 def main():
     if ActorFieldCount != 2 or ActorBytes != 8:
         return 1
@@ -42,3 +50,6 @@ def main():
         return 2
     if UnsignedConstant != 18446744073709551615usize:
         return 3
+    local player = Player { visible = true, health = 84 }
+    if getHealth(borrow player) != 84:
+        return 4
