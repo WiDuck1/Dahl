@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.46**
+**Draft specification 0.47**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.46 draft
+## 11. Advanced language features in the 0.47 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -887,13 +887,30 @@ comptime def makeAdder(offset: i32) returns meta.Declarations:
 emit makeAdder(14)
 ```
 
-`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit numeric or Boolean types. A body may contain immutable `local` bindings, `if` with optional `elseif` and `else` blocks, `return`, `pass`, and statement splices. All control-flow paths must return the declared type. Written blocks permit up to 64 statements and nest up to 32 levels. A local initializer evaluates once, and a branch's local bindings end with that branch. A block can shadow an outer binding with a distinct identity. Quoted expressions support parameters, locals, scalar literals, arithmetic, comparisons, and short-circuit Boolean operators. `splice(expression)` in an expression evaluates its operand in the generator's compile-time scope and inserts the resulting numeric or Boolean value. Generated locals and parameters have no effect on lookup inside `splice`.
+`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit numeric or Boolean types. A body may contain `local` bindings, assignment, `if` with optional `elseif` and `else` blocks, `while`, integer `for` ranges, `break`, `continue`, `return`, `pass`, and statement splices. The body must return the declared type on every path that exits the function. Written blocks permit up to 64 statements and nest up to 32 levels. `local` creates an immutable binding and `local mutable` creates a writable binding. A bare `name = value` assigns to a visible mutable binding or declares a mutable local when no binding exists. Parameters and range indices are immutable. An assignment preserves the binding's exact type. A block can explicitly shadow an outer binding with a distinct identity. Each initializer evaluates when its block executes.
+
+Quoted expressions support parameters, locals, scalar literals, arithmetic, comparisons, unary minus, `not`, and short-circuit Boolean operators. `splice(expression)` in an expression evaluates its operand in the generator's compile-time scope and inserts the resulting numeric or Boolean value. Generated locals and parameters have no effect on lookup inside `splice`.
 
 The compiler checks the generated expression's operand and result types. Runtime evaluation preserves checked arithmetic and short-circuit order. Emitting the quotation installs a pure runtime function in the receiving module under the ordinary visibility and collision rules. Quoted declarations can use `meta.code.concat` and `meta.code.exported` like other generated declarations.
 
 `meta.code.literal(value)` creates an immutable `meta.Expression` for a number or Boolean. `meta.code.wrappingAdd`, `wrappingSub`, `wrappingMul`, and `equal` combine two expression handles and check their types when the builder runs. Use `splice<T>(node)` to insert an expression handle under an explicit numeric or Boolean type. Use `splice<T>(functionHandle)(arguments...)` in a quotation, or `meta.code.call(functionHandle, nodes...)` in a builder, to generate a direct call to a resolved concrete synchronous function with an explicit pure bound. Argument and result types must match exactly. A handle introduced through `meta.function<name>()` uses the ordinary visibility rules at its lookup site.
 
 `quote:` followed by an indented block produces immutable `meta.Statements`. It may be returned, used as a compile-time local initializer, or assigned to a mutable compile-time local. A statement `splice(fragment)` inserts that fragment in a quotation. Names bind within the fragment, and locals introduced by a splice remain scoped to that fragment. Each insertion creates its own bindings, including repeated or nested insertions of the same template. Use `meta.code.parameter(index, meta.type<T>())` to make an expression handle for a zero-based parameter of the receiving function. The compiler checks its index and type against that function when expanding the quotation. Direct names from the receiving function are unavailable inside a fragment.
+
+```dahl
+comptime def makeTotal() returns meta.Declarations:
+    return quote def total(stop: i32) returns i32:
+        sum = 0
+        for index in (0, stop):
+            if index == 2:
+                continue
+            sum = sum + index
+        return sum
+
+emit makeTotal()
+```
+
+`while` reevaluates a Boolean condition on each iteration. An integer `for` range evaluates the start, exclusive stop, and optional step once in that order. The operands must have the same integer type. The default step is `1`. A negative signed step descends, a zero step traps before executing the body, and stepping past the integer limit ends the loop. The induction binding is visible only in the body. `break` and `continue` apply to the nearest enclosing loop, including when spliced from another fragment. A `while true` with no `break` targeting it has no fallthrough path. Local scalar writes add no effect to the generated function. The generated loops and locals lower directly to native control flow and scalar storage.
 
 | Statement builder | Generated code |
 | --- | --- |
@@ -903,8 +920,13 @@ The compiler checks the generated expression's operand and result types. Runtime
 | `meta.code.returnValue(expression)` | A return of the supplied expression node |
 | `meta.code.evaluate(expression)` | Evaluation of the supplied expression node with its result discarded |
 | `meta.code.withLocal(binding, body)` | One evaluation of the initializer and a local scoped to `body` |
+| `meta.code.assign(binding, expression)` | An assignment to an in-scope mutable local of the same type |
+| `meta.code.whileLoop(condition, body)` | A `while` loop with a Boolean expression handle |
+| `meta.code.range(binding, stop, step, body)` | An integer range using an immutable `meta.code.local(start)` handle as its induction binding |
+| `meta.code.breakLoop()` | A `break` statement |
+| `meta.code.continueLoop()` | A `continue` statement |
 
-`meta.code.local(initializer)` creates a `meta.Local` binding handle. `meta.code.read(binding)` creates an expression that may be used within the matching `withLocal` body. Compilation rejects parameter mismatches, out-of-scope reads, incorrect return types, missing returns, and unreachable statements after expansion. Expanded quotations have a 64-level nesting limit and a 65,536-node limit that counts every occurrence of a reused fragment. Validation also counts toward the evaluator step budget. Statement fragments and binding handles stay at compile time. Quoted loops, mutable locals, and ownership operations remain outside this draft.
+`meta.code.local(initializer)` and `meta.code.mutableLocal(initializer)` create handles for immutable and mutable `meta.Local` bindings respectively. The handles are immutable compile-time values. `meta.code.read(binding)` creates an expression that may be used within the matching `withLocal` or `range` body. Compilation rejects parameter mismatches, out-of-scope reads and assignments, loop control without an enclosing loop, invalid return paths, and unreachable statements after expansion. Expanded quotations have a 64-level nesting limit and a 65,536-node limit that counts every occurrence of a reused fragment. Validation also counts toward the evaluator step budget. Array iteration and ownership operations in quotations remain outside this draft.
 
 ### Runtime type reflection
 

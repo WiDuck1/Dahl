@@ -1,0 +1,68 @@
+comptime def makeSum() returns meta.Declarations:
+    local skipNext = meta.code.continueLoop()
+    return quote def quotedSum(stop: i32) returns i32:
+        sum = 0
+        local mutable remaining = stop
+        while not (remaining <= 0):
+            local mutable addend = remaining
+            remaining = remaining - 1
+            if addend == 2:
+                splice(skipNext)
+            for index in (3, -1, -2):
+                if index == 1:
+                    break
+                addend = addend + index
+            if addend == 8:
+                break
+            sum = sum + addend
+        return sum
+
+comptime def makeLimits() returns meta.Declarations:
+    return quote def quotedLimits() returns i32:
+        visits = 0
+        for index in (2147483646, 2147483647, 5):
+            visits = visits + 1
+        for index in (-2147483647, -2147483648, -5):
+            visits = visits + 1
+        for index in (0, 3):
+            local visits = -index
+            if visits == -2:
+                continue
+        for index in (1, 1):
+            visits = -21
+        while true:
+            return visits
+
+pure def lessThanFive(value: i32) returns bool:
+    return value < 5
+
+comptime def makeBuilderSum() returns meta.Declarations:
+    local total = meta.code.mutableLocal(meta.code.literal(0))
+    local index = meta.code.local(meta.code.literal(1))
+    local read = meta.code.read(total)
+    local add = meta.code.wrappingAdd(read, meta.code.read(index))
+    local write = meta.code.assign(total, add)
+    local skipAfterWrite = meta.code.sequence(write, meta.code.continueLoop())
+    local stop = meta.code.parameter(0, meta.type<i32>())
+    local range = meta.code.range(index, stop, meta.code.literal(2), skipAfterWrite)
+    local addOne = meta.code.assign(total, meta.code.wrappingAdd(read, meta.code.literal(1)))
+    local condition = meta.code.call(meta.function<lessThanFive>(), read)
+    local atFive = meta.code.equal(read, meta.code.literal(5))
+    local stopAtFive = meta.code.branch(atFive, meta.code.breakLoop(), meta.code.empty())
+    local limited = meta.code.whileLoop(condition, meta.code.sequence(addOne, stopAtFive))
+    local body = meta.code.sequence(range, meta.code.sequence(limited, meta.code.returnValue(read)))
+    local scoped = meta.code.withLocal(total, body)
+    return quote def builderSum(stop: i32) returns i32:
+        splice(scoped)
+
+emit makeSum()
+emit makeLimits()
+emit makeBuilderSum()
+
+def main():
+    if quotedSum(4) != 17 or quotedSum(0) != 0 or quotedSum(5) != 0:
+        return 1
+    if quotedLimits() != 2:
+        return 2
+    if builderSum(1) != 5 or builderSum(7) != 9:
+        return 3

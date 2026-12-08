@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.47 mutable locals and loops in typed quotations
+
+The Windows x64 migration suite passed 196 native example runs, 243 specification rejection fixtures, 11 additional rejection checks, and 40 allocation and concurrency audits. The quoted-loop example ran at `-O0` through `-O3`. All 40 marked book snippets compiled, and all 10 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.47 specification](../dahl-language-spec-0.47.md) · [Regression driver](tests/migration.ps1)
+
+The quoted-loop example covers explicit and inferred mutable locals, shadowing, ascending and descending ranges, integer-limit exits, nested loops, and spliced loop control. Rejection checks cover type mismatches, assignments through immutable or out-of-scope bindings, loop control outside a loop, and missing returns. A separate zero-step probe trapped before entering an empty range at all four optimization levels. [Quoted loops](../examples/quoted-loops.dahl) · [Rejection cases](tests/rejections.json)
+
+A quoted range with a runtime step and mutable accumulator compiled to the same 56 Windows x64 instruction bytes as the handwritten Dahl function at `-O2`, including the zero-step trap. The unoptimized quoted body placed its one scalar slot in the entry block and called only LLVM intrinsics. The compiler and runtime archive reproduced byte-for-byte in separate three-generation bootstraps from the 0.46 seed. The portable ZIP built and ran the quoted-loop example with its packaged LLVM DLL and passed the simulated updater checks.
+
 ## Dahl 0.46 typed statement fragments and splicing
 
-The Windows x64 migration suite passed 192 native example runs, 242 rejection fixtures, and 40 allocation and concurrency audits. The new statement-splice example ran at `-O0` through `-O3`. All 39 marked book snippets compiled, and nine executable snippets produced their documented output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.46 specification](../dahl-language-spec-0.46.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 192 native example runs, 242 rejection fixtures, and 40 allocation and concurrency audits. The new statement-splice example ran at `-O0` through `-O3`. All 39 marked book snippets compiled, and nine executable snippets produced their documented output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.46 specification](https://github.com/WiDuck1/Dahl/blob/811c0e910f04f682e32d6f6dc1ad16038a896998/dahl-language-spec-0.46.md) · [Regression driver](tests/migration.ps1)
 
 The statement-splice fixture covers a quoted fragment, typed parameter handles, a call to a resolved function, generated locals, conditional returns, and nested insertions of the same template. Rejection fixtures cover wrong fragment and return types, invalid return paths, parameter indices and types, local scope, impure calls, and expansion limits. A bundle probe confirmed that a generated function kept its resolved library-local call even when its importer defined a function with the same name. An invalid expansion preserved an existing executable byte-for-byte. [Statement splicing](../examples/statement-splices.dahl) · [Rejection cases](tests/rejections.json)
 

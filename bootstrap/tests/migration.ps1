@@ -76,6 +76,7 @@ $examples = [ordered]@{
     'comptime-interpolation' = 'examples/comptime-interpolation.dahl'
     'quoted-statements' = 'examples/quoted-statements.dahl'
     'statement-splices' = 'examples/statement-splices.dahl'
+    'quoted-loops' = 'examples/quoted-loops.dahl'
     derive = 'examples/derive.dahl'
     'nested-handlers' = 'examples/nested-handlers.dahl'
     continuations = 'examples/continuations.dahl'
@@ -126,7 +127,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
+    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'quoted-loops', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()

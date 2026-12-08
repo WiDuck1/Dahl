@@ -366,7 +366,13 @@ constant quoteLocalValueLane: i32 = 314
 constant quoteElseLane: i32 = 315
 constant quoteSiteLane: i32 = 316
 constant quoteActiveLocalLane: i32 = 317
-constant tableStride: i32 = 318
+constant quoteBindingMutableLane: i32 = 318
+constant quoteActiveMutableLane: i32 = 319
+constant quoteRangeStepLane: i32 = 320
+constant quoteRangeBindingLane: i32 = 321
+constant quoteValidationBreakLane: i32 = 322
+constant quoteHandleMutableLane: i32 = 323
+constant tableStride: i32 = 324
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -487,6 +493,7 @@ constant quoteScopeKey: i32 = 117
 constant quoteBlockDepthKey: i32 = 118
 constant quoteActiveLocalsKey: i32 = 119
 constant quoteExpansionKey: i32 = 120
+constant quoteValidationLoopKey: i32 = 121
 constant buildDiscover: i32 = 1
 constant buildValidate: i32 = 2
 constant kindRecord: i32 = 1
@@ -610,6 +617,10 @@ constant ctQuoteParameter: i32 = 73
 constant ctQuoteLocalBuilder: i32 = 74
 constant ctQuoteReadBuilder: i32 = 75
 constant ctQuoteLocalScope: i32 = 76
+constant ctQuoteWhile: i32 = 77
+constant ctQuoteRange: i32 = 78
+constant ctQuoteAssignment: i32 = 79
+constant ctQuoteUnary: i32 = 80
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
@@ -624,9 +635,18 @@ constant quoteSequence: i32 = 11
 constant quoteEvaluate: i32 = 12
 constant quoteResolvedLocal: i32 = 13
 constant quoteLocalScope: i32 = 14
+constant quoteMutableLet: i32 = 15
+constant quoteAssign: i32 = 16
+constant quoteWhile: i32 = 17
+constant quoteRange: i32 = 18
+constant quoteBreak: i32 = 19
+constant quoteContinue: i32 = 20
+constant quoteNot: i32 = 21
+constant quoteNegate: i32 = 22
 constant quoteFallsThrough: i32 = 0
 constant quoteReturns: i32 = 1
 constant quoteUnknownFlow: i32 = 2
+constant quoteTransfers: i32 = 3
 constant metaFnArity: i32 = 1
 constant metaFnParameter: i32 = 2
 constant metaFnResult: i32 = 3
@@ -9057,10 +9077,13 @@ def ctReadCodeBuilder(site: i32) returns i32:
         expect(41, "expected end of the quoted parameter builder")
         ctInstructionAt(ctQuoteParameter, 0, 0, site)
         return tyMetaExpression
-    if atWord(builder, "local"):
+    if atWord(builder, "local") or atWord(builder, "mutableLocal"):
         ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, site)
         expect(41, "expected end of the quoted local builder")
-        ctInstructionAt(ctQuoteLocalBuilder, 0, 0, site)
+        local mutable writable = 0
+        if atWord(builder, "mutableLocal"):
+            writable = 1
+        ctInstructionAt(ctQuoteLocalBuilder, writable, 0, site)
         return tyMetaLocal
     if atWord(builder, "read"):
         ctType(ctExpression(1, tyMetaLocal), tyMetaLocal, site)
@@ -9080,6 +9103,8 @@ def ctReadCodeBuilder(site: i32) returns i32:
         return tyMetaExpression
     if atWord(builder, "empty") or atWord(builder, "returnValue") or atWord(builder, "evaluate") or atWord(builder, "branch") or atWord(builder, "sequence") or atWord(builder, "withLocal"):
         return ctReadStatementBuilder(builder)
+    if atWord(builder, "assign") or atWord(builder, "whileLoop") or atWord(builder, "range") or atWord(builder, "breakLoop") or atWord(builder, "continueLoop"):
+        return ctReadLoopBuilder(builder)
     local operation = wrappingOperator(builder)
     if operation != 0 or atWord(builder, "equal"):
         ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, site)
@@ -9147,6 +9172,35 @@ def ctReadStatementBuilder(builder: i32) returns i32:
         expect(44, "expected the second statement fragment")
         ctType(ctExpression(1, tyMetaStatements), tyMetaStatements, builder)
         ctInstructionAt(ctQuoteSequence, 0, 0, builder)
+    expect(41, "expected end of the statement builder")
+    return tyMetaStatements
+
+def ctReadLoopBuilder(builder: i32) returns i32:
+    if atWord(builder, "assign"):
+        ctType(ctExpression(1, tyMetaLocal), tyMetaLocal, builder)
+        expect(44, "expected a generated assignment value")
+        ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, builder)
+        ctInstructionAt(ctQuoteAssignment, 0, 0, builder)
+    elseif atWord(builder, "whileLoop"):
+        ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, builder)
+        expect(44, "expected quoted while statements")
+        ctType(ctExpression(1, tyMetaStatements), tyMetaStatements, builder)
+        ctInstructionAt(ctQuoteWhile, 0, 0, builder)
+    elseif atWord(builder, "range"):
+        ctType(ctExpression(1, tyMetaLocal), tyMetaLocal, builder)
+        expect(44, "expected a quoted range stop")
+        ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, builder)
+        expect(44, "expected a quoted range step")
+        ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, builder)
+        expect(44, "expected quoted range statements")
+        ctType(ctExpression(1, tyMetaStatements), tyMetaStatements, builder)
+        ctInstructionAt(ctQuoteRange, -1, 0, builder)
+    else:
+        local mutable operation = quoteContinue
+        if atWord(builder, "breakLoop"):
+            operation = quoteBreak
+        ctInstructionAt(ctSmall, 0, 0, builder)
+        ctInstructionAt(ctQuoteStatement, operation, 0, builder)
     expect(41, "expected end of the statement builder")
     return tyMetaStatements
 
@@ -10119,6 +10173,8 @@ def readQuotedBlock(quote: i32) returns i32:
             fail("a quoted block supports at most 64 statements")
         if flow == quoteReturns:
             fail("unreachable statement after a quoted return")
+        if flow == quoteTransfers:
+            fail("unreachable statement after quoted loop control")
         local next = readQuotedStatement(quote, mark)
         if next != quoteFallsThrough:
             flow = next
@@ -10141,6 +10197,24 @@ def readQuotedStatement(quote: i32, mark: i32) returns i32:
         return quoteReturns
     if eat("if"):
         return readQuotedIf(quote, site)
+    if eat("while"):
+        ctType(quoteExpression(quote, 1, tyBool), tyBool, site)
+        local flow = readQuotedBlock(quote)
+        ctInstructionAt(ctQuoteWhile, 0, 0, site)
+        return quoteUnknownFlow
+    if eat("for"):
+        readQuotedRange(quote, site)
+        return quoteFallsThrough
+    if word("break") or word("continue"):
+        local mutable operation = quoteContinue
+        if eat("break"):
+            operation = quoteBreak
+        else:
+            skip()
+        expect(tkLine, "expected end of quoted loop control")
+        ctInstructionAt(ctSmall, 0, 0, site)
+        ctInstructionAt(ctQuoteStatement, operation, 0, site)
+        return quoteTransfers
     if eat("splice"):
         expect(40, "expected a compile-time statement fragment")
         ctType(ctExpression(1, tyMetaStatements), tyMetaStatements, site)
@@ -10152,11 +10226,28 @@ def readQuotedStatement(quote: i32, mark: i32) returns i32:
         expect(tkLine, "expected end of quoted pass")
         ctInstructionAt(ctQuoteBlock, 0, 0, site)
         return quoteFallsThrough
-    if not eat("local"):
-        bootFail(cell(site, startLane), "expected a quoted local, branch, return, pass, or statement splice")
-    if eat("mutable"):
-        bootFail(cell(site, startLane), "a quoted local is immutable")
-    local name = readName()
+    if eat("local"):
+        local writable = eat("mutable")
+        readQuotedLocal(quote, readName(), writable, mark, site)
+        return quoteFallsThrough
+    if current() == tkName and cell(position() + 1, kindLane) == 61:
+        local name = readName()
+        local binding = quoteBinding(name)
+        if binding < 0 and quoteParameter(quote, name) < 0:
+            readQuotedLocal(quote, name, true, mark, site)
+        else:
+            if binding < 0 or cell(binding, quoteBindingMutableLane) == 0:
+                bootFail(cell(name, startLane), "assignment requires a mutable quoted local")
+            skip()
+            local typ = cell(binding, quoteLocalTypeLane)
+            ctType(quoteExpression(quote, 1, typ), typ, site)
+            expect(tkLine, "expected end of the quoted assignment")
+            ctInstructionAt(ctQuoteStatement, quoteAssign, cell(binding, quoteLocalNameLane), site)
+        return quoteFallsThrough
+    bootFail(cell(site, startLane), "expected a quoted statement or statement splice")
+    return quoteFallsThrough
+
+def readQuotedLocal(quote: i32, name: i32, writable: bool, mark: i32, site: i32):
     for row in (mark, state(quoteScopeKey)):
         if same(name, cell(row, quoteLocalNameLane)):
             bootFail(cell(name, startLane), "duplicate local in a quoted block")
@@ -10169,12 +10260,56 @@ def readQuotedStatement(quote: i32, mark: i32) returns i32:
     local typ = quoteExpression(quote, 1, expected)
     ctType(typ, expected, site)
     expect(tkLine, "expected end of the quoted local")
+    bindQuoteName(name, typ, writable)
+    local mutable operation = quoteLet
+    if writable:
+        operation = quoteMutableLet
+    ctInstructionAt(ctQuoteStatement, operation, name, site)
+
+def bindQuoteName(name: i32, typ: i32, writable: bool):
     local row = state(quoteScopeKey)
     put(row, quoteLocalNameLane, name)
     put(row, quoteLocalTypeLane, typ)
+    local mutable flag = 0
+    if writable:
+        flag = 1
+    put(row, quoteBindingMutableLane, flag)
     set(quoteScopeKey, row + 1)
-    ctInstructionAt(ctQuoteStatement, quoteLet, name, site)
-    return quoteFallsThrough
+
+def quoteBinding(name: i32) returns i32:
+    for row in (state(quoteScopeKey) - 1, -1, -1):
+        if same(name, cell(row, quoteLocalNameLane)):
+            return row
+    return -1
+
+def quoteParameter(quote: i32, name: i32) returns i32:
+    if quote >= 0:
+        for index in (0, cell(quote, quoteParamsLane)):
+            if same(name, cell(quote * 32 + index, quoteArgNameLane)):
+                return index
+    return -1
+
+def readQuotedRange(quote: i32, site: i32):
+    local name = readName()
+    if not eat("in"):
+        fail("expected in after the quoted range binding")
+    expect(40, "expected a quoted integer range")
+    local typ = quoteExpression(quote, 1, 0)
+    if not isInt(typ):
+        bootFail(cell(site, startLane), "quoted range bounds and step must be integers of the same type")
+    expect(44, "expected the quoted range stop")
+    ctType(quoteExpression(quote, 1, typ), typ, site)
+    if accept(44) and current() != 41:
+        ctType(quoteExpression(quote, 1, typ), typ, site)
+        local trailing = accept(44)
+    else:
+        ctInstructionAt(ctSmall, 0, 0, site)
+    expect(41, "expected end of the quoted range")
+    local mark = state(quoteScopeKey)
+    bindQuoteName(name, typ, false)
+    local flow = readQuotedBlock(quote)
+    set(quoteScopeKey, mark)
+    ctInstructionAt(ctQuoteRange, name, 0, site)
 
 def readQuotedIf(quote: i32, site: i32) returns i32:
     ctType(quoteExpression(quote, 1, tyBool), tyBool, site)
@@ -10195,8 +10330,10 @@ def readQuotedIf(quote: i32, site: i32) returns i32:
     ctInstructionAt(ctQuoteIf, 0, 0, site)
     if yes == quoteFallsThrough or no == quoteFallsThrough:
         return quoteFallsThrough
-    if yes == quoteReturns and no == quoteReturns:
-        return quoteReturns
+    if yes != quoteUnknownFlow and no != quoteUnknownFlow:
+        if yes == quoteReturns and no == quoteReturns:
+            return quoteReturns
+        return quoteTransfers
     return quoteUnknownFlow
 
 def quoteExpression(quote: i32, minimum: i32, hint: i32) returns i32:
@@ -10228,6 +10365,10 @@ def quoteExpression(quote: i32, minimum: i32, hint: i32) returns i32:
 
 def quotePrefix(quote: i32, hint: i32) returns i32:
     local site = position()
+    if eat("not"):
+        ctType(quoteExpression(quote, 6, tyBool), tyBool, site)
+        ctInstructionAt(ctQuoteUnary, quoteNot, tyBool, site)
+        return tyBool
     if accept(40):
         local typ = quoteExpression(quote, 1, hint)
         expect(41, "expected end of quoted expression")
@@ -10252,7 +10393,11 @@ def quotePrefix(quote: i32, hint: i32) returns i32:
         ctInstructionAt(ctQuoteLiteral, typ, 0, site)
         return typ
     if negative:
-        bootFail(cell(site, startLane), "quoted unary minus requires a numeric literal")
+        local typ = quoteExpression(quote, 6, hint)
+        if not isInt(typ) and not isFloat(typ):
+            bootFail(cell(site, startLane), "quoted unary minus requires a number")
+        ctInstructionAt(ctQuoteUnary, quoteNegate, typ, site)
+        return typ
     if eat("true") or eat("false"):
         local mutable value = 0
         if atWord(site, "true"):
@@ -10261,19 +10406,16 @@ def quotePrefix(quote: i32, hint: i32) returns i32:
         ctInstructionAt(ctQuoteLiteral, tyBool, 0, site)
         return tyBool
     local name = readName()
-    for row in (state(quoteScopeKey) - 1, -1, -1):
-        local binding = cell(row, quoteLocalNameLane)
-        if same(name, binding):
-            local typ = cell(row, quoteLocalTypeLane)
-            ctInstructionAt(ctQuoteLocalRead, binding, typ, site)
-            return typ
-    if quote >= 0:
-        for i in (0, cell(quote, quoteParamsLane)):
-            local row = quote * 32 + i
-            if same(name, cell(row, quoteArgNameLane)):
-                local typ = cell(row, quoteArgTypeLane)
-                ctInstructionAt(ctQuoteArgument, i, typ, site)
-                return typ
+    local binding = quoteBinding(name)
+    if binding >= 0:
+        local typ = cell(binding, quoteLocalTypeLane)
+        ctInstructionAt(ctQuoteLocalRead, cell(binding, quoteLocalNameLane), typ, site)
+        return typ
+    local parameter = quoteParameter(quote, name)
+    if parameter >= 0:
+        local typ = cell(quote * 32 + parameter, quoteArgTypeLane)
+        ctInstructionAt(ctQuoteArgument, parameter, typ, site)
+        return typ
     bootFail(cell(name, startLane), "quoted names must be parameters or quoted locals; use splice for compile-time values")
     return tyUnit
 
@@ -11329,6 +11471,42 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             stack = stack + 1
         elseif op == ctQuoteStatement:
             memory[stack - 1] = ctWord(quoteStatement(operand, ctIndex(memory[stack - 1]), extra, site))
+        elseif op == ctQuoteUnary:
+            local child = ctIndex(memory[stack - 1])
+            local height = cell(child, quoteHeightLane) + 1
+            if height >= 64:
+                bootFail(cell(site, startLane), "quoted expression exceeds the generated tree depth limit")
+            local node = ctIndex(quoteReference(operand, extra, 0))
+            put(node, quoteLeftLane, child)
+            put(node, quoteHeightLane, height)
+            memory[stack - 1] = ctWord(node)
+        elseif op == ctQuoteWhile:
+            stack = stack - 1
+            local condition = ctIndex(memory[stack - 1])
+            ctType(cell(condition, compileTypeLane), tyBool, site)
+            memory[stack - 1] = ctWord(quoteStatement(quoteWhile, condition, ctIndex(memory[stack]), site))
+        elseif op == ctQuoteRange:
+            stack = stack - 3
+            local mutable first = ctIndex(memory[stack - 1])
+            local mutable binding = operand
+            if operand < 0:
+                if cell(first, quoteHandleMutableLane) != 0:
+                    bootFail(cell(site, startLane), "a generated range requires an immutable induction binding")
+                binding = -first
+                first = cell(first, quoteLeftLane)
+            local last = ctIndex(memory[stack])
+            local step = ctIndex(memory[stack + 1])
+            local body = ctIndex(memory[stack + 2])
+            memory[stack - 1] = ctWord(quoteRangeNode(binding, first, last, step, body, site))
+        elseif op == ctQuoteAssignment:
+            stack = stack - 1
+            local binding = ctIndex(memory[stack - 1])
+            if cell(binding, quoteHandleMutableLane) == 0:
+                bootFail(cell(site, startLane), "assignment requires a mutable quoted local")
+            local initializer = cell(binding, quoteLeftLane)
+            local value = ctIndex(memory[stack])
+            ctType(cell(value, compileTypeLane), cell(initializer, compileTypeLane), site)
+            memory[stack - 1] = ctWord(quoteStatement(quoteAssign, value, -binding, site))
         elseif op == ctQuoteInsert:
             memory[stack - 1] = ctWord(quoteStatement(quoteInsert, ctIndex(memory[stack - 1]), 0, site))
         elseif op == ctQuoteSequence or op == ctQuoteLocalScope:
@@ -11350,6 +11528,7 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
         elseif op == ctQuoteLocalBuilder:
             local localHandle = ctMake(0, tyMetaLocal, 0)
             put(ctIndex(localHandle), quoteLeftLane, ctIndex(memory[stack - 1]))
+            put(ctIndex(localHandle), quoteHandleMutableLane, operand)
             memory[stack - 1] = localHandle
         elseif op == ctQuoteReadBuilder:
             local binding = memory[stack - 1]
@@ -11820,10 +11999,27 @@ def quoteStatement(operation: i32, left: i32, right: i32, site: i32) returns i32
     put(row, quoteSiteLane, site)
     return row
 
-def pushQuoteLocal(binding: i32, value: i32):
+def quoteRangeNode(binding: i32, first: i32, last: i32, step: i32, body: i32, site: i32) returns i32:
+    local typ = cell(first, compileTypeLane)
+    if not isInt(typ):
+        bootFail(cell(site, startLane), "quoted range bounds and step must be integers of the same type")
+    ctType(cell(last, compileTypeLane), typ, site)
+    if step != 0:
+        ctType(cell(step, compileTypeLane), typ, site)
+    local node = quoteStatement(quoteRange, first, body, site)
+    put(node, quoteElseLane, last)
+    put(node, quoteRangeStepLane, step)
+    put(node, quoteRangeBindingLane, binding)
+    return node
+
+def pushQuoteLocal(binding: i32, value: i32, writable: bool):
     local row = state(quoteActiveLocalsKey)
     put(row, quoteActiveLocalLane, binding)
     put(row, quoteLocalValueLane, value)
+    local mutable flag = 0
+    if writable:
+        flag = 1
+    put(row, quoteActiveMutableLane, flag)
     set(quoteActiveLocalsKey, row + 1)
 
 def quoteLocalSlot(binding: i32) returns i32:
@@ -11858,9 +12054,14 @@ def validateQuotedExpression(quote: i32, node: i32, site: i32, depth: i32):
     elseif operation == quoteCall:
         for index in (1, cell(node, quoteRightLane) + 1):
             validateQuotedExpression(quote, cell(node + index, quoteLeftLane), site, depth + 1)
+    elseif operation == quoteNot or operation == quoteNegate:
+        validateQuotedExpression(quote, cell(node, quoteLeftLane), site, depth + 1)
     elseif operation != 0:
         validateQuotedExpression(quote, cell(node, quoteLeftLane), site, depth + 1)
         validateQuotedExpression(quote, cell(node, quoteRightLane), site, depth + 1)
+
+def quoteAlwaysTrue(node: i32) returns bool:
+    return cell(node, quoteOpLane) == 0 and cell(node, compileTypeLane) == tyBool and ctGeneratedValue(node) != 0
 
 def validateQuotedStatement(quote: i32, node: i32, insertion: i32, depth: i32) returns bool:
     if node == 0:
@@ -11881,7 +12082,7 @@ def validateQuotedStatement(quote: i32, node: i32, insertion: i32, depth: i32) r
                 local mutable unreachable = cell(child, quoteSiteLane)
                 if insertion >= 0:
                     unreachable = insertion
-                bootFail(cell(unreachable, startLane), "unreachable statement after an expanded quoted return")
+                bootFail(cell(unreachable, startLane), "unreachable statement after expanded quoted control flow")
             returns = validateQuotedStatement(quote, child, insertion, depth + 1)
         set(quoteActiveLocalsKey, mark)
         return returns
@@ -11889,21 +12090,48 @@ def validateQuotedStatement(quote: i32, node: i32, insertion: i32, depth: i32) r
         return validateQuotedStatement(quote, left, site, depth + 1)
     if operation == quoteSequence:
         if validateQuotedStatement(quote, left, insertion, depth + 1):
-            bootFail(cell(site, startLane), "unreachable statement after an expanded quoted return")
+            bootFail(cell(site, startLane), "unreachable statement after expanded quoted control flow")
         return validateQuotedStatement(quote, right, insertion, depth + 1)
     if operation == quoteLocalScope:
         validateQuotedExpression(quote, cell(left, quoteLeftLane), site, 0)
-        pushQuoteLocal(-left, 0)
+        pushQuoteLocal(-left, 0, cell(left, quoteHandleMutableLane) != 0)
         local returns = validateQuotedStatement(quote, right, insertion, depth + 1)
         set(quoteActiveLocalsKey, mark)
         return returns
+    if operation == quoteBreak or operation == quoteContinue:
+        local loop = state(quoteValidationLoopKey)
+        if loop == 0:
+            bootFail(cell(site, startLane), "quoted loop control requires an enclosing loop")
+        if operation == quoteBreak:
+            put(loop - 1, quoteValidationBreakLane, 1)
+        return true
     validateQuotedExpression(quote, left, site, 0)
+    if operation == quoteWhile or operation == quoteRange:
+        if operation == quoteRange:
+            validateQuotedExpression(quote, cell(node, quoteElseLane), site, 0)
+            local step = cell(node, quoteRangeStepLane)
+            if step != 0:
+                validateQuotedExpression(quote, step, site, 0)
+            pushQuoteLocal(cell(node, quoteRangeBindingLane), 0, false)
+        local loop = state(quoteValidationLoopKey)
+        put(loop, quoteValidationBreakLane, 0)
+        set(quoteValidationLoopKey, loop + 1)
+        local bodyTerminates = validateQuotedStatement(quote, right, insertion, depth + 1)
+        set(quoteValidationLoopKey, loop)
+        set(quoteActiveLocalsKey, mark)
+        return operation == quoteWhile and quoteAlwaysTrue(left) and cell(loop, quoteValidationBreakLane) == 0
     if operation == quoteIf:
         local yes = validateQuotedStatement(quote, right, insertion, depth + 1)
         local no = validateQuotedStatement(quote, cell(node, quoteElseLane), insertion, depth + 1)
         return yes and no
-    if operation == quoteLet:
-        pushQuoteLocal(right, 0)
+    if operation == quoteLet or operation == quoteMutableLet:
+        pushQuoteLocal(right, 0, operation == quoteMutableLet)
+    if operation == quoteAssign:
+        local slot = quoteLocalSlot(right)
+        if slot < 0:
+            bootFail(cell(site, startLane), "generated assignment is outside its binding scope")
+        if cell(slot, quoteActiveMutableLane) == 0:
+            bootFail(cell(site, startLane), "assignment requires a mutable quoted local")
     if operation == quoteReturn:
         local expected = cell(quote, quoteResultLane)
         local actual = cell(left, compileTypeLane)
@@ -11915,6 +12143,7 @@ def validateQuotedStatement(quote: i32, node: i32, insertion: i32, depth: i32) r
 def validateQuotedFunction(quote: i32, body: i32, site: i32) returns i32:
     set(quoteActiveLocalsKey, 0)
     set(quoteExpansionKey, 0)
+    set(quoteValidationLoopKey, 0)
     if not validateQuotedStatement(quote, body, -1, 0):
         bootFail(cell(site, startLane), "quoted function can fall through without a return after statement expansion")
     return state(quoteExpansionKey)
@@ -14513,16 +14742,38 @@ def rangeAdvance(next: i32, index: i32, step: i32, head: i32, done: i32) returns
     branch(head)
 
 def countedLoop(names: i32, count: i32, first: i32, last: i32, step: i32, data: i32, item: i32) returns unit:
+    local limit = state(localCountKey)
+    local frame = state(flowKey)
+    set(flowKey, frame + 1)
+    captureFlow(frame, limit, flowBeforeLane)
+    local (head, advance, done, index, next) = openCountedRange(first, last, step)
+    local depth = beginLoop(done, advance, frame, limit)
+    local mark = beginBlock()
+    local mutable value = index
+    if data != 0:
+        value = loadPointer(itemAddress(item, data, index), item)
+    if count == 0:
+        saveAt(value, localSlot(names, valType(value), false))
+    else:
+        bindTuplePattern(names, count, value, false)
+    finishBlock(mark)
+    set(loopKey, depth)
+    if state(closedKey) == 0:
+        stableLoop(frame, limit)
+        branch(advance)
+    openBlock(advance)
+    rangeAdvance(next, index, step, head, done)
+    restoreFlow(frame, limit, flowBeforeLane)
+    set(flowKey, frame)
+    openBlock(done)
+
+def openCountedRange(first: i32, last: i32, step: i32) returns (i32, i32, i32, i32, i32):
     local typ = valType(first)
     local mutable descending = 0
     if step != 0:
         guard(isEqual(step, "0"))
         if isSigned(typ):
             descending = compare(60, step, integerNumber(typ, 0))
-    local limit = state(localCountKey)
-    local frame = state(flowKey)
-    set(flowKey, frame + 1)
-    captureFlow(frame, limit, flowBeforeLane)
     local head = fresh()
     local inside = fresh()
     local advance = fresh()
@@ -14546,25 +14797,7 @@ def countedLoop(names: i32, count: i32, first: i32, last: i32, step: i32, data: 
     write(" ]\n")
     when(rangeCondition(index, last, descending), inside, done)
     openBlock(inside)
-    local depth = beginLoop(done, advance, frame, limit)
-    local mark = beginBlock()
-    local mutable value = index
-    if data != 0:
-        value = loadPointer(itemAddress(item, data, index), item)
-    if count == 0:
-        saveAt(value, localSlot(names, valType(value), false))
-    else:
-        bindTuplePattern(names, count, value, false)
-    finishBlock(mark)
-    set(loopKey, depth)
-    if state(closedKey) == 0:
-        stableLoop(frame, limit)
-        branch(advance)
-    openBlock(advance)
-    rangeAdvance(next, index, step, head, done)
-    restoreFlow(frame, limit, flowBeforeLane)
-    set(flowKey, frame)
-    openBlock(done)
+    return (head, advance, done, index, next)
 
 def integerRange(names: i32, count: i32) returns unit:
     local first = expression(1, 0)
@@ -15124,6 +15357,12 @@ def statement() returns unit:
             expect(tkLine, "expected end of statement")
 
 def planFunction(fn: i32) returns unit:
+    if cell(fn, fnGeneratedQuoteLane) != 0:
+        entrySetup(fn)
+        set(quoteActiveLocalsKey, 0)
+        emitQuotedStatement(cell(fn, fnGeneratedQuoteLane))
+        saveFunctionSlots(fn)
+        return
     if generatedFunction(fn):
         return
     if fn + 1 == state(timerKey) or cell(fn, fnExternalLane) != 0 or cell(fn, fnComptimeLane) != 0 or cell(fn, fnConstCountLane) != 0:
@@ -15153,6 +15392,9 @@ def planFunction(fn: i32) returns unit:
             fail("a non-unit function can fall through")
         cleanupLocals(0)
     put(fn, fnActualLane, state(effectKey))
+    saveFunctionSlots(fn)
+
+def saveFunctionSlots(fn: i32):
     local count = state(slotsKey)
     local first = state(nextSavedSlotKey)
     put(fn * 2, fnSlotsLane, count)
@@ -15362,18 +15604,7 @@ def emitFunction(fn: i32) returns unit:
         return
     entrySetup(fn)
     emitSignature(fn)
-    local first = cell(fn * 2 + 1, fnSlotsLane)
-    local mutable slot = 0
-    while slot < cell(fn * 2, fnSlotsLane):
-        write("  ")
-        storage(slot)
-        write(" = alloca ")
-        local typ = cell(first + slot, savedTypeLane)
-        irType(typ)
-        if typ >= stackBase:
-            write(", align 16")
-        write("\n")
-        slot = slot + 1
+    emitPlannedSlots(fn)
     storeParams(fn)
     body()
     if state(closedKey) == 0:
@@ -15386,6 +15617,18 @@ def emitFunction(fn: i32) returns unit:
             write("  ret i8 0\n")
     write("trap:\n  call void @llvm.trap()\n  unreachable\n}\n\n")
 
+def emitPlannedSlots(fn: i32):
+    local first = cell(fn * 2 + 1, fnSlotsLane)
+    for slot in (0, cell(fn * 2, fnSlotsLane)):
+        write("  ")
+        storage(slot)
+        write(" = alloca ")
+        local typ = cell(first + slot, savedTypeLane)
+        irType(typ)
+        if typ >= stackBase:
+            write(", align 16")
+        write("\n")
+
 def emitQuoteExpression(node: i32) returns i32:
     local op = cell(node, quoteOpLane)
     local typ = cell(node, compileTypeLane)
@@ -15397,7 +15640,11 @@ def emitQuoteExpression(node: i32) returns i32:
         local mutable binding = ctIndex(ctGeneratedValue(node))
         if op == quoteResolvedLocal:
             binding = -binding
-        return cell(quoteLocalSlot(binding), quoteLocalValueLane)
+        local row = quoteLocalSlot(binding)
+        local value = cell(row, quoteLocalValueLane)
+        if cell(row, quoteActiveMutableLane) != 0:
+            return loadSlot(value, typ)
+        return value
     if op == quoteArgument:
         local value = valueOf(typ)
         lhs(value)
@@ -15412,6 +15659,12 @@ def emitQuoteExpression(node: i32) returns i32:
     local left = emitQuoteExpression(cell(node, quoteLeftLane))
     if op == quoteAnd or op == quoteOr:
         return emitQuoteLogical(left, cell(node, quoteRightLane), op == quoteAnd)
+    if op == quoteNot:
+        return emitBinary("xor ", left, boolean(true), tyBool)
+    if op == quoteNegate:
+        if isFloat(typ):
+            return negateFloat(left)
+        return arithmetic(45, integerNumber(typ, 0), left, false)
     local right = emitQuoteExpression(cell(node, quoteRightLane))
     if op < 0:
         return arithmetic(-op, left, right, true)
@@ -15469,6 +15722,14 @@ def emitQuoteLogical(left: i32, rightNode: i32, conjunction: bool) returns i32:
     write(" ]\n")
     return result
 
+def declareQuotedLocal(binding: i32, value: i32, writable: bool):
+    if writable:
+        local slot = allocateSlot(valType(value))
+        saveAt(value, slot)
+        pushQuoteLocal(binding, slot, true)
+    else:
+        pushQuoteLocal(binding, value, false)
+
 def emitQuotedStatement(node: i32):
     local op = cell(node, quoteOpLane)
     local left = cell(node, quoteLeftLane)
@@ -15480,6 +15741,17 @@ def emitQuotedStatement(node: i32):
         set(quoteActiveLocalsKey, mark)
     elseif op == quoteIf:
         emitQuotedIf(node)
+    elseif op == quoteWhile:
+        emitQuotedWhile(left, right)
+    elseif op == quoteRange:
+        emitQuotedRange(node)
+    elseif op == quoteBreak or op == quoteContinue:
+        local loop = state(loopKey) - 1
+        if op == quoteBreak:
+            put(loop, loopBrokenLane, 1)
+            branch(cell(loop, breakLane))
+        else:
+            branch(cell(loop, continueLane))
     elseif op == quoteSequence:
         emitQuotedStatement(left)
         emitQuotedStatement(right)
@@ -15487,15 +15759,55 @@ def emitQuotedStatement(node: i32):
         emitQuotedStatement(left)
     elseif op == quoteLocalScope:
         local mark = state(quoteActiveLocalsKey)
-        pushQuoteLocal(-left, emitQuoteExpression(cell(left, quoteLeftLane)))
+        declareQuotedLocal(-left, emitQuoteExpression(cell(left, quoteLeftLane)), cell(left, quoteHandleMutableLane) != 0)
         emitQuotedStatement(right)
         set(quoteActiveLocalsKey, mark)
     else:
         local value = emitQuoteExpression(left)
-        if op == quoteLet:
-            pushQuoteLocal(right, value)
+        if op == quoteLet or op == quoteMutableLet:
+            declareQuotedLocal(right, value, op == quoteMutableLet)
+        elseif op == quoteAssign:
+            saveAt(value, cell(quoteLocalSlot(right), quoteLocalValueLane))
         elseif op == quoteReturn:
             returnValue(value)
+
+def emitQuotedWhile(condition: i32, body: i32):
+    local head = fresh()
+    local inside = fresh()
+    local done = fresh()
+    branch(head)
+    openBlock(head)
+    when(emitQuoteExpression(condition), inside, done)
+    openBlock(inside)
+    local depth = beginLoop(done, head, 0, 0)
+    emitQuotedStatement(body)
+    set(loopKey, depth)
+    if state(closedKey) == 0:
+        branch(head)
+    openBlock(done)
+    if quoteAlwaysTrue(condition) and cell(depth, loopBrokenLane) == 0:
+        write("  unreachable\n")
+        set(closedKey, 1)
+
+def emitQuotedRange(node: i32):
+    local first = emitQuoteExpression(cell(node, quoteLeftLane))
+    local last = emitQuoteExpression(cell(node, quoteElseLane))
+    local stepNode = cell(node, quoteRangeStepLane)
+    local mutable step = 0
+    if stepNode != 0:
+        step = emitQuoteExpression(stepNode)
+    local (head, advance, done, index, next) = openCountedRange(first, last, step)
+    local depth = beginLoop(done, advance, 0, 0)
+    local mark = state(quoteActiveLocalsKey)
+    pushQuoteLocal(cell(node, quoteRangeBindingLane), index, false)
+    emitQuotedStatement(cell(node, quoteRightLane))
+    set(quoteActiveLocalsKey, mark)
+    set(loopKey, depth)
+    if state(closedKey) == 0:
+        branch(advance)
+    openBlock(advance)
+    rangeAdvance(next, index, step, head, done)
+    openBlock(done)
 
 def emitQuotedIf(node: i32):
     local condition = emitQuoteExpression(cell(node, quoteLeftLane))
@@ -15521,6 +15833,7 @@ def emitQuotedIf(node: i32):
 def emitQuotedFunction(fn: i32):
     entrySetup(fn)
     emitSignature(fn)
+    emitPlannedSlots(fn)
     set(quoteActiveLocalsKey, 0)
     emitQuotedStatement(cell(fn, fnGeneratedQuoteLane))
     write("trap:\n  call void @llvm.trap()\n  unreachable\n}\n\n")

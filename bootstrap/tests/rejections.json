@@ -1081,8 +1081,73 @@
   },
   {
     "name": "quote_local_is_immutable",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        local mutable value = 1\n        return value\nemit generate()\n",
-    "diagnostic": "a quoted local is immutable"
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        local value = 1\n        value = 2\n        return value\nemit generate()\n",
+    "diagnostic": "assignment requires a mutable quoted local"
+  },
+  {
+    "name": "quote_parameter_is_immutable",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid(value: i32) returns i32:\n        value = 2\n        return value\nemit generate()\n",
+    "diagnostic": "assignment requires a mutable quoted local"
+  },
+  {
+    "name": "quote_range_binding_is_immutable",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        for index in (0, 5):\n            index = 2\n        return 0\nemit generate()\n",
+    "diagnostic": "assignment requires a mutable quoted local"
+  },
+  {
+    "name": "quote_range_binding_cannot_escape",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        for index in (0, 5):\n            pass\n        return index\nemit generate()\n",
+    "diagnostic": "quoted names must be parameters or quoted locals"
+  },
+  {
+    "name": "quote_range_step_must_match",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        for index in (0, 5, 1u32):\n            pass\n        return 0\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found u32"
+  },
+  {
+    "name": "quote_while_requires_bool",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid(value: i32) returns i32:\n        while value:\n            break\n        return 0\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected bool, found i32"
+  },
+  {
+    "name": "quote_loop_still_needs_return_when_it_can_break",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        while true:\n            break\nemit generate()\n",
+    "diagnostic": "quoted function can fall through without a return after statement expansion"
+  },
+  {
+    "name": "quote_text_loop_control_outside_loop",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        continue\nemit generate()\n",
+    "diagnostic": "quoted loop control requires an enclosing loop"
+  },
+  {
+    "name": "quote_builder_loop_control_outside_loop",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        splice(meta.code.breakLoop())\n        return 0\nemit generate()\n",
+    "diagnostic": "quoted loop control requires an enclosing loop"
+  },
+  {
+    "name": "quote_builder_while_requires_bool",
+    "source": "comptime def generate() returns meta.Declarations:\n    local invalid = meta.code.whileLoop(meta.code.literal(1), meta.code.breakLoop())\n    return quote def f() returns i32:\n        splice(invalid)\n        return 0\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected bool, found i32"
+  },
+  {
+    "name": "quote_builder_assign_requires_mutability",
+    "source": "comptime def generate() returns meta.Declarations:\n    local value = meta.code.local(meta.code.literal(1))\n    local assign = meta.code.assign(value, meta.code.literal(2))\n    return quote def invalid() returns i32:\n        splice(meta.code.withLocal(value, assign))\n        return 0\nemit generate()\n",
+    "diagnostic": "assignment requires a mutable quoted local"
+  },
+  {
+    "name": "quote_builder_assign_requires_matching_types",
+    "source": "comptime def generate() returns meta.Declarations:\n    local value = meta.code.mutableLocal(meta.code.literal(1))\n    local assign = meta.code.assign(value, meta.code.literal(false))\n    return quote def invalid() returns i32:\n        splice(meta.code.withLocal(value, assign))\n        return 0\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "quote_builder_assign_checks_scope",
+    "source": "comptime def generate() returns meta.Declarations:\n    local value = meta.code.mutableLocal(meta.code.literal(1))\n    local assign = meta.code.assign(value, meta.code.literal(2))\n    return quote def invalid() returns i32:\n        splice(assign)\n        return 0\nemit generate()\n",
+    "diagnostic": "generated assignment is outside its binding scope"
+  },
+  {
+    "name": "quote_builder_range_requires_immutable_binding",
+    "source": "comptime def generate() returns meta.Declarations:\n    local index = meta.code.mutableLocal(meta.code.literal(0))\n    local loop = meta.code.range(index, meta.code.literal(5), meta.code.literal(1), meta.code.empty())\n    return quote def invalid() returns i32:\n        splice(loop)\n        return 0\nemit generate()\n",
+    "diagnostic": "a generated range requires an immutable induction binding"
   },
   {
     "name": "quote_duplicate_local",
@@ -1112,7 +1177,7 @@
   {
     "name": "statement_splice_catches_unreachable_statement",
     "source": "comptime def generate() returns meta.Declarations:\n    local fragment = meta.code.returnValue(meta.code.literal(17))\n    return quote def broken() returns i32:\n        splice(fragment)\n        return 20\nemit generate()\n",
-    "diagnostic": "unreachable statement after an expanded quoted return"
+    "diagnostic": "unreachable statement after expanded quoted control flow"
   },
   {
     "name": "statement_builder_branch_requires_bool",
