@@ -27,6 +27,13 @@ external def memcpy(dest: pointer, src: pointer, bytes: usize) returns pointer
 external def memset(dest: pointer, byte: i32, bytes: usize) returns pointer
 external def memcmp(a: pointer, b: pointer, bytes: usize) returns i32
 external def dahl_parse_float(source: pointer, length: usize, flags: i32, output: pointer) returns bool
+external def dahl_format_begin(builder: pointer)
+external def dahl_format_bool(builder: pointer, value: bool)
+external def dahl_format_i32(builder: pointer, value: i32)
+external def dahl_format_unsigned(builder: pointer, value: usize)
+external def dahl_format_f32(builder: pointer, value: f32, precision: usize, fixed: bool)
+external def dahl_format_f64(builder: pointer, value: f64, precision: usize, fixed: bool)
+external def dahl_native_free(data: pointer)
 external def dahl_m0_bootstrapCompile() returns i32
 external def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryName: pointer, previous: pointer, previousSize: usize, cache: bool, report: pointer) returns pointer
 external def dahl_link_archive(inputs: pointer, sizes: pointer, count: usize, report: pointer) returns pointer
@@ -395,6 +402,36 @@ export def dahl_boot_float_operation(operation: i32, single: bool, left: usize, 
     if single:
         return evaluateSingle(operation, rawF32(rawU32(left)), rawF32(rawU32(right)))
     return evaluateDouble(operation, rawF64(left), rawF64(right))
+
+def isFiniteScalarFormat(kind: i32, bits: usize) returns bool:
+    if kind == 3:
+        return rawAnd(rawShiftRight(bits, 23), 255) != 255
+    return rawAnd(rawShiftRight(bits, 52), 2047) != 2047
+
+export def dahl_boot_format_scalar(kind: i32, bits: usize, fixed: bool, precision: usize, destination: i32, stride: i32, limit: i32) returns i32:
+    if fixed and precision > rawUsize(limit) and isFiniteScalarFormat(kind, bits):
+        return -1
+    local builder = rawStack(24)
+    dahl_format_begin(builder)
+    if kind == 0:
+        dahl_format_bool(builder, bits != 0)
+    elseif kind == 1:
+        dahl_format_i32(builder, rawI32(bits))
+    elseif kind == 2:
+        dahl_format_unsigned(builder, bits)
+    elseif kind == 3:
+        dahl_format_f32(builder, rawF32(rawU32(bits)), precision, fixed)
+    else:
+        dahl_format_f64(builder, rawF64(bits), precision, fixed)
+    local bytes = rawPointer(builder)
+    local length = rawSize(at(builder, 8))
+    if length > rawUsize(limit):
+        dahl_native_free(bytes)
+        return -1
+    for i in (0usize, length):
+        local saved = dahl_boot_set(destination + rawI32(i) * stride, rawI32(rawByte(at(bytes, i))))
+    dahl_native_free(bytes)
+    return rawI32(length)
 
 export def dahl_boot_get(index: i32) returns i32:
     if index < 0:

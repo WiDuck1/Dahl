@@ -6637,6 +6637,8 @@ def hostId(row: i32) returns i32:
         return 13
     if atWord(row, "bootFloatOperation"):
         return 14
+    if atWord(row, "bootFormatScalar"):
+        return 15
     return 0
 
 def hostSymbol(id: i32) returns unit:
@@ -6666,10 +6668,14 @@ def hostSymbol(id: i32) returns unit:
         write("@dahl_boot_file")
     elseif id == 13:
         write("@dahl_boot_float_bits")
-    else:
+    elseif id == 14:
         write("@dahl_boot_float_operation")
+    else:
+        write("@dahl_boot_format_scalar")
 
 def hostArity(id: i32) returns i32:
+    if id == 15:
+        return 7
     if id == 12 or id == 14:
         return 4
     if id == 2 or id == 3 or id == 11 or id == 13:
@@ -6681,6 +6687,11 @@ def hostArity(id: i32) returns i32:
     return 1
 
 def hostArgument(id: i32, index: i32) returns i32:
+    if id == 15:
+        if index == 1 or index == 3:
+            return tyUsize
+        if index == 2:
+            return tyBool
     if id == 14 and index == 1:
         return tyBool
     if id == 14 and index >= 2:
@@ -6692,7 +6703,7 @@ def hostArgument(id: i32, index: i32) returns i32:
 def hostReturn(id: i32) returns i32:
     if id == 13 or id == 14:
         return tyUsize
-    if id == 1 or id == 8 or id == 10 or id == 12:
+    if id == 1 or id == 8 or id == 10 or id == 12 or id == 15:
         return tyI32
     if id == 2 or id == 3:
         return tyBool
@@ -15215,7 +15226,7 @@ def intrinsics(typ: i32, prefix: text) returns unit:
 
 def hostDeclarations() returns unit:
     local mutable id = 1
-    while id <= 14:
+    while id <= 15:
         write("declare ")
         irType(hostReturn(id))
         write(" ")
