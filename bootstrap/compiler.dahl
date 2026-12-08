@@ -372,7 +372,11 @@ constant quoteRangeStepLane: i32 = 320
 constant quoteRangeBindingLane: i32 = 321
 constant quoteValidationBreakLane: i32 = 322
 constant quoteHandleMutableLane: i32 = 323
-constant tableStride: i32 = 324
+constant kernelBodyLane: i32 = 324
+constant kernelSearchLane: i32 = 325
+constant kernelFailureLane: i32 = 326
+constant kernelUseKindLane: i32 = 327
+constant tableStride: i32 = 328
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -494,6 +498,18 @@ constant quoteBlockDepthKey: i32 = 118
 constant quoteActiveLocalsKey: i32 = 119
 constant quoteExpansionKey: i32 = 120
 constant quoteValidationLoopKey: i32 = 121
+constant kernelBodyKey: i32 = 122
+constant kernelSafe: i32 = 1
+constant kernelTrap: i32 = 2
+constant kernelLoop: i32 = 3
+constant kernelUnsupported: i32 = 4
+constant kernelRecursion: i32 = 5
+constant kernelEffect: i32 = 6
+constant kernelDepth: i32 = 7
+constant kernelForPool: i32 = 1
+constant kernelForPlan: i32 = 2
+constant kernelForTree: i32 = 3
+constant kernelForPooledTree: i32 = 4
 constant buildDiscover: i32 = 1
 constant buildValidate: i32 = 2
 constant kindRecord: i32 = 1
@@ -3688,6 +3704,8 @@ def valType(value: i32) returns i32:
     return resolveType(cell(value, valueTypeLane))
 
 def valueOf(typ: i32) returns i32:
+    if state(kernelBodyKey) == kernelSafe and typ != tyUnit and not kernelScalar(typ):
+        set(kernelBodyKey, kernelUnsupported)
     local value = fresh()
     put(value, valueTypeLane, typ)
     put(value, valueOwnerLane, 0)
@@ -3801,6 +3819,7 @@ def when(cond: i32, yes: i32, no: i32) returns unit:
     set(closedKey, 1)
 
 def guard(condition: i32) returns unit:
+    rejectKernelBody(kernelTrap)
     local success = fresh()
     write("  br ")
     typed(condition)
@@ -5904,7 +5923,7 @@ def bulkTreeOn() returns i32:
     expect(44, "expected the pooled tree reduction identity")
     local identity = argumentOf(item)
     expect(44, "expected the pooled tree reduction kernel")
-    local kernel = namedTotalKernel(2, "pooled tree reduction requires a named, total scalar kernel")
+    local kernel = namedTotalKernel(2, kernelForPooledTree)
     if param(kernel, 0, argTypeLane) != item or param(kernel, 1, argTypeLane) != item or cell(kernel, fnResultLane) != item:
         fail("pooled tree kernel types must match the input element type")
     expect(44, "expected the pooled tree reduction grain")
@@ -5971,13 +5990,12 @@ def bulkTree() returns i32:
     expect(44, "expected the tree reduction identity")
     local identity = argumentOf(item)
     expect(44, "expected the tree reduction kernel")
+    local kernelSite = position()
     local kernel = bulkKernel(item, item, item)
     if accept(41):
         local fn = cell(kernel, namedCallableLane) - 1
-        if fn < 0 or not totalMapKernel(fn, 2):
-            fail("treeReduce without scratch requires a named, total scalar kernel")
+        requireKernel(fn, 2, kernelForTree, kernelSite)
         if state(inferenceKey) == 0:
-            put(fn, fnKernelUseLane, 1)
             put(fn, fnStackTreeLane, 1)
             set(stackTreeKey, 1)
         local result = stackTreeReduce(input, identity, fn, item)
@@ -6086,30 +6104,105 @@ def stackTreeReduce(input: i32, identity: i32, fn: i32, item: i32) returns i32:
     openBlock(finish)
     return loadSlot(result, item)
 
-def totalMapKernel(fn: i32, arity: i32) returns bool:
-    local begin = cell(fn, fnBodyLane)
-    if not atWord(begin, "return"):
+def kernelScalar(typ: i32) returns bool:
+    return isInt(typ) or isFloat(typ) or typ == tyBool
+
+def kernelSignature(fn: i32) returns bool:
+    if genericFunction(fn) or requiresSignature(fn) or isEntry(fn) or generatedFunction(fn) or cell(fn, fnAsyncLane) != 0 or cell(fn, fnComptimeLane) != 0 or cell(fn, fnExternalLane) != 0 or cell(fn, fnUserEffectLane) != 0:
         return false
-    local result = cell(fn, fnResultLane)
-    if cell(fn, fnParamsLane) != arity or not (isInt(result) or result == tyBool):
+    if not kernelScalar(cell(fn, fnResultLane)):
         return false
-    for i in (0, arity):
-        local input = param(fn, i, argTypeLane)
-        if not isInt(input) and input != tyBool:
+    for i in (0, cell(fn, fnParamsLane)):
+        if not kernelScalar(param(fn, i, argTypeLane)):
             return false
-    local mutable row = begin + 1
-    while cell(row, kindLane) != tkLine and row < cell(fn, fnEndLane):
-        local kind = cell(row, kindLane)
-        if kind == tkName:
-            local mutable known = false
-            for i in (0, arity):
-                known = known or same(row, param(fn, i, argNameLane))
-            if not (known or atWord(row, "true") or atWord(row, "false") or atWord(row, "not") or atWord(row, "and") or atWord(row, "or") or atWord(row, "wrappingAdd") or atWord(row, "wrappingSub") or atWord(row, "wrappingMul") or numericTypeWord(row) != 0):
-                return false
-        elseif kind != tkNumber and kind != 40 and kind != 41 and kind != 44 and kind != 58 and kind != tkEq and kind != tkNe and kind != tkLe and kind != tkGe and kind != 60 and kind != 62:
-            return false
-        row = row + 1
-    return row + 2 == cell(fn, fnEndLane)
+    return true
+
+def rejectKernelBody(reason: i32):
+    if state(kernelBodyKey) == kernelSafe:
+        set(kernelBodyKey, reason)
+
+def kernelUseMessage(kind: i32) returns text:
+    if kind == kernelForPlan:
+        return "a bulk plan requires a named, total scalar kernel"
+    if kind == kernelForTree:
+        return "treeReduce without scratch requires a named, total scalar kernel"
+    if kind == kernelForPooledTree:
+        return "pooled tree reduction requires a named, total scalar kernel"
+    return "pooled operation requires a named, total scalar kernel"
+
+def requireKernel(fn: i32, arity: i32, kind: i32, site: i32):
+    if fn < 0 or cell(fn, fnParamsLane) != arity or not kernelSignature(fn):
+        bootFail(cell(site, startLane), kernelUseMessage(kind))
+    if state(outputKey) == 0 and state(inferenceKey) == 0 and cell(fn, fnKernelUseLane) == 0:
+        put(fn, fnKernelUseLane, site + 1)
+        put(fn, kernelUseKindLane, kind)
+
+def kernelFailureDetail(reason: i32) returns text:
+    if reason == kernelTrap:
+        return "arithmetic or another checked operation can trap"
+    if reason == kernelLoop:
+        return "the body contains a loop whose termination has not been proved"
+    if reason == kernelRecursion:
+        return "the call graph is recursive"
+    if reason == kernelEffect:
+        return "the body or a direct call has a nonempty effect row"
+    if reason == kernelDepth:
+        return "the kernel exceeds the call proof depth limit"
+    return "the body or a direct call uses an unsupported non-scalar, indirect, or external operation"
+
+def checkKernel(fn: i32, depth: i32, edited: bool) returns i32:
+    if depth >= 128:
+        return kernelDepth
+    local visit = cell(fn, kernelSearchLane)
+    if visit == 1:
+        return kernelRecursion
+    if visit == 2:
+        return cell(fn, kernelFailureLane)
+    put(fn, kernelSearchLane, 1)
+    local result = checkKernelBody(fn, depth, edited)
+    put(fn, kernelFailureLane, result)
+    put(fn, kernelSearchLane, 2)
+    return result
+
+def checkKernelBody(fn: i32, depth: i32, edited: bool) returns i32:
+    if effective(fn) != 0:
+        return kernelEffect
+    if edited and cell(fn, fnReplacementLane) != 0:
+        return checkKernel(cell(fn, fnReplacementLane) - 1, depth + 1, edited)
+    local reason = cell(fn, kernelBodyLane)
+    if reason == 0:
+        return kernelUnsupported
+    if reason != kernelSafe:
+        return reason
+    local mutable link = cell(fn, fnCalledLane)
+    while link != 0:
+        local failure = checkKernel(cell(link - 1, edgeDestinationLane), depth + 1, edited)
+        if failure != kernelSafe:
+            return failure
+        link = cell(link - 1, edgeNextLane)
+    return kernelSafe
+
+def verifyKernelUses(edited: bool):
+    for fn in (0, state(fnCountKey)):
+        put(fn, kernelSearchLane, 0)
+    for fn in (0, state(fnCountKey)):
+        local site = cell(fn, fnKernelUseLane) - 1
+        if site >= 0:
+            local failure = checkKernel(fn, 0, edited)
+            if failure != kernelSafe:
+                diagnosticStart(site, 1)
+                if edited:
+                    write("a replacement for a fused or pooled kernel must preserve totality")
+                else:
+                    write(kernelUseMessage(cell(fn, kernelUseKindLane)))
+                write(": ")
+                write(kernelFailureDetail(failure))
+                local kind = cell(fn, kernelUseKindLane)
+                if kind == kernelForTree or kind == kernelForPooledTree:
+                    write(". Use the serial treeReduce overload with scratch.")
+                else:
+                    write(". Use an ordered operation with this kernel.")
+                diagnosticEnd()
 
 def bulkWorkerSymbol(fn: i32, kind: i32):
     if kind == 1:
@@ -6120,15 +6213,11 @@ def bulkWorkerSymbol(fn: i32, kind: i32):
         write("@dahl.bulk.map.")
     number(fn)
 
-def namedTotalKernel(arity: i32, diagnostic: text) returns i32:
+def namedTotalKernel(arity: i32, kind: i32) returns i32:
     local first = readName()
     local name = qualifiedName(first)
     local fn = resolveSymbol(state(moduleKey), state(lookupModuleKey), name, symbolFunction)
-    if fn < 0 or genericFunction(fn) or requiresSignature(fn) or cell(fn, fnAsyncLane) != 0 or cell(fn, fnComptimeLane) != 0 or cell(fn, fnUserEffectLane) != 0 or not totalMapKernel(fn, arity):
-        bootFail(cell(first, startLane), diagnostic)
-    boundCall(fn, 0)
-    if state(outputKey) == 0 and state(inferenceKey) == 0:
-        put(fn, fnKernelUseLane, 1)
+    requireKernel(fn, arity, kind, first)
     return fn
 
 def bulkMapOn(operation: i32) returns i32:
@@ -6155,7 +6244,7 @@ def bulkMapOn(operation: i32) returns i32:
             fail("mapInPlaceOn must read its input elements")
         input = output
     expect(44, "expected a named pooled kernel")
-    local fn = namedTotalKernel(arity, "pooled operation requires a named, total scalar kernel")
+    local fn = namedTotalKernel(arity, kernelForPool)
     local inputType = element(valType(input))
     local outputType = element(valType(output))
     local mutable kernelResult = outputType
@@ -6327,7 +6416,7 @@ def readPlan() returns i32:
             right = readPlan()
             arity = 2
         expect(44, "expected the bulk plan kernel")
-        local kernel = namedTotalKernel(arity, "a bulk plan requires a named, total scalar kernel")
+        local kernel = namedTotalKernel(arity, kernelForPlan)
         if param(kernel, 0, argTypeLane) != cell(left, planTypeLane) or (arity == 2 and param(kernel, 1, argTypeLane) != cell(right, planTypeLane)):
             fail("bulk plan kernel arguments must match the input plan types")
         node = newPlanNode()
@@ -6961,6 +7050,7 @@ def callForeign() returns i32:
     return result
 
 def callPlatform(id: i32) returns i32:
+    rejectKernelBody(kernelUnsupported)
     if id == 7:
         return platformStack()
     if id >= 8 and id <= 13:
@@ -7849,6 +7939,7 @@ def effectAdapterSymbol(index: i32):
     number(index)
 
 def invokeCallable(functionValueId: i32) returns i32:
+    rejectKernelBody(kernelUnsupported)
     local typ = valType(functionValueId)
     if not isCallable(typ):
         fail("only a callable value can be called")
@@ -11805,12 +11896,16 @@ def validateBuild():
         local fn = cell(row, buildCheckLane)
         local ignored = ctExecuteWith(cell(fn, ctEntryLane) - 1, 0, ctAllowsHeap(fn))
     set(buildPhaseKey, 0)
+    local mutable edited = false
     for target in (0, state(fnCountKey)):
         if cell(target, fnReplacementLane) != 0:
+            edited = true
             local implementation = verifyReplacementChain(target)
             if cell(target, fnRewriteLane) != 0:
                 put(target, fnRewriteSourceLane, implementation + 1)
     applyBodyRewrites()
+    if edited:
+        verifyKernelUses(true)
 
 def addBuildWorkspace(label: i32, target: i32, requester: i32, site: i32):
     local source = cell(site, startLane)
@@ -11898,8 +11993,6 @@ def verifyReplacementChain(target: i32) returns i32:
             bootFail(cell(site, startLane), "cycle between build replacements")
         remaining = remaining - 1
         implementation = cell(implementation, fnReplacementLane) - 1
-    if cell(target, fnKernelUseLane) != 0 and not totalMapKernel(implementation, cell(target, fnParamsLane)):
-        bootFail(cell(site, startLane), "a replacement for a fused or pooled kernel must preserve totality")
     return implementation
 
 def applyBodyRewrites():
@@ -13465,9 +13558,11 @@ def prefix(hint: i32) returns i32:
     if eat("borrow"):
         return borrowExpression()
     if word("perform") and cell(position() + 1, kindLane) == tkName and cell(position() + 2, kindLane) == 46:
+        rejectKernelBody(kernelUnsupported)
         skip()
         return performEffect()
     if word("handle") and (atWord(position() + 1, "local") or atWord(position() + 1, "heap") or atWord(position() + 1, "shallow")):
+        rejectKernelBody(kernelUnsupported)
         skip()
         return effectHandler(hint)
     if eat("not"):
@@ -14306,6 +14401,7 @@ def textMethod(value: i32, owned: bool) returns i32:
     return 0
 
 def entrySetup(fn: i32) returns unit:
+    set(kernelBodyKey, 0)
     set(posKey, cell(fn, fnBodyLane))
     set(fnKey, fn)
     set(moduleKey, cell(fn, fnModuleLane))
@@ -14738,6 +14834,7 @@ def conditional() returns unit:
     set(flowKey, frame)
 
 def beginLoop(done: i32, next: i32, frame: i32, limit: i32) returns i32:
+    rejectKernelBody(kernelLoop)
     local depth = state(loopKey)
     put(depth, breakLane, done)
     put(depth, continueLane, next)
@@ -15443,6 +15540,8 @@ def planFunction(fn: i32) returns unit:
     if fn + 1 == state(timerKey) or cell(fn, fnExternalLane) != 0 or cell(fn, fnComptimeLane) != 0 or cell(fn, fnConstCountLane) != 0:
         return
     entrySetup(fn)
+    if kernelSignature(fn):
+        set(kernelBodyKey, kernelSafe)
     if cell(fn, fnAsyncLane) != 0:
         if not transferable(state(returnTypeKey)):
             fail("async functions require transferable result types")
@@ -15467,6 +15566,8 @@ def planFunction(fn: i32) returns unit:
             fail("a non-unit function can fall through")
         cleanupLocals(0)
     put(fn, fnActualLane, state(effectKey))
+    put(fn, kernelBodyLane, state(kernelBodyKey))
+    set(kernelBodyKey, 0)
     saveFunctionSlots(fn)
 
 def saveFunctionSlots(fn: i32):
@@ -16305,6 +16406,7 @@ export def bootstrapCompile() returns i32:
         planFunction(fn)
         fn = fn + 1
     effects()
+    verifyKernelUses(false)
     validateBuild()
     verifyBuildWorkspaces()
     set(outputKey, 1)

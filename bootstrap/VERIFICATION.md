@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.49 typed totality checks for parallel kernels
+
+The Windows x64 migration suite passed 204 native example runs, 261 specification rejection fixtures, 12 additional rejection checks, and 40 allocation and concurrency audits. The new parallel example ran at `-O0` through `-O3`. All 42 marked book snippets compiled, and the 12 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.49 specification](../dahl-language-spec-0.49.md) · [Regression driver](tests/migration.ps1)
+
+The example compares fused and pooled maps with direct calls across 40 grain sizes. It compares both scratch-free and pooled reductions with the serial fixed tree. The floating-point cases cover a sign-preserving reciprocal of zero through the pool and NaN through a fused plan. Rejection fixtures exercise potential traps in a helper, recursion, an unproved loop, indirect calls, nonempty effect rows, and replacement or rewrite of a transitive helper. A failed replacement proof preserved the previous executable byte-for-byte. [Total kernels](../examples/parallel-total-kernels.dahl) · [Rejection cases](tests/rejections.json)
+
+The existing fusion, pool, and fixed-tree examples produced byte-identical optimized LLVM IR and Windows x64 object files at `-O2` in 0.48 and 0.49. The new floating-point kernel IR retained ordinary arithmetic without fast-math flags or fused multiply-add. Separate three-generation bootstraps reproduced the compiler and runtime archive byte-for-byte. The portable ZIP built and ran the new example with its packaged LLVM DLL and passed the simulated updater checks.
+
 ## Dahl 0.48 shared record fields in typed quotations
 
-The Windows x64 migration suite passed 200 native example runs, 254 specification rejection fixtures, 12 additional rejection checks, and 40 allocation and concurrency audits. The quoted-field example ran at `-O0` through `-O3`. All 41 marked book snippets compiled, and all 11 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.48 specification](../dahl-language-spec-0.48.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 200 native example runs, 254 specification rejection fixtures, 12 additional rejection checks, and 40 allocation and concurrency audits. The quoted-field example ran at `-O0` through `-O3`. All 41 marked book snippets compiled, and all 11 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.48 specification](https://github.com/WiDuck1/Dahl/blob/4a006a613f2dd8a05515e2f3dcc7e1f1c0c4767d/dahl-language-spec-0.48.md) · [Regression driver](tests/migration.ps1)
 
 The quoted-field example exercises nested records, an immutable reference local, a resolved pure call, and generation from a reflected field list. The bundle fixture verifies that a quotation defined by a library can read its own private field, and that the importer sees only the public field at reflected index zero. An importer attempting to name the private field receives a visibility error. Rejection fixtures cover invalid indices, incompatible receiver types, private record types in exports, exclusive inputs, and borrowed results. [Quoted fields](../examples/quoted-fields.dahl) · [Bundle example](../examples/shared-bundles/cavern/src/main.dahl) · [Rejection cases](tests/rejections.json)
 

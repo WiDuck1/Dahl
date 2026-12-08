@@ -40,6 +40,41 @@
     "diagnostic": "a replacement for a fused or pooled kernel must preserve totality"
   },
   {
+    "name": "parallel_kernel_calls_checked_helper",
+    "source": "pure def checked(value: u32) returns u32:\n    return value + 1\npure def kernel(value: u32) returns u32:\n    if value == 0:\n        return 0\n    return checked(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "a bulk plan requires a named, total scalar kernel: arithmetic or another checked operation can trap"
+  },
+  {
+    "name": "parallel_kernel_rejects_recursive_helper_graph",
+    "source": "pure def first(value: u32) returns u32:\n    return second(value)\npure def second(value: u32) returns u32:\n    return first(value)\npure def kernel(value: u32) returns u32:\n    return first(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "the call graph is recursive"
+  },
+  {
+    "name": "parallel_kernel_rejects_unproved_loop",
+    "source": "pure def kernel(value: u32) returns u32:\n    while value != 0:\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "the body contains a loop whose termination has not been proved"
+  },
+  {
+    "name": "parallel_kernel_rejects_indirect_call",
+    "source": "pure def identity(value: u32) returns u32:\n    return value\npure def kernel(value: u32) returns u32:\n    local indirect = identity\n    return indirect(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "the body or a direct call uses an unsupported non-scalar, indirect, or external operation"
+  },
+  {
+    "name": "parallel_kernel_rejects_effectful_helper",
+    "source": "def announce(value: u32) returns u32:\n    print(value)\n    return value\ndef kernel(value: u32) returns u32:\n    return announce(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "the body or a direct call has a nonempty effect row"
+  },
+  {
+    "name": "build_replacement_cannot_weaken_kernel_helper",
+    "source": "pure def helper(value: u32) returns u32:\n    return wrappingAdd(value, 1)\npure def kernel(value: u32) returns u32:\n    return helper(value)\npure def checked(value: u32) returns u32:\n    return value + 1\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ncomptime def validator():\n    build.replace(meta.function<helper>(), meta.function<checked>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
+    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality: arithmetic or another checked operation can trap"
+  },
+  {
+    "name": "build_rewrite_cannot_make_kernel_helper_recursive",
+    "source": "pure def helper(value: u32) returns u32:\n    return value\npure def kernel(value: u32) returns u32:\n    return helper(value)\npure def recurse(value: u32) returns u32:\n    return kernel(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ncomptime def validator():\n    build.rewrite(meta.function<helper>(), meta.function<recurse>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
+    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality: the call graph is recursive"
+  },
+  {
     "name": "owned_effect_local_frame",
     "source": "effect Log:\n    op send(value: string) returns unit\ndef example():\n    handle local Log in perform Log.send(make()):\n        case send(value, rest):\n            return\n        case return(done):\n            return\ndef make() returns string uses heap:\n    return f\"message\"\n",
     "diagnostic": "owned operation payloads require a heap handler"
