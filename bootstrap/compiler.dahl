@@ -376,7 +376,8 @@ constant kernelBodyLane: i32 = 324
 constant kernelSearchLane: i32 = 325
 constant kernelFailureLane: i32 = 326
 constant kernelUseKindLane: i32 = 327
-constant tableStride: i32 = 328
+constant kernelRangeOperandLane: i32 = 328
+constant tableStride: i32 = 329
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -499,6 +500,7 @@ constant quoteActiveLocalsKey: i32 = 119
 constant quoteExpansionKey: i32 = 120
 constant quoteValidationLoopKey: i32 = 121
 constant kernelBodyKey: i32 = 122
+constant kernelRangeOperandsKey: i32 = 123
 constant kernelSafe: i32 = 1
 constant kernelTrap: i32 = 2
 constant kernelLoop: i32 = 3
@@ -506,6 +508,10 @@ constant kernelUnsupported: i32 = 4
 constant kernelRecursion: i32 = 5
 constant kernelEffect: i32 = 6
 constant kernelDepth: i32 = 7
+constant kernelRange: i32 = 8
+constant kernelZeroStep: i32 = 9
+constant kernelKnownZero: i32 = 1
+constant kernelKnownNonzero: i32 = 2
 constant kernelForPool: i32 = 1
 constant kernelForPlan: i32 = 2
 constant kernelForTree: i32 = 3
@@ -3707,6 +3713,8 @@ def valueOf(typ: i32) returns i32:
     if state(kernelBodyKey) == kernelSafe and typ != tyUnit and not kernelScalar(typ):
         set(kernelBodyKey, kernelUnsupported)
     local value = fresh()
+    if state(kernelRangeOperandsKey) != 0:
+        put(value, kernelRangeOperandLane, 0)
     put(value, valueTypeLane, typ)
     put(value, valueOwnerLane, 0)
     put(value, valueOriginLane, 0)
@@ -3820,6 +3828,9 @@ def when(cond: i32, yes: i32, no: i32) returns unit:
 
 def guard(condition: i32) returns unit:
     rejectKernelBody(kernelTrap)
+    emitGuard(condition)
+
+def emitGuard(condition: i32):
     local success = fresh()
     write("  br ")
     typed(condition)
@@ -4147,6 +4158,7 @@ def integerLiteral(row: i32, typ: i32, negative: bool) returns i32:
     if typ == tyUsize and count == 20 and (high > 18 or high == 18 and (low > 446744073 or low == 446744073 and tail > 709551615)):
         fail("integer literal out of range for usize")
     local result = valueOf(typ)
+    markKernelRangeOperand(result, count == 0)
     lhs(result)
     write("add ")
     irType(typ)
@@ -6121,6 +6133,13 @@ def rejectKernelBody(reason: i32):
     if state(kernelBodyKey) == kernelSafe:
         set(kernelBodyKey, reason)
 
+def markKernelRangeOperand(value: i32, zero: bool):
+    if state(kernelRangeOperandsKey) != 0:
+        local mutable proof = kernelKnownNonzero
+        if zero:
+            proof = kernelKnownZero
+        put(value, kernelRangeOperandLane, proof)
+
 def kernelUseMessage(kind: i32) returns text:
     if kind == kernelForPlan:
         return "a bulk plan requires a named, total scalar kernel"
@@ -6148,6 +6167,10 @@ def kernelFailureDetail(reason: i32) returns text:
         return "the body or a direct call has a nonempty effect row"
     if reason == kernelDepth:
         return "the kernel exceeds the call proof depth limit"
+    if reason == kernelRange:
+        return "a kernel range requires compile-time integer bounds and step"
+    if reason == kernelZeroStep:
+        return "the for range step is zero and will trap"
     return "the body or a direct call uses an unsupported non-scalar, indirect, or external operation"
 
 def checkKernel(fn: i32, depth: i32, edited: bool) returns i32:
@@ -12062,6 +12085,8 @@ def ctEmitValue(value: usize, typ: i32) returns i32:
         write("\n")
         return bitcastValue(word, typ)
     local emitted = valueOf(typ)
+    if isInt(typ):
+        markKernelRangeOperand(emitted, value == 0)
     lhs(emitted)
     write("add ")
     irType(typ)
@@ -14402,6 +14427,7 @@ def textMethod(value: i32, owned: bool) returns i32:
 
 def entrySetup(fn: i32) returns unit:
     set(kernelBodyKey, 0)
+    set(kernelRangeOperandsKey, 0)
     set(posKey, cell(fn, fnBodyLane))
     set(fnKey, fn)
     set(moduleKey, cell(fn, fnModuleLane))
@@ -14833,8 +14859,9 @@ def conditional() returns unit:
         openBlock(join)
     set(flowKey, frame)
 
-def beginLoop(done: i32, next: i32, frame: i32, limit: i32) returns i32:
-    rejectKernelBody(kernelLoop)
+def beginLoop(done: i32, next: i32, frame: i32, limit: i32, bounded: bool) returns i32:
+    if not bounded:
+        rejectKernelBody(kernelLoop)
     local depth = state(loopKey)
     put(depth, breakLane, done)
     put(depth, continueLane, next)
@@ -14864,7 +14891,7 @@ def loop() returns unit:
     stableLoop(frame, limit)
     when(test, inside, done)
     openBlock(inside)
-    local depth = beginLoop(done, head, frame, limit)
+    local depth = beginLoop(done, head, frame, limit, false)
     block()
     set(loopKey, depth)
     if state(closedKey) == 0:
@@ -14913,13 +14940,13 @@ def rangeAdvance(next: i32, index: i32, step: i32, head: i32, done: i32) returns
     write(", 1\n")
     branch(head)
 
-def countedLoop(names: i32, count: i32, first: i32, last: i32, step: i32, data: i32, item: i32) returns unit:
+def countedLoop(names: i32, count: i32, first: i32, last: i32, step: i32, data: i32, item: i32, bounded: bool) returns unit:
     local limit = state(localCountKey)
     local frame = state(flowKey)
     set(flowKey, frame + 1)
     captureFlow(frame, limit, flowBeforeLane)
-    local (head, advance, done, index, next) = openCountedRange(first, last, step)
-    local depth = beginLoop(done, advance, frame, limit)
+    local (head, advance, done, index, next) = openCountedRange(first, last, step, bounded)
+    local depth = beginLoop(done, advance, frame, limit, bounded)
     local mark = beginBlock()
     local mutable value = index
     if data != 0:
@@ -14939,11 +14966,16 @@ def countedLoop(names: i32, count: i32, first: i32, last: i32, step: i32, data: 
     set(flowKey, frame)
     openBlock(done)
 
-def openCountedRange(first: i32, last: i32, step: i32) returns (i32, i32, i32, i32, i32):
+def openCountedRange(first: i32, last: i32, step: i32, bounded: bool) returns (i32, i32, i32, i32, i32):
     local typ = valType(first)
     local mutable descending = 0
     if step != 0:
-        guard(isEqual(step, "0"))
+        local zeroStep = isEqual(step, "0")
+        if bounded:
+            # A known nonzero step cannot take this trap edge.
+            emitGuard(zeroStep)
+        else:
+            guard(zeroStep)
         if isSigned(typ):
             descending = compare(60, step, integerNumber(typ, 0))
     local head = fresh()
@@ -14971,7 +15003,23 @@ def openCountedRange(first: i32, last: i32, step: i32) returns (i32, i32, i32, i
     openBlock(inside)
     return (head, advance, done, index, next)
 
+def proveKernelRange(first: i32, last: i32, step: i32) returns bool:
+    local mutable stepProof = kernelKnownNonzero
+    if step != 0:
+        stepProof = cell(step, kernelRangeOperandLane)
+    if stepProof == kernelKnownZero:
+        rejectKernelBody(kernelZeroStep)
+        return false
+    if stepProof == 0 or cell(first, kernelRangeOperandLane) == 0 or cell(last, kernelRangeOperandLane) == 0:
+        rejectKernelBody(kernelRange)
+        return false
+    # The immutable index advances toward the exclusive limit or exits on overflow.
+    return true
+
 def integerRange(names: i32, count: i32) returns unit:
+    local prove = state(kernelBodyKey) == kernelSafe
+    if prove:
+        set(kernelRangeOperandsKey, 1)
     local first = expression(1, 0)
     if current() == tkRowTail:
         fail("use (start, stop) or (start, stop, step) for a range")
@@ -14988,7 +15036,12 @@ def integerRange(names: i32, count: i32) returns unit:
     applyDomain(valType(first), domainInteger)
     if not isInt(defaultType(valType(first))):
         fail("for range bounds and step must be integers of the same type")
-    countedLoop(names, count, first, last, step, 0, 0)
+    local mutable bounded = false
+    if prove:
+        set(kernelRangeOperandsKey, 0)
+        if state(kernelBodyKey) == kernelSafe:
+            bounded = proveKernelRange(first, last, step)
+    countedLoop(names, count, first, last, step, 0, 0, bounded)
 
 def forLoop() returns unit:
     local mutable names = 0
@@ -15026,7 +15079,7 @@ def forLoop() returns unit:
     local start = integerNumber(tyUsize, 0)
     local stop = extract(buffer, 1)
     local data = extract(buffer, 0)
-    countedLoop(names, count, start, stop, 0, data, item)
+    countedLoop(names, count, start, stop, 0, data, item, false)
     set(sequenceLoopsKey, state(sequenceLoopsKey) - 1)
 
 def returnValue(result: i32) returns unit:
@@ -15960,7 +16013,7 @@ def emitQuotedWhile(condition: i32, body: i32):
     openBlock(head)
     when(emitQuoteExpression(condition), inside, done)
     openBlock(inside)
-    local depth = beginLoop(done, head, 0, 0)
+    local depth = beginLoop(done, head, 0, 0, false)
     emitQuotedStatement(body)
     set(loopKey, depth)
     if state(closedKey) == 0:
@@ -15977,8 +16030,8 @@ def emitQuotedRange(node: i32):
     local mutable step = 0
     if stepNode != 0:
         step = emitQuoteExpression(stepNode)
-    local (head, advance, done, index, next) = openCountedRange(first, last, step)
-    local depth = beginLoop(done, advance, 0, 0)
+    local (head, advance, done, index, next) = openCountedRange(first, last, step, false)
+    local depth = beginLoop(done, advance, 0, 0, false)
     local mark = state(quoteActiveLocalsKey)
     pushQuoteLocal(cell(node, quoteRangeBindingLane), index, false)
     emitQuotedStatement(cell(node, quoteRightLane))

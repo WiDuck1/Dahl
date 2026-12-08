@@ -1,0 +1,83 @@
+constant Stop: i32 = 4
+constant Down: i32 = -2
+
+comptime def lowerBound() returns i32:
+    return -2
+
+pure def adjust(value: i32) returns i32:
+    total = value
+    for outer in ((0), Stop):
+        if outer == 1:
+            continue
+        for inner in (3, comptime(lowerBound()), Down):
+            if inner == 1:
+                continue
+            if outer == 3 and inner == -1:
+                break
+            total = wrappingAdd(total, wrappingAdd(outer, inner))
+    for unused in (2, 2):
+        total = wrappingAdd(total, 100)
+    for unused in (1, 4, -2):
+        total = wrappingAdd(total, 100)
+    return total
+
+pure def countBoundaryIterations() returns i32:
+    count = 0
+    for index in (2147483646, 2147483647, 5):
+        count = wrappingAdd(count, 1)
+    for index in (-2147483647, -2147483648, -5):
+        count = wrappingAdd(count, 1)
+    for index in (254u8, 255u8, 3u8):
+        count = wrappingAdd(count, 1)
+    for index in (18446744073709551614usize, 18446744073709551615usize, 5usize):
+        count = wrappingAdd(count, 1)
+    for index in (18446744073709551613usize, 18446744073709551615usize):
+        count = wrappingAdd(count, 1)
+    for index in (127i8, -128i8, -128i8):
+        count = wrappingAdd(count, 1)
+    for index in (-2147483648, 2147483647):
+        count = wrappingAdd(count, 1)
+        break
+    return count
+
+pure def transform(value: i32) returns i32:
+    return wrappingAdd(adjust(value), countBoundaryIterations())
+
+pure def combine(left: i32, right: i32) returns i32:
+    total = left
+    for index in (0u8, 3u8, 2u8):
+        total = wrappingSub(total, right)
+    return total
+
+def verify() returns result<bool, allocError>:
+    local mutable workers = pool.new(heap, 3, 3, 24)
+    local mutable input = array.tryFilled(heap, 35, 0)?
+    local mutable output = array.tryFilled(heap, 35, 0)?
+    local mutable parallelOutput = array.tryFilled(heap, 35, 0)?
+    local mutable first = array.tryFilled(heap, 18, 0)?
+    local mutable second = array.tryFilled(heap, 9, 0)?
+    value = 2147483647
+    for index in (0usize, input.len()):
+        input[index] = value
+        value = wrappingAdd(wrappingMul(value, 1664525), 1013904223)
+
+    par.writeInto(par.map(par.input(input.asSlice()), transform), output.asMutableSlice())
+    local expected = par.treeReduce(input.asSlice(), 0, combine, first.asMutableSlice())
+    if par.treeReduce(input.asSlice(), 0, combine) != expected:
+        return result.ok(false)
+    for grain in (1usize, 41usize):
+        par.mapIntoOn(borrow mutable workers, input.asSlice(), parallelOutput.asMutableSlice(), transform, grain)
+        if par.treeReduceOn(borrow mutable workers, input.asSlice(), 0, combine, grain, first.asMutableSlice(), second.asMutableSlice()) != expected:
+            return result.ok(false)
+        for index in (0usize, input.len()):
+            if output[index] != wrappingAdd(input[index], 23) or parallelOutput[index] != output[index]:
+                return result.ok(false)
+    return result.ok(true)
+
+def main():
+    match verify():
+        case result.ok(valid):
+            if not valid:
+                return 1
+        case result.err(error):
+            return 2

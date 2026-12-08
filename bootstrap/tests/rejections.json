@@ -55,6 +55,46 @@
     "diagnostic": "the body contains a loop whose termination has not been proved"
   },
   {
+    "name": "parallel_kernel_range_rejects_runtime_stop",
+    "source": "pure def kernel(value: u32) returns u32:\n    for index in (0u32, 3u32):\n        pass\n    for index in (0u32, value):\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "a kernel range requires compile-time integer bounds and step"
+  },
+  {
+    "name": "parallel_kernel_range_rejects_runtime_step",
+    "source": "pure def kernel(value: u32) returns u32:\n    for index in (1u32, 8u32, value):\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "a kernel range requires compile-time integer bounds and step"
+  },
+  {
+    "name": "parallel_kernel_range_rejects_runtime_start_after_constant_operand",
+    "source": "pure def kernel(value: u32) returns u32:\n    for index in (wrappingAdd(1u32, value), 8u32):\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "a kernel range requires compile-time integer bounds and step"
+  },
+  {
+    "name": "parallel_kernel_range_rejects_zero_step_even_if_empty",
+    "source": "pure def kernel(value: i32) returns i32:\n    for index in (2, 2, -0i32):\n        pass\n    return value\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "the for range step is zero and will trap"
+  },
+  {
+    "name": "parallel_kernel_range_rejects_generated_zero_step",
+    "source": "emit meta.code.constant(\"ZeroStep\", 0i32)\npure def kernel(value: i32) returns i32:\n    for index in (0, 3, ZeroStep):\n        pass\n    return value\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "the for range step is zero and will trap"
+  },
+  {
+    "name": "parallel_kernel_range_still_checks_loop_body",
+    "source": "pure def kernel(value: i32) returns i32:\n    total = value\n    for index in (0, 4, 2):\n        total = total + index\n    return total\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "arithmetic or another checked operation can trap"
+  },
+  {
+    "name": "parallel_kernel_bounded_outer_range_does_not_prove_nested_while",
+    "source": "pure def kernel(value: i32) returns i32:\n    for index in (0, 4):\n        while value != 0:\n            pass\n    return value\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
+    "diagnostic": "the body contains a loop whose termination has not been proved"
+  },
+  {
+    "name": "build_rewrite_cannot_make_kernel_range_dynamic",
+    "source": "pure def fixed(value: i32) returns i32:\n    total = value\n    for index in (0, 4):\n        total = wrappingAdd(total, index)\n    return total\npure def dynamic(value: i32) returns i32:\n    total = value\n    for index in (0, value):\n        total = wrappingAdd(total, index)\n    return total\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), fixed), move output)\ncomptime def validator():\n    build.rewrite(meta.function<fixed>(), meta.function<dynamic>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
+    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality: a kernel range requires compile-time integer bounds and step"
+  },
+  {
     "name": "parallel_kernel_rejects_indirect_call",
     "source": "pure def identity(value: u32) returns u32:\n    return value\npure def kernel(value: u32) returns u32:\n    local indirect = identity\n    return indirect(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
     "diagnostic": "the body or a direct call uses an unsupported non-scalar, indirect, or external operation"

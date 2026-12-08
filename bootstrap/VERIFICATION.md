@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.50 statically bounded ranges in parallel kernels
+
+The Windows x64 migration suite passed 208 native example runs, 269 specification rejection fixtures, 12 additional rejection checks, and 40 allocation and concurrency audits. The bounded-kernel example ran at `-O0` through `-O3`. All 43 marked book snippets compiled, and the 13 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.50 specification](../dahl-language-spec-0.50.md) · [Regression driver](tests/migration.ps1)
+
+The example checks nested signed ranges, `break` and `continue`, literals and compile-time values, empty ranges, and termination at signed and unsigned limits. It compares fused and pooled maps across 40 grain sizes and compares pooled and scratch-free trees with the serial scratch overload. Rejection fixtures cover runtime bounds, runtime and zero steps, checked arithmetic, an unproved nested loop, and a build rewrite that changes a proven range to a dynamic one. An ordered map using a zero step still traps at all four optimization levels. [Bounded kernels](../examples/parallel-bounded-kernels.dahl) · [Rejection cases](tests/rejections.json)
+
+At `-O2`, the tested bounded kernel produced the same four x64 instruction bytes as a handwritten wrapping addition. The existing parallel-total-kernels, parallel-pool, and quoted-loops examples produced byte-identical optimized LLVM IR and object files in 0.49 and 0.50. Separate three-generation bootstraps reproduced the compiler and runtime archive byte-for-byte. The portable ZIP built and ran the bounded-kernel example and passed the simulated updater checks.
+
 ## Dahl 0.49 typed totality checks for parallel kernels
 
-The Windows x64 migration suite passed 204 native example runs, 261 specification rejection fixtures, 12 additional rejection checks, and 40 allocation and concurrency audits. The new parallel example ran at `-O0` through `-O3`. All 42 marked book snippets compiled, and the 12 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.49 specification](../dahl-language-spec-0.49.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 204 native example runs, 261 specification rejection fixtures, 12 additional rejection checks, and 40 allocation and concurrency audits. The new parallel example ran at `-O0` through `-O3`. All 42 marked book snippets compiled, and the 12 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.49 specification](https://github.com/WiDuck1/Dahl/blob/89c432153c8e3f1e8a29d9ad89de9b1dee746e73/dahl-language-spec-0.49.md) · [Regression driver](tests/migration.ps1)
 
 The example compares fused and pooled maps with direct calls across 40 grain sizes. It compares both scratch-free and pooled reductions with the serial fixed tree. The floating-point cases cover a sign-preserving reciprocal of zero through the pool and NaN through a fused plan. Rejection fixtures exercise potential traps in a helper, recursion, an unproved loop, indirect calls, nonempty effect rows, and replacement or rewrite of a transitive helper. A failed replacement proof preserved the previous executable byte-for-byte. [Total kernels](../examples/parallel-total-kernels.dahl) · [Rejection cases](tests/rejections.json)
 

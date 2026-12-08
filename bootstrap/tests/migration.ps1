@@ -96,6 +96,7 @@ $examples = [ordered]@{
     'parallel-pool' = 'examples/parallel-pool.dahl'
     'parallel-fusion' = 'examples/parallel-fusion.dahl'
     'parallel-total-kernels' = 'examples/parallel-total-kernels.dahl'
+    'parallel-bounded-kernels' = 'examples/parallel-bounded-kernels.dahl'
     'parallel-prefixes' = 'examples/parallel-prefixes.dahl'
     'parallel-indexed' = 'examples/parallel-indexed.dahl'
     'parallel-structured' = 'examples/parallel-structured.dahl'
@@ -129,7 +130,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'quoted-loops', 'quoted-fields', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-total-kernels', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
+    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'quoted-loops', 'quoted-fields', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-total-kernels', 'parallel-bounded-kernels', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()

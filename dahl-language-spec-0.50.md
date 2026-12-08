@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.49**
+**Draft specification 0.50**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.49 draft
+## 11. Advanced language features in the 0.50 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -1057,9 +1057,26 @@ def adjustedTotal(input: slice<u32>) returns u32:
     return par.reducePlan(par.map(par.input(input), adjust), par.wrappingSum<u32>())
 ```
 
-The proof rejects checked operations that may trap, loops, cycles in the direct call graph, indirect calls, external calls, and runtime operations involving non-scalar values. The proof is conservative about checked arithmetic even when a preceding condition narrows an operand. It limits its recursive analysis to 128 call frames. When a kernel fails the proof, use the corresponding ordered direct operation or the serial `treeReduce` overload with scratch. Build replacements and rewrites must preserve the proof for every affected kernel, including edits to a transitive helper.
+The proof rejects checked operations that may trap, unproved loops, cycles in the direct call graph, indirect calls, external calls, and runtime operations involving non-scalar values. The proof is conservative about checked arithmetic even when a preceding condition narrows an operand. It limits its recursive analysis to 128 call frames. When a kernel fails the proof, use the corresponding ordered direct operation or the serial `treeReduce` overload with scratch. Build replacements and rewrites must preserve the proof for every affected kernel, including edits to a transitive helper.
 
-Certification adds no runtime work. Floating arithmetic preserves the existing per-element evaluation rules, including NaNs and signed zero. It does not make floating addition a certified monoid or allow arithmetic reassociation. Proofs for statically bounded loops and richer value ranges remain future work.
+#### Statically bounded integer ranges
+
+An integer `for` range can pass the kernel proof when its start, exclusive stop, and step are compile-time integer values. Use integer literals, named scalar constants, or a `comptime(...)` result. The omitted step is one. An explicit step must be nonzero even when the range would be empty. The induction variable is immutable and advances toward the endpoint or exits at the integer type's limit. The proof checks the whole body, including nested loops and direct calls. A `break` or `continue` can shorten the work within the existing range bound.
+
+```dahl
+constant Stop: u32 = 4
+
+pure def adjust(value: u32) returns u32:
+    total = value
+    for index in (0u32, Stop, 2u32):
+        total = wrappingAdd(total, wrappingAdd(index, 1))
+    return total
+
+def adjustedTotal(input: slice<u32>) returns u32:
+    return par.reducePlan(par.map(par.input(input), adjust), par.wrappingSum<u32>())
+```
+
+`while`, array and slice iteration, and ranges over runtime values still require the ordered path. Certification adds no runtime work. Floating arithmetic preserves the existing per-element evaluation rules, including NaNs and signed zero. Floating addition still uses ordered folds or the specified fixed pairing in tree reduction. More general termination and value-range proofs remain future work.
 
 ## Design references
 
