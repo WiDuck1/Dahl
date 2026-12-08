@@ -4,8 +4,19 @@ import math.Axis
 import math.AxisCount
 import math.axisValue
 import math.addBonus
+import math.Weights
+import math.makeWeights
+import math.readEnabled
 import scenery.wind as weather
 import scenery.wind as windAlias
+
+comptime def buildWeightsReader() returns meta.Declarations:
+    local weights = meta.code.parameter(0, meta.type<ref Weights>())
+    local sample = meta.code.field(weights, 0)
+    return quote def readSample(weights: ref Weights) returns i32:
+        return splice<i32>(sample)
+
+emit buildWeightsReader()
 
 comptime def verifyImports():
     local entry = meta.module()
@@ -34,3 +45,6 @@ def main():
         return 2
     if addBonus(40) != 42:
         return 3
+    local weights = makeWeights(19)
+    if not readEnabled(borrow weights) or readSample(borrow weights) != 19:
+        return 4

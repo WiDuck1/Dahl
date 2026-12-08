@@ -1080,6 +1080,61 @@
     "diagnostic": "quoted names must be parameters or quoted locals"
   },
   {
+    "name": "quote_records_require_shared_reference",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: Player) returns i32:\n        return player.health\nemit generate()\n",
+    "diagnostic": "a quoted parameter must be numeric, bool, or a shared reference to a nongeneric record"
+  },
+  {
+    "name": "quote_excludes_exclusive_reference",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref mutable Player) returns i32:\n        return player.health\nemit generate()\n",
+    "diagnostic": "a quoted parameter must be numeric, bool, or a shared reference to a nongeneric record"
+  },
+  {
+    "name": "quote_excludes_reference_result",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def identity(player: ref Player) returns ref Player:\n        return player\nemit generate()\n",
+    "diagnostic": "quoted results must be numeric or bool"
+  },
+  {
+    "name": "quote_unknown_record_field",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref Player) returns i32:\n        return player.stamina\nemit generate()\n",
+    "diagnostic": "unknown record field"
+  },
+  {
+    "name": "quote_unsupported_record_field_type",
+    "source": "record Player:\n    name: text\ncomptime def generate() returns meta.Declarations:\n    return quote def nameOf(player: ref Player) returns i32:\n        local ignored = player.name\n        return 0\nemit generate()\n",
+    "diagnostic": "a quoted field must be numeric, bool, or an inline nongeneric record"
+  },
+  {
+    "name": "quote_reference_local_is_read_only",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref Player) returns i32:\n        alias = player\n        return alias.health\nemit generate()\n",
+    "diagnostic": "a mutable quoted local must be numeric or bool"
+  },
+  {
+    "name": "quote_export_cannot_expose_private_record",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref Player) returns i32:\n        return player.health\nemit meta.code.exported(generate())\n",
+    "diagnostic": "an exported quoted function requires exported record parameter types"
+  },
+  {
+    "name": "quote_field_builder_requires_shared_record_reference",
+    "source": "comptime def generate() returns meta.Declarations:\n    local field = meta.code.field(meta.code.literal(5), 0)\n    return quote def invalid() returns i32:\n        return splice<i32>(field)\nemit generate()\n",
+    "diagnostic": "quoted field access requires a shared reference to a nongeneric record"
+  },
+  {
+    "name": "quote_field_builder_checks_usize_index",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    local player = meta.code.parameter(0, meta.type<ref Player>())\n    local field = meta.code.field(player, 18446744073709551615usize)\n    return quote def health(player: ref Player) returns i32:\n        return splice<i32>(field)\nemit generate()\n",
+    "diagnostic": "compile-time metadata index is out of bounds"
+  },
+  {
+    "name": "quote_field_builder_keeps_receiver_type",
+    "source": "record Player:\n    health: i32\nrecord Enemy:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    local player = meta.code.parameter(0, meta.type<ref Player>())\n    local field = meta.code.field(player, 0)\n    return quote def health(enemy: ref Enemy) returns i32:\n        return splice<i32>(field)\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected ref Enemy, found ref Player"
+  },
+  {
+    "name": "quote_builder_cannot_compare_reference_identity",
+    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    local player = meta.code.parameter(0, meta.type<ref Player>())\n    local same = meta.code.equal(player, player)\n    return quote def invalid(player: ref Player) returns bool:\n        return splice<bool>(same)\nemit generate()\n",
+    "diagnostic": "a quoted equality builder requires numeric or bool operands"
+  },
+  {
     "name": "quote_local_is_immutable",
     "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        local value = 1\n        value = 2\n        return value\nemit generate()\n",
     "diagnostic": "assignment requires a mutable quoted local"

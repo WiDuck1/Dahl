@@ -621,6 +621,7 @@ constant ctQuoteWhile: i32 = 77
 constant ctQuoteRange: i32 = 78
 constant ctQuoteAssignment: i32 = 79
 constant ctQuoteUnary: i32 = 80
+constant ctQuoteField: i32 = 81
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
@@ -643,6 +644,7 @@ constant quoteBreak: i32 = 19
 constant quoteContinue: i32 = 20
 constant quoteNot: i32 = 21
 constant quoteNegate: i32 = 22
+constant quoteField: i32 = 23
 constant quoteFallsThrough: i32 = 0
 constant quoteReturns: i32 = 1
 constant quoteUnknownFlow: i32 = 2
@@ -9090,6 +9092,13 @@ def ctReadCodeBuilder(site: i32) returns i32:
         expect(41, "expected end of the quoted local read")
         ctInstructionAt(ctQuoteReadBuilder, 0, 0, site)
         return tyMetaExpression
+    if atWord(builder, "field"):
+        ctType(ctExpression(1, tyMetaExpression), tyMetaExpression, site)
+        expect(44, "expected a reflected field index")
+        ctType(ctExpression(1, tyUsize), tyUsize, site)
+        expect(41, "expected end of the quoted field builder")
+        ctInstructionAt(ctQuoteField, -1, state(moduleKey), builder)
+        return tyMetaExpression
     if atWord(builder, "call"):
         ctType(ctExpression(1, tyMetaFunction), tyMetaFunction, site)
         local mutable count = 0
@@ -10091,6 +10100,32 @@ def ctConditional(site: i32) returns bool:
 def quoteScalar(typ: i32) returns bool:
     return effectScalar(typ)
 
+def quoteRecord(typ: i32) returns bool:
+    return typeKind(typ) == kindRecord and not isTuple(typ) and typeGenerics(typ) == 0
+
+def quoteInput(typ: i32) returns bool:
+    return quoteScalar(typ) or (viewKind(typ) == viewRef and quoteRecord(element(typ)))
+
+def quoteFieldOwner(typ: i32, site: i32) returns i32:
+    if viewKind(typ) != viewRef or not quoteRecord(element(typ)):
+        bootFail(cell(site, startLane), "quoted field access requires a shared reference to a nongeneric record")
+    return element(typ)
+
+def quoteFieldResult(recordType: i32, field: i32, site: i32) returns i32:
+    local typ = fieldType(recordType, field)
+    if quoteScalar(typ):
+        return typ
+    if quoteRecord(typ):
+        return viewType(viewRef, typ)
+    bootFail(cell(site, startLane), "a quoted field must be numeric, bool, or an inline nongeneric record")
+    return 0
+
+def requireQuoteLocalType(typ: i32, writable: bool, site: i32):
+    if writable and not quoteScalar(typ):
+        bootFail(cell(site, startLane), "a mutable quoted local must be numeric or bool")
+    if not quoteInput(typ):
+        bootFail(cell(site, startLane), "a quoted local must be numeric, bool, or a shared reference to a nongeneric record")
+
 def wrappingOperator(name: i32) returns i32:
     if atWord(name, "wrappingAdd"):
         return 43
@@ -10134,8 +10169,8 @@ def readQuote() returns i32:
                     bootFail(cell(name, startLane), "duplicate quoted parameter")
             expect(58, "quoted parameters need explicit types")
             local typ = readType()
-            if not quoteScalar(typ):
-                bootFail(cell(name, startLane), "quoted parameters must be numeric or bool")
+            if not quoteInput(typ):
+                bootFail(cell(name, startLane), "a quoted parameter must be numeric, bool, or a shared reference to a nongeneric record")
             put(quote * 32 + count, quoteArgNameLane, name)
             put(quote * 32 + count, quoteArgTypeLane, typ)
             count = count + 1
@@ -10254,11 +10289,11 @@ def readQuotedLocal(quote: i32, name: i32, writable: bool, mark: i32, site: i32)
     local mutable expected = 0
     if accept(58):
         expected = readType()
-        if not quoteScalar(expected):
-            bootFail(cell(name, startLane), "quoted locals must be numeric or bool")
+        requireQuoteLocalType(expected, writable, name)
     expect(61, "expected a quoted local initializer")
     local typ = quoteExpression(quote, 1, expected)
     ctType(typ, expected, site)
+    requireQuoteLocalType(typ, writable, name)
     expect(tkLine, "expected end of the quoted local")
     bindQuoteName(name, typ, writable)
     local mutable operation = quoteLet
@@ -10342,6 +10377,12 @@ def quoteExpression(quote: i32, minimum: i32, hint: i32) returns i32:
         fail("quoted expression exceeds the nesting limit")
     set(quoteDepthKey, depth + 1)
     local mutable typ = quotePrefix(quote, hint)
+    while accept(46):
+        local site = position()
+        local recordType = quoteFieldOwner(typ, site)
+        local field = readField(recordType)
+        typ = quoteFieldResult(recordType, field, site)
+        ctInstructionAt(ctQuoteField, field, 0, site)
     while precedence() >= minimum:
         local priority = precedence()
         local site = take()
@@ -10423,8 +10464,8 @@ def readQuoteSplice(quote: i32, hint: i32, site: i32) returns i32:
     local mutable expected = 0
     if accept(60):
         expected = readType()
-        if not quoteScalar(expected):
-            bootFail(cell(site, startLane), "a typed splice requires a numeric or bool type")
+        if not quoteInput(expected):
+            bootFail(cell(site, startLane), "a typed splice requires a number, bool, or shared reference to a nongeneric record")
         expect(62, "expected end of the splice type")
     expect(40, "expected a compile-time splice value")
     local mutable operandHint = hint
@@ -10443,6 +10484,8 @@ def readQuoteSplice(quote: i32, hint: i32, site: i32) returns i32:
         return expected
     if typ != tyMetaFunction:
         bootFail(cell(site, startLane), "splice requires a scalar, expression, or resolved function handle")
+    if not quoteScalar(expected):
+        bootFail(cell(site, startLane), "a generated expression call must return a number or bool")
     expect(40, "expected quoted function call arguments after the splice")
     local mutable count = 0
     local mutable more = current() != 41
@@ -11473,13 +11516,19 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             memory[stack - 1] = ctWord(quoteStatement(operand, ctIndex(memory[stack - 1]), extra, site))
         elseif op == ctQuoteUnary:
             local child = ctIndex(memory[stack - 1])
-            local height = cell(child, quoteHeightLane) + 1
-            if height >= 64:
-                bootFail(cell(site, startLane), "quoted expression exceeds the generated tree depth limit")
-            local node = ctIndex(quoteReference(operand, extra, 0))
-            put(node, quoteLeftLane, child)
-            put(node, quoteHeightLane, height)
-            memory[stack - 1] = ctWord(node)
+            memory[stack - 1] = quoteUnaryNode(operand, extra, child, 0, site)
+        elseif op == ctQuoteField:
+            local mutable index = 0usize
+            if operand < 0:
+                stack = stack - 1
+                index = memory[stack]
+            local receiver = ctIndex(memory[stack - 1])
+            local recordType = quoteFieldOwner(cell(receiver, compileTypeLane), site)
+            local mutable field = operand
+            if operand < 0:
+                field = reflectedField(recordType, extra, index, site)
+            local typ = quoteFieldResult(recordType, field, site)
+            memory[stack - 1] = quoteUnaryNode(quoteField, typ, receiver, field, site)
         elseif op == ctQuoteWhile:
             stack = stack - 1
             local condition = ctIndex(memory[stack - 1])
@@ -11522,12 +11571,14 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
         elseif op == ctQuoteParameter:
             stack = stack - 1
             local typ = ctIndex(memory[stack])
-            if not quoteScalar(typ):
-                bootFail(cell(site, startLane), "a generated parameter reference requires a numeric or bool type")
+            if not quoteInput(typ):
+                bootFail(cell(site, startLane), "a generated parameter reference requires a number, bool, or shared reference to a nongeneric record")
             memory[stack - 1] = quoteReference(quoteArgument, typ, memory[stack - 1])
         elseif op == ctQuoteLocalBuilder:
+            local initializer = ctIndex(memory[stack - 1])
+            requireQuoteLocalType(cell(initializer, compileTypeLane), operand != 0, site)
             local localHandle = ctMake(0, tyMetaLocal, 0)
-            put(ctIndex(localHandle), quoteLeftLane, ctIndex(memory[stack - 1]))
+            put(ctIndex(localHandle), quoteLeftLane, initializer)
             put(ctIndex(localHandle), quoteHandleMutableLane, operand)
             memory[stack - 1] = localHandle
         elseif op == ctQuoteReadBuilder:
@@ -11575,6 +11626,8 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             ctType(cell(right, compileTypeLane), typ, site)
             local mutable result = typ
             if operand == tkEq:
+                if not quoteScalar(typ):
+                    bootFail(cell(site, startLane), "a quoted equality builder requires numeric or bool operands")
                 result = tyBool
             elseif not isInt(typ):
                 bootFail(cell(site, startLane), "a wrapping expression builder requires integer operands")
@@ -11991,6 +12044,17 @@ def quoteReference(operation: i32, typ: i32, target: usize) returns usize:
     put(ctIndex(handle), quoteOpLane, operation)
     return handle
 
+def quoteUnaryNode(operation: i32, typ: i32, child: i32, operand: i32, site: i32) returns usize:
+    local height = cell(child, quoteHeightLane) + 1
+    if height >= 64:
+        bootFail(cell(site, startLane), "quoted expression exceeds the generated tree depth limit")
+    local handle = quoteReference(operation, typ, 0)
+    local node = ctIndex(handle)
+    put(node, quoteLeftLane, child)
+    put(node, quoteRightLane, operand)
+    put(node, quoteHeightLane, height)
+    return handle
+
 def quoteStatement(operation: i32, left: i32, right: i32, site: i32) returns i32:
     local row = ctIndex(ctMake(0, tyMetaStatements, 0))
     put(row, quoteOpLane, operation)
@@ -12054,7 +12118,7 @@ def validateQuotedExpression(quote: i32, node: i32, site: i32, depth: i32):
     elseif operation == quoteCall:
         for index in (1, cell(node, quoteRightLane) + 1):
             validateQuotedExpression(quote, cell(node + index, quoteLeftLane), site, depth + 1)
-    elseif operation == quoteNot or operation == quoteNegate:
+    elseif operation == quoteNot or operation == quoteNegate or operation == quoteField:
         validateQuotedExpression(quote, cell(node, quoteLeftLane), site, depth + 1)
     elseif operation != 0:
         validateQuotedExpression(quote, cell(node, quoteLeftLane), site, depth + 1)
@@ -12171,6 +12235,17 @@ def publishQuotedFunction(declaration: i32, visibility: i32):
     if fn >= 4096:
         fail("too many generated functions")
     local count = cell(quote, quoteParamsLane)
+    for index in (0, count):
+        local typ = cell(quote * 32 + index, quoteArgTypeLane)
+        if isRef(typ):
+            local recordRow = element(typ) - nominalBase
+            local owner = cell(recordRow, typeModuleLane)
+            local access = cell(recordRow, typeVisibilityLane)
+            local parameter = cell(quote * 32 + index, quoteArgNameLane)
+            if not accessible(state(moduleKey), owner, access):
+                bootFail(cell(parameter, startLane), "a generated parameter type must be visible in the emitting module")
+            if visibility == visibilityPublic and access != visibilityPublic:
+                bootFail(cell(parameter, startLane), "an exported quoted function requires exported record parameter types")
     put(fn, fnNameLane, name)
     put(fn, fnModuleLane, state(moduleKey))
     put(fn, fnParamsLane, count)
@@ -15665,6 +15740,11 @@ def emitQuoteExpression(node: i32) returns i32:
         if isFloat(typ):
             return negateFloat(left)
         return arithmetic(45, integerNumber(typ, 0), left, false)
+    if op == quoteField:
+        local address = recordAddress(left, element(valType(left)), cell(node, quoteRightLane))
+        if isRef(typ):
+            return asReference(address, typ)
+        return loadPointer(address, typ)
     local right = emitQuoteExpression(cell(node, quoteRightLane))
     if op < 0:
         return arithmetic(-op, left, right, true)

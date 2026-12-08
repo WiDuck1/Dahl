@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.47**
+**Draft specification 0.48**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.47 draft
+## 11. Advanced language features in the 0.48 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -887,13 +887,13 @@ comptime def makeAdder(offset: i32) returns meta.Declarations:
 emit makeAdder(14)
 ```
 
-`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit numeric or Boolean types. A body may contain `local` bindings, assignment, `if` with optional `elseif` and `else` blocks, `while`, integer `for` ranges, `break`, `continue`, `return`, `pass`, and statement splices. The body must return the declared type on every path that exits the function. Written blocks permit up to 64 statements and nest up to 32 levels. `local` creates an immutable binding and `local mutable` creates a writable binding. A bare `name = value` assigns to a visible mutable binding or declares a mutable local when no binding exists. Parameters and range indices are immutable. An assignment preserves the binding's exact type. A block can explicitly shadow an outer binding with a distinct identity. Each initializer evaluates when its block executes.
+`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit types. Results are numeric or Boolean. Parameters also accept shared references to nongeneric records. A body may contain `local` bindings, assignment, `if` with optional `elseif` and `else` blocks, `while`, integer `for` ranges, `break`, `continue`, `return`, `pass`, and statement splices. The body must return the declared type on every path that exits the function. Written blocks permit up to 64 statements and nest up to 32 levels. `local` creates an immutable binding and `local mutable` creates a writable binding. A bare `name = value` assigns to a visible mutable binding or declares a mutable local when no binding exists. Parameters and range indices are immutable. An assignment preserves the binding's exact type. A block can explicitly shadow an outer binding with a distinct identity. Each initializer evaluates when its block executes.
 
 Quoted expressions support parameters, locals, scalar literals, arithmetic, comparisons, unary minus, `not`, and short-circuit Boolean operators. `splice(expression)` in an expression evaluates its operand in the generator's compile-time scope and inserts the resulting numeric or Boolean value. Generated locals and parameters have no effect on lookup inside `splice`.
 
 The compiler checks the generated expression's operand and result types. Runtime evaluation preserves checked arithmetic and short-circuit order. Emitting the quotation installs a pure runtime function in the receiving module under the ordinary visibility and collision rules. Quoted declarations can use `meta.code.concat` and `meta.code.exported` like other generated declarations.
 
-`meta.code.literal(value)` creates an immutable `meta.Expression` for a number or Boolean. `meta.code.wrappingAdd`, `wrappingSub`, `wrappingMul`, and `equal` combine two expression handles and check their types when the builder runs. Use `splice<T>(node)` to insert an expression handle under an explicit numeric or Boolean type. Use `splice<T>(functionHandle)(arguments...)` in a quotation, or `meta.code.call(functionHandle, nodes...)` in a builder, to generate a direct call to a resolved concrete synchronous function with an explicit pure bound. Argument and result types must match exactly. A handle introduced through `meta.function<name>()` uses the ordinary visibility rules at its lookup site.
+`meta.code.literal(value)` creates an immutable `meta.Expression` for a number or Boolean. `meta.code.wrappingAdd`, `wrappingSub`, `wrappingMul`, and `equal` combine two expression handles and check their types when the builder runs. Use `splice<T>(node)` to insert an expression handle under an explicit numeric, Boolean, or supported shared reference type. Use `splice<T>(functionHandle)(arguments...)` in a quotation, or `meta.code.call(functionHandle, nodes...)` in a builder, to generate a direct call to a resolved concrete synchronous function with an explicit pure bound. Argument and result types must match exactly. A handle introduced through `meta.function<name>()` uses the ordinary visibility rules at its lookup site.
 
 `quote:` followed by an indented block produces immutable `meta.Statements`. It may be returned, used as a compile-time local initializer, or assigned to a mutable compile-time local. A statement `splice(fragment)` inserts that fragment in a quotation. Names bind within the fragment, and locals introduced by a splice remain scoped to that fragment. Each insertion creates its own bindings, including repeated or nested insertions of the same template. Use `meta.code.parameter(index, meta.type<T>())` to make an expression handle for a zero-based parameter of the receiving function. The compiler checks its index and type against that function when expanding the quotation. Direct names from the receiving function are unavailable inside a fragment.
 
@@ -926,7 +926,27 @@ emit makeTotal()
 | `meta.code.breakLoop()` | A `break` statement |
 | `meta.code.continueLoop()` | A `continue` statement |
 
-`meta.code.local(initializer)` and `meta.code.mutableLocal(initializer)` create handles for immutable and mutable `meta.Local` bindings respectively. The handles are immutable compile-time values. `meta.code.read(binding)` creates an expression that may be used within the matching `withLocal` or `range` body. Compilation rejects parameter mismatches, out-of-scope reads and assignments, loop control without an enclosing loop, invalid return paths, and unreachable statements after expansion. Expanded quotations have a 64-level nesting limit and a 65,536-node limit that counts every occurrence of a reused fragment. Validation also counts toward the evaluator step budget. Array iteration and ownership operations in quotations remain outside this draft.
+`meta.code.local(initializer)` and `meta.code.mutableLocal(initializer)` create handles for immutable and mutable `meta.Local` bindings respectively. The handles are immutable compile-time values. `meta.code.read(binding)` creates an expression that may be used within the matching `withLocal` or `range` body. Compilation rejects parameter mismatches, out-of-scope reads and assignments, loop control without an enclosing loop, invalid return paths, and unreachable statements after expansion. Expanded quotations have a 64-level nesting limit and a 65,536-node limit that counts every occurrence of a reused fragment. Validation also counts toward the evaluator step budget.
+
+### Shared record fields in quotations
+
+A quoted function can take a shared `ref Record` to a named nongeneric record. Use ordinary dot syntax to read a visible numeric or Boolean field. Reading an inline field whose type is another named nongeneric record produces a shared reference to that subrecord. You can chain the reads, bind the reference with immutable `local`, or pass it to a resolved synchronous pure function returning a scalar. The reference derives from the original parameter and is valid for the call. Quote results and mutable locals are restricted to numeric and Boolean values. Callers borrow the record under the ordinary ownership rules. Public quoted functions require a public type for each record parameter.
+
+```dahl
+record Scores:
+    first: i32
+    second: i32
+
+comptime def makeTotal(info: meta.Type) returns meta.Declarations:
+    local scores = meta.code.parameter(0, info)
+    local first = meta.code.field(scores, 0)
+    return quote def total(scores: ref Scores) returns i32:
+        return wrappingAdd(splice<i32>(first), scores.second)
+
+emit makeTotal(meta.type<ref Scores>())
+```
+
+`meta.code.field(receiver, index)` resolves the zero-based `usize` index in the same visible field order as `fields().typeAt(index)`. Named fields use the quotation's lexical visibility. Builder indices use visibility at the builder's source site. Splicing preserves the resolved field identity. An invalid index or unsupported field type is a compile error. The resulting function reads the field directly through its input pointer using the record's native layout. Nested projections address the subrecord in place. Array iteration, exclusive borrows, and general ownership operations in quotations remain outside this draft.
 
 ### Runtime type reflection
 

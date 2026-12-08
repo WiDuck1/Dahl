@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.48 shared record fields in typed quotations
+
+The Windows x64 migration suite passed 200 native example runs, 254 specification rejection fixtures, 12 additional rejection checks, and 40 allocation and concurrency audits. The quoted-field example ran at `-O0` through `-O3`. All 41 marked book snippets compiled, and all 11 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.48 specification](../dahl-language-spec-0.48.md) · [Regression driver](tests/migration.ps1)
+
+The quoted-field example exercises nested records, an immutable reference local, a resolved pure call, and generation from a reflected field list. The bundle fixture verifies that a quotation defined by a library can read its own private field, and that the importer sees only the public field at reflected index zero. An importer attempting to name the private field receives a visibility error. Rejection fixtures cover invalid indices, incompatible receiver types, private record types in exports, exclusive inputs, and borrowed results. [Quoted fields](../examples/quoted-fields.dahl) · [Bundle example](../examples/shared-bundles/cavern/src/main.dahl) · [Rejection cases](tests/rejections.json)
+
+At `-O2`, a probed subtraction over two nested scalar fields compiled to the same seven Windows x64 instruction bytes using a named quotation, reflected field builders, and handwritten Dahl. The two generated LLVM bodies directly loaded the scalar fields without stack allocation or copying the record. Separate three-generation bootstraps from the 0.47 seed reproduced the compiler and runtime archive byte-for-byte. The portable ZIP built and ran the quoted-field example with its packaged LLVM DLL and passed the simulated updater checks.
+
 ## Dahl 0.47 mutable locals and loops in typed quotations
 
-The Windows x64 migration suite passed 196 native example runs, 243 specification rejection fixtures, 11 additional rejection checks, and 40 allocation and concurrency audits. The quoted-loop example ran at `-O0` through `-O3`. All 40 marked book snippets compiled, and all 10 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.47 specification](../dahl-language-spec-0.47.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 196 native example runs, 243 specification rejection fixtures, 11 additional rejection checks, and 40 allocation and concurrency audits. The quoted-loop example ran at `-O0` through `-O3`. All 40 marked book snippets compiled, and all 10 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.47 specification](https://github.com/WiDuck1/Dahl/blob/172cc8f47331a8186c7176a6212e62b48d178dc2/dahl-language-spec-0.47.md) · [Regression driver](tests/migration.ps1)
 
 The quoted-loop example covers explicit and inferred mutable locals, shadowing, ascending and descending ranges, integer-limit exits, nested loops, and spliced loop control. Rejection checks cover type mismatches, assignments through immutable or out-of-scope bindings, loop control outside a loop, and missing returns. A separate zero-step probe trapped before entering an empty range at all four optimization levels. [Quoted loops](../examples/quoted-loops.dahl) · [Rejection cases](tests/rejections.json)
 

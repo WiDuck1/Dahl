@@ -77,6 +77,7 @@ $examples = [ordered]@{
     'quoted-statements' = 'examples/quoted-statements.dahl'
     'statement-splices' = 'examples/statement-splices.dahl'
     'quoted-loops' = 'examples/quoted-loops.dahl'
+    'quoted-fields' = 'examples/quoted-fields.dahl'
     derive = 'examples/derive.dahl'
     'nested-handlers' = 'examples/nested-handlers.dahl'
     continuations = 'examples/continuations.dahl'
@@ -127,7 +128,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'quoted-loops', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
+    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'quoted-loops', 'quoted-fields', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -374,9 +375,15 @@ Copy-Item (Join-Path $root 'examples/shared-bundles/*') $bundles -Recurse -Force
 $cavern = Join-Path $bundles 'cavern'
 $cavernSource = Join-Path $cavern 'src/main.dahl'
 $manifest = Join-Path $bundles 'gameMath/bundle.toml'
-$privateImport = (Get-Content -Raw $cavernSource).Replace('import math.vec2', 'import math.vector.vec2')
-Set-Content $cavernSource $privateImport -Encoding ascii
+$cavernCode = Get-Content -Raw $cavernSource
 $errorFile = Join-Path $build 'bundle.stderr'
+$privateField = $cavernCode.Replace('return splice<i32>(sample)', 'return weights.hidden')
+Set-Content $cavernSource $privateField -Encoding ascii
+& $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch 'record field is private or internal') { throw (Get-Content -Raw $errorFile) }
+Write-Output 'Rejected a private field read in a foreign quotation'
+$privateImport = $cavernCode.Replace('import math.vec2', 'import math.vector.vec2')
+Set-Content $cavernSource $privateImport -Encoding ascii
 & $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch 'private|internal') { throw (Get-Content -Raw $errorFile) }
 Write-Output 'Rejected private bundle access'

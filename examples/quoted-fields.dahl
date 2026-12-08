@@ -1,0 +1,42 @@
+record Scores:
+    first: i32
+    second: i32
+
+record Player:
+    active: bool
+    scores: Scores
+
+pure def firstScore(scores: ref Scores) returns i32:
+    return scores.first
+
+comptime def makeNamed(helper: meta.Function) returns meta.Declarations:
+    return quote def namedTotal(player: ref Player) returns i32:
+        if not player.active:
+            return 0
+        local scores = player.scores
+        return wrappingAdd(splice<i32>(helper)(scores), scores.second)
+
+comptime def makeReflected(info: meta.Type) returns meta.Declarations:
+    local player = meta.code.parameter(0, meta.type<ref Player>())
+    local scores = meta.code.local(meta.code.field(player, 1))
+    local receiver = meta.code.read(scores)
+    tally = meta.code.literal(0)
+    for index in (0usize, info.fields().len()):
+        if info.fields().typeAt(index) == meta.type<i32>():
+            tally = meta.code.wrappingAdd(tally, meta.code.field(receiver, index))
+    local result = meta.code.withLocal(scores, meta.code.returnValue(tally))
+    return quote def reflectedTotal(player: ref Player) returns i32:
+        if not splice<ref Player>(player).active:
+            return 0
+        splice(result)
+
+emit makeNamed(meta.function<firstScore>())
+emit makeReflected(meta.type<Scores>())
+
+def main():
+    player = Player { active = true, scores = Scores { first = 11, second = 31 } }
+    if namedTotal(borrow player) != 42 or reflectedTotal(borrow player) != 42:
+        return 1
+    player.active = false
+    if namedTotal(borrow player) != 0 or reflectedTotal(borrow player) != 0:
+        return 2

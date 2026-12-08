@@ -16,3 +16,16 @@ comptime def fixedBonus(bonus: u32) returns meta.Declarations:
         return wrappingAdd(score, splice(bonus))
 
 emit meta.code.exported(fixedBonus(2))
+
+export record Weights:
+    hidden: bool
+    export sample: i32
+
+export pure def makeWeights(sample: i32) returns Weights:
+    return Weights { hidden = true, sample = sample }
+
+comptime def weightsEnabled() returns meta.Declarations:
+    return quote def readEnabled(weights: ref Weights) returns bool:
+        return weights.hidden
+
+emit meta.code.exported(weightsEnabled())
