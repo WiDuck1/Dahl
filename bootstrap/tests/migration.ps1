@@ -92,6 +92,7 @@ $examples = [ordered]@{
     'build-fixture' = 'bootstrap/tests/build-fixture/main.dahl'
     'effect-aliases' = 'examples/effect-aliases'
     'write-mode' = 'examples/write-mode.dahl'
+    'global-views' = 'examples/global-views.dahl'
     'parallel-preflight' = 'examples/parallel-preflight.dahl'
     'parallel-pool' = 'examples/parallel-pool.dahl'
     'parallel-fusion' = 'examples/parallel-fusion.dahl'
@@ -130,7 +131,7 @@ foreach ($optimization in 0, 2) {
 }
 
 foreach ($optimization in 1, 3) {
-    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'quoted-loops', 'quoted-fields', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-total-kernels', 'parallel-bounded-kernels', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
+    foreach ($example in 'bindings', 'effect-rows', 'nominal-effect-rows', 'effect-handlers', 'reflection', 'runtime-reflection', 'parallel', 'advanced-language', 'comptime', 'comptime-aggregates', 'comptime-enums', 'comptime-floats', 'comptime-arrays', 'comptime-text', 'comptime-strings', 'comptime-interpolation', 'quoted-statements', 'statement-splices', 'quoted-loops', 'quoted-fields', 'derive', 'nested-handlers', 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'build-validation', 'quotation', 'build-fixture', 'effect-aliases', 'write-mode', 'global-views', 'parallel-preflight', 'parallel-pool', 'parallel-fusion', 'parallel-total-kernels', 'parallel-bounded-kernels', 'parallel-prefixes', 'parallel-indexed', 'parallel-structured', 'parallel-tree') {
         $path = Join-Path $build "$example-O$optimization.exe"
         $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples[$example]), '--opt', $optimization, '-o', $path)
         $output = Invoke-Checked $path @()
@@ -384,6 +385,11 @@ Set-Content $cavernSource $privateField -Encoding ascii
 & $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch 'record field is private or internal') { throw (Get-Content -Raw $errorFile) }
 Write-Output 'Rejected a private field read in a foreign quotation'
+$localName = $cavernCode.Replace('local name: text @ global = displayName("Cavern")', 'local owner = f"Cavern{1}"' + "`n    local name = displayName(owner.asText())")
+Set-Content $cavernSource $localName -Encoding ascii
+& $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch "mode 'global' requires program-lifetime backing") { throw (Get-Content -Raw $errorFile) }
+Write-Output 'Rejected an imported global call with a locally backed view'
 $privateImport = $cavernCode.Replace('import math.vec2', 'import math.vector.vec2')
 Set-Content $cavernSource $privateImport -Encoding ascii
 & $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile

@@ -7,6 +7,7 @@ import math.addBonus
 import math.Weights
 import math.makeWeights
 import math.readEnabled
+import math.displayName
 import scenery.wind as weather
 import scenery.wind as windAlias
 
@@ -48,3 +49,6 @@ def main():
     local weights = makeWeights(19)
     if not readEnabled(borrow weights) or readSample(borrow weights) != 19:
         return 4
+    local name: text @ global = displayName("Cavern")
+    if name != "Cavern":
+        return 5

@@ -380,9 +380,74 @@
     "diagnostic": "a once callable cannot be passed as reusable"
   },
   {
-    "name": "mode_global_view",
-    "source": "pure def length(input: slice<u32> @ global) returns usize:\n    return input.len()\n",
+    "name": "mode_global_mutable_view",
+    "source": "pure def length(input: mutableSlice<u32> @ global) returns usize:\n    return input.len()\n",
     "diagnostic": "type cannot guarantee mode 'global'"
+  },
+  {
+    "name": "mode_global_rejects_borrowed_argument",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\npure def invalid(value: text) returns usize:\n    return size(value)\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_rejects_local_result",
+    "source": "pure def invalid(value: text) returns text @ global:\n    if value.byteLen() == 0:\n        return \"empty\"\n    return value\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_rejects_local_slice",
+    "source": "pure def invalid(owner: ref array<u8>) returns usize:\n    local bytes: slice<u8> @ global = owner.asSlice()\n    return bytes.len()\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_rejects_local_reassignment",
+    "source": "pure def invalid(value: text) returns usize:\n    local mutable label: text @ global = \"Dahl\"\n    label = value\n    return label.byteLen()\n",
+    "diagnostic": "borrowed assignment would escape the lifetime of its origin"
+  },
+  {
+    "name": "mode_global_rejects_projection_of_borrowed_payload",
+    "source": "record Label:\n    value: text\npure def invalid(label: Label) returns text @ global:\n    return label.value\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_rejects_erased_callable",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid() returns usize:\n    local callback = size\n    return callback(\"Dahl\")\n",
+    "diagnostic": "a function with a global view contract must be called by name"
+  },
+  {
+    "name": "mode_global_rejects_qualified_callable_type",
+    "source": "pure def invalid(cb: def(text @ global) returns usize) returns usize:\n    return cb(\"Dahl\")\n",
+    "diagnostic": "type cannot guarantee mode 'global'"
+  },
+  {
+    "name": "mode_global_checks_worker_arguments",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    with threads as group:\n        local handle = group.start(size, value)\n        return group.join(move handle)\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_synchronous_signature_only",
+    "source": "async def invalid(value: text @ global) returns usize:\n    return value.byteLen()\n",
+    "diagnostic": "global view contracts require a synchronous runtime Dahl signature"
+  },
+  {
+    "name": "mode_global_rejects_evaluator_call",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\nconstant Size: usize = comptime(size(\"Dahl\"))\n",
+    "diagnostic": "global view contracts are available only to direct runtime calls"
+  },
+  {
+    "name": "mode_global_rejects_resumable_call",
+    "source": "effect Lookup:\n    op find(key: text) returns text\npure def size(value: text @ global) returns usize:\n    return value.byteLen()\npure def invalid() returns text:\n    return handle local Lookup in perform Lookup.find(\"Dahl\"):\n        case find(key, rest):\n            if size(key) == 4:\n                return resume(move rest, \"yes\")\n            return \"no\"\n        case return(value):\n            return value\n",
+    "diagnostic": "global view contracts are unavailable on resumable calls"
+  },
+  {
+    "name": "mode_global_replace_cannot_narrow_input",
+    "source": "pure def size(value: text) returns usize:\n    return value.byteLen()\npure def onlyGlobal(value: text @ global) returns usize:\n    return value.byteLen()\ncomptime def edit():\n    build.replace(meta.function<size>(), meta.function<onlyGlobal>())\ncomptime build:\n    build.check(edit)\ndef main():\n    pass\n",
+    "diagnostic": "a build replacement cannot add a global requirement to a parameter"
+  },
+  {
+    "name": "mode_global_rewrite_cannot_weaken_result",
+    "source": "pure def globalLabel(value: text) returns text @ global:\n    return \"Dahl\"\npure def borrowedLabel(value: text) returns text:\n    return value\ncomptime def edit():\n    build.rewrite(meta.function<globalLabel>(), meta.function<borrowedLabel>())\ncomptime build:\n    build.check(edit)\ndef main():\n    pass\n",
+    "diagnostic": "a build replacement must preserve a global result guarantee"
   },
   {
     "name": "mode_duplicate_axis",

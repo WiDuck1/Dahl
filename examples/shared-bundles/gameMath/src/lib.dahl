@@ -29,3 +29,6 @@ comptime def weightsEnabled() returns meta.Declarations:
         return weights.hidden
 
 emit meta.code.exported(weightsEnabled())
+
+export pure def displayName(name: text @ global) returns text @ global:
+    return name

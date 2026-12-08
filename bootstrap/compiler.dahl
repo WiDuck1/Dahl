@@ -377,7 +377,11 @@ constant kernelSearchLane: i32 = 325
 constant kernelFailureLane: i32 = 326
 constant kernelUseKindLane: i32 = 327
 constant kernelRangeOperandLane: i32 = 328
-constant tableStride: i32 = 329
+constant argGlobalViewLane: i32 = 329
+constant fnGlobalInputsLane: i32 = 330
+constant fnGlobalResultLane: i32 = 331
+constant globalLocalNameLane: i32 = 332
+constant tableStride: i32 = 333
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -2266,13 +2270,13 @@ def isSigned(typ: i32) returns bool:
 def readType() returns i32:
     local typ = readBaseType()
     if accept(64):
-        return readModes(typ, 0)
+        return readModes(typ, 0, -1)
     return typ
 
 def readSignatureType(slot: i32) returns i32:
     local typ = readBaseType()
     if accept(64):
-        return readModes(typ, slot)
+        return readModes(typ, slot, -1)
     return typ
 
 def readBaseType() returns i32:
@@ -2505,7 +2509,38 @@ def bindSignatureMode(typ: i32, name: i32, slot: i32, axis: i32) returns i32:
         put(row, fnModeInputLane, slot)
     return qualified
 
-def readModes(typ: i32, signatureSlot: i32) returns i32:
+def recordGlobalView(typ: i32, name: i32, slot: i32, binding: i32) returns bool:
+    if not atWord(name, "global") or (typ != tyText and viewKind(typ) != viewSlice):
+        return false
+    if binding >= 0:
+        put(binding, globalLocalNameLane, 1)
+        return true
+    if slot == 0:
+        return false
+    local fn = state(typeFunctionKey) - 1
+    if platformSymbol(fn) or cell(fn, fnAsyncLane) != 0 or cell(fn, fnComptimeLane) != 0:
+        bootFail(cell(name, startLane), "global view contracts require a synchronous runtime Dahl signature")
+    if slot < 0:
+        put(fn, fnGlobalResultLane, 1)
+    else:
+        put(fn, fnGlobalInputsLane, 1)
+        put(fn * 32 + slot - 1, argGlobalViewLane, 1)
+    return true
+
+def globalViewParameter(fn: i32, index: i32) returns bool:
+    return param(templateOf(fn), index, argGlobalViewLane) != 0
+
+def globalViewResult(fn: i32) returns bool:
+    return cell(templateOf(fn), fnGlobalResultLane) != 0
+
+def hasGlobalViewContract(fn: i32) returns bool:
+    return cell(templateOf(fn), fnGlobalInputsLane) != 0 or globalViewResult(fn)
+
+def requireGlobalView(value: i32, site: i32):
+    if state(inferenceKey) == 0 and (origin(value) != 0 or loanOf(value) != 0):
+        bootFail(cell(site, startLane), "mode 'global' requires program-lifetime backing")
+
+def readModes(typ: i32, signatureSlot: i32, binding: i32) returns i32:
     local mutable seen = 0
     local mutable more = true
     local mutable qualified = typ
@@ -2522,14 +2557,15 @@ def readModes(typ: i32, signatureSlot: i32) returns i32:
         seen = seen + axis
         if variableMode != 0:
             qualified = bindSignatureMode(qualified, name, signatureSlot, axis)
-        elseif state(layoutsReadyKey) == 0:
-            local check = state(modeChecksKey)
-            put(check, modeCheckTypeLane, typ)
-            put(check, modeCheckTokenLane, name)
-            put(check, modeCheckFunctionLane, state(typeFunctionKey))
-            set(modeChecksKey, check + 1)
-        else:
-            requireMode(typ, name)
+        elseif not recordGlobalView(typ, name, signatureSlot, binding):
+            if state(layoutsReadyKey) == 0:
+                local check = state(modeChecksKey)
+                put(check, modeCheckTypeLane, typ)
+                put(check, modeCheckTokenLane, name)
+                put(check, modeCheckFunctionLane, state(typeFunctionKey))
+                set(modeChecksKey, check + 1)
+            else:
+                requireMode(typ, name)
         if atWord(name, "once") and isCallable(typ):
             qualified = callableWithMultiplicity(typ, 1)
         if atWord(name, "write") and isMutableSlice(typ):
@@ -7728,7 +7764,10 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
             chosen = 0
         if chosen == 0 and expected == typ and current() == tkNumber:
             chosen = hint
+        local site = position()
         local value = expression(1, chosen)
+        if host == 0 and globalViewParameter(fn, argument):
+            requireGlobalView(value, site)
         if modeInput:
             if cell(fn, fnForwardModeLane) == 32:
                 readableAccess = isMutableSlice(valType(value))
@@ -7830,7 +7869,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
     set(loansKey, loans)
     if isVoid:
         return integerConstant(tyUnit, "0")
-    if borrowedView(typ):
+    if borrowedView(typ) and (host != 0 or not globalViewResult(fn)):
         protectBorrow(loan)
         return fromBorrow(value, source, loan)
     return value
@@ -7898,6 +7937,8 @@ def functionValue(fn: i32, hint: i32) returns i32:
     checkTailCallable(cell(fn, fnUserEffectLane))
     if cell(fn, fnComptimeLane) != 0:
         fail("compile-time functions cannot be runtime callable values")
+    if hasGlobalViewContract(fn):
+        fail("a function with a global view contract must be called by name")
     local mutable typ = resolveType(hint)
     if typ == 0 or isVariable(typ):
         local frame = state(callableParseKey) * 32
@@ -8902,6 +8943,8 @@ def ctNamedCall(fn: i32, name: i32) returns i32:
         bootFail(cell(name, startLane), "compile-time calls require a concrete synchronous Dahl function")
     if ctRuntimeEffects(fn):
         bootFail(cell(name, startLane), "compile-time execution cannot perform runtime effects")
+    if hasGlobalViewContract(fn):
+        bootFail(cell(name, startLane), "global view contracts are available only to direct runtime calls")
     local result = cell(fn, fnResultLane)
     if not scalarComptime(result) and not ctOwnedType(result):
         bootFail(cell(name, startLane), "unsupported compile-time function result type")
@@ -12000,6 +12043,11 @@ def proposeReplacement(target: i32, implementation: i32, requester: i32, site: i
         sameTypes = sameTypes and param(target, index, argTypeLane) == param(implementation, index, argTypeLane)
     if not sameTypes:
         bootFail(source, "a build replacement must preserve the target's parameter and result types")
+    for index in (0, count):
+        if globalViewParameter(implementation, index) and not globalViewParameter(target, index):
+            bootFail(source, "a build replacement cannot add a global requirement to a parameter")
+    if globalViewResult(target) and not globalViewResult(implementation):
+        bootFail(source, "a build replacement must preserve a global result guarantee")
     if not fitsEffectRow(effective(implementation), effective(target), target):
         bootFail(source, "a build replacement cannot broaden the target's effect bound")
     put(target, fnReplacementLane, implementation + 1)
@@ -12612,6 +12660,8 @@ def regionNamedCall(fn: i32, site: i32) returns i32:
     local inClause = state(regionContinuationKey) != 0
     if genericFunction(fn) or requiresSignature(fn) or cell(fn, fnAsyncLane) != 0 or cell(fn, fnExternalLane) != 0 or cell(fn, fnComptimeLane) != 0 or isEntry(fn):
         bootFail(cell(site, startLane), "a resumable path requires a concrete synchronous Dahl function")
+    if hasGlobalViewContract(fn):
+        bootFail(cell(site, startLane), "global view contracts are unavailable on resumable calls")
     local effect = cell(fn, fnUserEffectLane)
     if inClause and effect != 0:
         bootFail(cell(site, startLane), "calls in resumable handler cases must have an empty effect row")
@@ -14026,7 +14076,10 @@ def stageWorker(fn: i32, group: i32, commaFirst: bool, heapStorage: bool, hasRes
     while i < count:
         if i > 0 or commaFirst:
             expect(44, "expected a worker argument")
+        local site = position()
         local arg = argumentOf(param(fn, i, argTypeLane))
+        if globalViewParameter(fn, i):
+            requireGlobalView(arg, site)
         workerArgument(arg, group)
         stagePending(arg, false)
         put(frame + i, callValueLane, arg)
@@ -14580,7 +14633,7 @@ def storeParams(fn: i32) returns unit:
     while index < cell(fn, fnParamsLane):
         local typ = param(fn, index, argTypeLane)
         local slot = localSlot(param(fn, index, argNameLane), typ, false)
-        if borrowedView(typ):
+        if borrowedView(typ) and not globalViewParameter(fn, index):
             put(index, localOriginLane, -1)
         if descriptor(typ):
             local inner = valueOf(typ)
@@ -15119,6 +15172,8 @@ def resultStatement() returns unit:
             if scopedIndexType(valType(result)):
                 fail("validated indices and views cannot be returned")
             fail("compiler-scoped resources cannot be returned")
+        if globalViewResult(state(fnKey)):
+            requireGlobalView(result, valueSite)
         if origin(result) > 0:
             fail("borrowed result would escape the lifetime of a local owner")
         requireTypeAt(result, typ, valueSite)
@@ -15181,7 +15236,9 @@ def declareLocal() returns unit:
     local name = readName()
     local mutable hint = 0
     if accept(58):
-        hint = readType()
+        hint = readBaseType()
+        if accept(64):
+            hint = readModes(hint, 0, name)
     initializeLocal(name, hint, writable)
 
 def initializeLocal(name: i32, hint: i32, writable: bool):
@@ -15206,6 +15263,8 @@ def initializeLocal(name: i32, hint: i32, writable: bool):
         return
     local value = expression(1, hint)
     transfer(value)
+    if cell(name, globalLocalNameLane) != 0:
+        requireGlobalView(value, site)
     if hint != 0:
         requireTypeAt(value, hint, site)
         if isWriteSlice(hint) or isCallable(hint):
@@ -15224,8 +15283,11 @@ def assignment() returns unit:
     requireUnlocked(row)
     expect(61, "expected assignment")
     local typ = cell(row, varTypeLane)
+    local site = position()
     local value = expression(1, typ)
     requireType(value, typ)
+    if cell(cell(row, varNameLane), globalLocalNameLane) != 0:
+        requireGlobalView(value, site)
     transfer(value)
     expect(tkLine, "expected end of assignment")
     requireNoBorrow(row)
@@ -15603,11 +15665,11 @@ def planFunction(fn: i32) returns unit:
             if not transferable(param(fn, arg, argTypeLane)):
                 fail("async functions require transferable parameter types")
             arg = arg + 1
-    if borrowedView(state(returnTypeKey)):
+    if borrowedView(state(returnTypeKey)) and not globalViewResult(fn):
         local mutable borrowed = 0
         local mutable i = 0
         while i < cell(fn, fnParamsLane):
-            if borrowedView(param(fn, i, argTypeLane)):
+            if borrowedView(param(fn, i, argTypeLane)) and not globalViewParameter(fn, i):
                 borrowed = borrowed + 1
             i = i + 1
         if borrowed > 1:

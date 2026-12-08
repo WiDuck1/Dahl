@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.50**
+**Draft specification 0.51**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.50 draft
+## 11. Advanced language features in the 0.51 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -991,7 +991,7 @@ Inside the selected root module's `comptime build` block, `build.workspace("prev
 
 The form `Type @ mode mode` checks guarantees already implied by a value's type and Dahl ownership. For example, `slice<u32> @ local read` checks that a parameter is a borrowed read-only view. `mutableSlice<u32> @ local unique` checks that it is an exclusive borrowed view. Write `(def(u32) returns u32) @ once stateless` for a pure callable that can be called at most once. It participates in ownership checking. Invoking a once binding consumes it. Moving it to an ordinary reusable callable parameter is rejected.
 
-Available type-level assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. A type must imply the requested assertion. `mutableSlice<T> @ write` narrows a mutable slice over supported copyable elements. Writing and `len()` are permitted. Reading, iterating, and borrowing its elements are rejected. Passing a write-only view as an ordinary readable mutable slice is rejected. The write-only view has the ordinary slice ABI.
+Available mode assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. Most assertions check guarantees implied by the type. For a text or shared slice binding or signature, `global` checks the backing storage and loans. `mutableSlice<T> @ write` narrows a mutable slice over supported copyable elements. Writing and `len()` are permitted. Reading, iterating, and borrowing its elements are rejected. Passing a write-only view as an ordinary readable mutable slice is rejected. The write-only view has the ordinary slice ABI.
 
 ```dahl
 pure def forward<mode L: locality>(value: text @ L read) returns text @ L:
@@ -1007,6 +1007,23 @@ def clearFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSli
 ```
 
 A `mode A: access` binds a readable or write-only concrete mutable slice. The body checks against write-only access. A `mode M: multiplicity` binds a concrete callable, which the body may invoke at most once. A signature can combine axes or bind separate parameters of the same axis. If the result shares an access or multiplicity mode, it must transfer the input bound by that particular mode directly. A direct call preserves that input's readability or callable reuse on the result. Every input still obeys ordinary lifetime and ownership checks. These modes add no runtime argument or wrapper. Other parameterized axes and broader mode inference remain future work.
+
+#### Program-lifetime text and shared slices
+
+`text @ global` and `slice<T> @ global` require program-lifetime backing without a local loan. These annotations are available on typed runtime locals and top-level parameters and results of synchronous Dahl functions. Text literals have program lifetime. A derived shared slice such as the result of `.bytes()` on global text keeps that lifetime. A view of an owned local string or array carries its ordinary shorter lifetime.
+
+```dahl
+pure def label(input: text @ global) returns slice<u8> @ global:
+    return input.bytes()
+
+def main():
+    local bytes: slice<u8> @ global = label("Dahl")
+    print(bytes.len())
+```
+
+An annotated local checks its initializer and each assignment. A global parameter requires that guarantee at each named call, including calls through a bundle import and named worker starts. Worker starts still obey the ordinary transfer and named-borrow rules. A global result checks every returning path and the caller receives the view without retaining a loan on the arguments. A function with a global result may accept multiple borrowed inputs. An ordinary borrowed result still permits at most one input with an unqualified lifetime.
+
+Functions with a global view contract use the ordinary text and slice ABI. They are available through named runtime calls. These borrowed-view annotations in callable types and fields, calls from the evaluator or a resumable path, and async or platform signatures remain outside this draft. Build replacements and rewrites preserve the contract. An implementation can accept a less restrictive input or promise a stronger result.
 
 ### Bulk slice operations
 
