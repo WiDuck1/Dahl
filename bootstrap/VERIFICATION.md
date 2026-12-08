@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.46 typed statement fragments and splicing
+
+The Windows x64 migration suite passed 192 native example runs, 242 rejection fixtures, and 40 allocation and concurrency audits. The new statement-splice example ran at `-O0` through `-O3`. All 39 marked book snippets compiled, and nine executable snippets produced their documented output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.46 specification](../dahl-language-spec-0.46.md) · [Regression driver](tests/migration.ps1)
+
+The statement-splice fixture covers a quoted fragment, typed parameter handles, a call to a resolved function, generated locals, conditional returns, and nested insertions of the same template. Rejection fixtures cover wrong fragment and return types, invalid return paths, parameter indices and types, local scope, impure calls, and expansion limits. A bundle probe confirmed that a generated function kept its resolved library-local call even when its importer defined a function with the same name. An invalid expansion preserved an existing executable byte-for-byte. [Statement splicing](../examples/statement-splices.dahl) · [Rejection cases](tests/rejections.json)
+
+At `-O2`, a function built from a spliced guard and a generated local produced the same Windows x64 machine-code bytes as its handwritten equivalent. The unoptimized module contained no evaluator or allocator calls for the generated function. Dahl rebuilt itself from the 0.45 seed, the compiler and runtime archive reproduced byte-for-byte, and the portable package ran the new example and passed its simulated updater checks.
+
 ## Dahl 0.45 compile-time interpolation and quoted statements
 
-The Windows x64 migration suite passed 188 native example runs, 231 rejection fixtures, and 40 allocation and concurrency audits. Both new examples ran at `-O0` through `-O3`. All 38 marked book snippets compiled, and eight executable snippets produced their documented output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.45 specification](../dahl-language-spec-0.45.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 188 native example runs, 231 rejection fixtures, and 40 allocation and concurrency audits. Both new examples ran at `-O0` through `-O3`. All 38 marked book snippets compiled, and eight executable snippets produced their documented output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.45 specification](https://github.com/WiDuck1/Dahl/blob/a23932bf0c5f2ce9cabb082729b0e929a108709a/dahl-language-spec-0.45.md) · [Regression driver](tests/migration.ps1)
 
 Interpolation tests cover UTF-8, escaped braces and zero bytes, signed and floating-point values, temporary and moved strings, and early `?` propagation. The evaluator matched the exact native strings for 309 binary32 and binary64 inputs in shortest, `.0f`, `.2f`, and `.16f` formats. A scalar derived from a formatted string lowered to the same constant as its handwritten equivalent, with no native formatter or allocator calls for the calculation. [Compile-time interpolation](../examples/comptime-interpolation.dahl)
 

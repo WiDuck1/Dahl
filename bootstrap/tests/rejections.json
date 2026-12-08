@@ -1093,5 +1093,60 @@
     "name": "quote_floating_types_must_match",
     "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid(value: f32) returns f32:\n        return value + 1.0f64\nemit generate()\n",
     "diagnostic": "compile-time type mismatch: expected f32, found f64"
+  },
+  {
+    "name": "statement_splice_requires_statements",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def broken() returns i32:\n        splice(17)\n        return 0\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected meta.Statements, found i32"
+  },
+  {
+    "name": "statement_splice_checks_return_type",
+    "source": "comptime def generate() returns meta.Declarations:\n    local fragment = quote:\n        return true\n    return quote def broken() returns i32:\n        splice(fragment)\nemit generate()\n",
+    "diagnostic": "quoted return type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "statement_splice_cannot_fall_through",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def broken() returns i32:\n        splice(meta.code.empty())\nemit generate()\n",
+    "diagnostic": "quoted function can fall through without a return after statement expansion"
+  },
+  {
+    "name": "statement_splice_catches_unreachable_statement",
+    "source": "comptime def generate() returns meta.Declarations:\n    local fragment = meta.code.returnValue(meta.code.literal(17))\n    return quote def broken() returns i32:\n        splice(fragment)\n        return 20\nemit generate()\n",
+    "diagnostic": "unreachable statement after an expanded quoted return"
+  },
+  {
+    "name": "statement_builder_branch_requires_bool",
+    "source": "comptime def generate() returns meta.Declarations:\n    local branch = meta.code.branch(meta.code.literal(17), meta.code.empty(), meta.code.empty())\n    return quote def broken() returns i32:\n        splice(branch)\n        return 0\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected bool, found i32"
+  },
+  {
+    "name": "statement_builder_local_cannot_escape_scope",
+    "source": "comptime def generate() returns meta.Declarations:\n    local binding = meta.code.local(meta.code.literal(17))\n    local fragment = meta.code.returnValue(meta.code.read(binding))\n    return quote def broken() returns i32:\n        splice(fragment)\nemit generate()\n",
+    "diagnostic": "generated local is outside its binding scope"
+  },
+  {
+    "name": "statement_builder_parameter_out_of_bounds",
+    "source": "comptime def generate() returns meta.Declarations:\n    local input = meta.code.parameter(18446744073709551615, meta.type<i32>())\n    return quote def broken(value: i32) returns i32:\n        splice(meta.code.returnValue(input))\nemit generate()\n",
+    "diagnostic": "generated parameter index is outside the receiving quote's signature"
+  },
+  {
+    "name": "statement_builder_parameter_type_mismatch",
+    "source": "comptime def generate() returns meta.Declarations:\n    local input = meta.code.parameter(0, meta.type<u32>())\n    return quote def broken(value: i32) returns i32:\n        splice(meta.code.evaluate(input))\n        return 0\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found u32"
+  },
+  {
+    "name": "statement_builder_call_requires_purity",
+    "source": "def log(value: i32) returns i32 uses io, blocking:\n    print(value)\n    return value\ncomptime def generate() returns meta.Declarations:\n    local call = meta.code.call(meta.function<log>(), meta.code.literal(17))\n    return quote def broken() returns i32:\n        splice(meta.code.returnValue(call))\nemit generate()\n",
+    "diagnostic": "quoted calls require a concrete synchronous pure function"
+  },
+  {
+    "name": "statement_fragment_cannot_capture_receiving_name",
+    "source": "comptime def generate() returns meta.Declarations:\n    local fragment = quote:\n        return input\n    return quote def broken(input: i32) returns i32:\n        splice(fragment)\nemit generate()\n",
+    "diagnostic": "quoted names must be parameters or quoted locals"
+  },
+  {
+    "name": "statement_expansion_counts_shared_nodes",
+    "source": "comptime def generate() returns meta.Declarations:\n    fragment = meta.code.evaluate(meta.code.literal(1))\n    for index in (0, 16):\n        fragment = meta.code.sequence(fragment, fragment)\n    return quote def broken() returns i32:\n        splice(fragment)\n        return 0\nemit generate()\n",
+    "diagnostic": "expanded quotation exceeds the node limit"
   }
 ]
