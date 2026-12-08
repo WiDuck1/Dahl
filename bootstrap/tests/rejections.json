@@ -410,14 +410,64 @@
     "diagnostic": "mode 'global' requires program-lifetime backing"
   },
   {
-    "name": "mode_global_rejects_erased_callable",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid() returns usize:\n    local callback = size\n    return callback(\"Dahl\")\n",
-    "diagnostic": "a function with a global view contract must be called by name"
+    "name": "mode_global_checks_inferred_callable_arguments",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    local callback = size\n    return callback(value)\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
   },
   {
-    "name": "mode_global_rejects_qualified_callable_type",
-    "source": "pure def invalid(cb: def(text @ global) returns usize) returns usize:\n    return cb(\"Dahl\")\n",
+    "name": "mode_global_rejects_mutable_view_in_callable_type",
+    "source": "pure def invalid(cb: def(mutableSlice<u8> @ global) returns usize) returns usize:\n    return 0\n",
     "diagnostic": "type cannot guarantee mode 'global'"
+  },
+  {
+    "name": "mode_global_named_callable_cannot_narrow_input",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    local callback: def(text) returns usize = size\n    return callback(value)\n",
+    "diagnostic": "a callable cannot add a global requirement to a parameter"
+  },
+  {
+    "name": "mode_global_stored_callable_cannot_narrow_input",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\npure def apply(callback: def(text) returns usize, value: text) returns usize:\n    return callback(value)\ndef invalid(value: text) returns usize:\n    local callback = size\n    return apply(callback, value)\n",
+    "diagnostic": "a callable cannot add a global requirement to a parameter"
+  },
+  {
+    "name": "mode_global_named_callable_cannot_weaken_result",
+    "source": "pure def forward(value: text) returns text:\n    return value\ndef invalid() returns text:\n    local callback: def(text) returns text @ global = forward\n    return callback(\"Dahl\")\n",
+    "diagnostic": "a callable must preserve the expected global result guarantee"
+  },
+  {
+    "name": "mode_global_assignment_cannot_weaken_callable_result",
+    "source": "pure def stable(value: text) returns text @ global:\n    return \"Dahl\"\npure def forward(value: text) returns text:\n    return value\ndef invalid() returns text:\n    local mutable callback: def(text) returns text @ global = stable\n    local borrowed = forward\n    callback = borrowed\n    return callback(\"Dahl\")\n",
+    "diagnostic": "a callable must preserve the expected global result guarantee"
+  },
+  {
+    "name": "mode_global_once_preserves_callable_parameter",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    local callback: (def(text @ global) returns usize) @ once = size\n    return callback(value)\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_inferred_effects_preserve_callable_parameter",
+    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef apply<effects E>(callback: def(text) returns usize uses {..E}, value: text) returns usize uses {..E}:\n    return callback(value)\ndef invalid(value: text) returns usize:\n    local callback = size\n    return apply(callback, value)\n",
+    "diagnostic": "a callable cannot add a global requirement to a parameter"
+  },
+  {
+    "name": "mode_global_cannot_weaken_nested_callable_in_inference",
+    "source": "pure def length(value: text) returns usize:\n    return value.byteLen()\npure def onlyGlobal(callback: def(text @ global) returns usize) returns usize:\n    return callback(\"Dahl\")\ndef apply<effects E>(callback: def(def(text) returns usize uses {..E}) returns usize uses {..E}) returns usize uses {..E}:\n    return callback(length)\ndef invalid() returns usize:\n    local callback = onlyGlobal\n    return apply(callback)\n",
+    "diagnostic": "nested callable global view contracts must match"
+  },
+  {
+    "name": "mode_global_forgotten_result_uses_ordinary_lifetime",
+    "source": "pure def stable(value: text) returns text @ global:\n    return \"Dahl\"\npure def invalid(value: text) returns text @ global:\n    local callback: def(text) returns text = stable\n    return callback(value)\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_plain_callable_result_keeps_the_remaining_loan",
+    "source": "pure def forward(label: text @ global, value: text) returns text:\n    return value\npure def invalid(value: text) returns text @ global:\n    local callback = forward\n    return callback(\"Dahl\", value)\n",
+    "diagnostic": "mode 'global' requires program-lifetime backing"
+  },
+  {
+    "name": "mode_global_ordinary_callable_result_has_one_borrowed_input",
+    "source": "pure def invalid(callback: def(text @ global, text, text) returns text) returns text:\n    return \"Dahl\"\n",
+    "diagnostic": "a borrowed return permits at most one borrowed parameter"
   },
   {
     "name": "mode_global_checks_worker_arguments",

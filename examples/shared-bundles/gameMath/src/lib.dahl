@@ -32,3 +32,6 @@ emit meta.code.exported(weightsEnabled())
 
 export pure def displayName(name: text @ global) returns text @ global:
     return name
+
+export pure def checkedName(format: def(text @ global) returns text @ global) returns text @ global:
+    return format("Cavern")

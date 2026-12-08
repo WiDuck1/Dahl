@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.51**
+**Draft specification 0.52**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.51 draft
+## 11. Advanced language features in the 0.52 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -1023,7 +1023,25 @@ def main():
 
 An annotated local checks its initializer and each assignment. A global parameter requires that guarantee at each named call, including calls through a bundle import and named worker starts. Worker starts still obey the ordinary transfer and named-borrow rules. A global result checks every returning path and the caller receives the view without retaining a loan on the arguments. A function with a global result may accept multiple borrowed inputs. An ordinary borrowed result still permits at most one input with an unqualified lifetime.
 
-Functions with a global view contract use the ordinary text and slice ABI. They are available through named runtime calls. These borrowed-view annotations in callable types and fields, calls from the evaluator or a resumable path, and async or platform signatures remain outside this draft. Build replacements and rewrites preserve the contract. An implementation can accept a less restrictive input or promise a stronger result.
+Functions with a global view contract use the ordinary text and slice ABI. Build replacements and rewrites preserve the contract. An implementation can accept a less restrictive input or promise a stronger result. Standalone borrowed-view field annotations, calls from the evaluator or a resumable path, and async or platform signatures remain outside this draft.
+
+#### Global view contracts on callables
+
+Callable types can carry `@ global` on their text and shared-slice inputs and results. A function value with a global view contract infers a callable type with the same qualifiers. A qualified callable can be stored, returned, or passed to another runtime function. The call checks the actual arguments against its callable type, and a global result carries no loan on the arguments.
+
+```dahl
+pure def bytesOf(input: text @ global) returns slice<u8> @ global:
+    return input.bytes()
+
+pure def measure(read: def(text @ global) returns slice<u8> @ global) returns usize:
+    return read("Dahl").len()
+
+def main():
+    local reader = bytesOf
+    print(measure(reader))
+```
+
+In a callable conversion, the implementation may accept a less restrictive input than the destination type requires. It may return a stronger lifetime guarantee. The destination type determines the guarantees visible after conversion. An ordinary borrowed result permits at most one borrowed input with an unqualified lifetime. Nested callable signatures retain matching locality contracts. Effect bounds and once-only usage are checked separately, and effect-row specialization and multiplicity changes preserve the qualifiers. These annotations are erased from the native ABI.
 
 ### Bulk slice operations
 

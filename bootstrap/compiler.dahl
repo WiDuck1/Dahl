@@ -381,7 +381,10 @@ constant argGlobalViewLane: i32 = 329
 constant fnGlobalInputsLane: i32 = 330
 constant fnGlobalResultLane: i32 = 331
 constant globalLocalNameLane: i32 = 332
-constant tableStride: i32 = 333
+constant callableGlobalParameterLane: i32 = 333
+constant callableGlobalResultLane: i32 = 334
+constant tableStride: i32 = 335
+constant callableTypePosition: i32 = -2
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -2268,15 +2271,12 @@ def isSigned(typ: i32) returns bool:
     return typ == tyI32 or typ == tyI8
 
 def readType() returns i32:
-    local typ = readBaseType()
-    if accept(64):
-        return readModes(typ, 0, -1)
-    return typ
+    return readTypeWithModes(0, -1)
 
-def readSignatureType(slot: i32) returns i32:
+def readTypeWithModes(slot: i32, binding: i32) returns i32:
     local typ = readBaseType()
     if accept(64):
-        return readModes(typ, slot, -1)
+        return readModes(typ, slot, binding)
     return typ
 
 def readBaseType() returns i32:
@@ -2509,8 +2509,11 @@ def bindSignatureMode(typ: i32, name: i32, slot: i32, axis: i32) returns i32:
         put(row, fnModeInputLane, slot)
     return qualified
 
+def globalViewType(typ: i32) returns bool:
+    return typ == tyText or viewKind(typ) == viewSlice
+
 def recordGlobalView(typ: i32, name: i32, slot: i32, binding: i32) returns bool:
-    if not atWord(name, "global") or (typ != tyText and viewKind(typ) != viewSlice):
+    if not atWord(name, "global") or not globalViewType(typ):
         return false
     if binding >= 0:
         put(binding, globalLocalNameLane, 1)
@@ -2557,6 +2560,8 @@ def readModes(typ: i32, signatureSlot: i32, binding: i32) returns i32:
         seen = seen + axis
         if variableMode != 0:
             qualified = bindSignatureMode(qualified, name, signatureSlot, axis)
+        elseif binding == callableTypePosition and atWord(name, "global") and globalViewType(typ):
+            qualified = callableTypeWithGlobal(typ, true)
         elseif not recordGlobalView(typ, name, signatureSlot, binding):
             if state(layoutsReadyKey) == 0:
                 local check = state(modeChecksKey)
@@ -2721,33 +2726,78 @@ def internCallable(frame: i32, count: i32, result: i32, effect: i32) returns i32
 def onceCallable(typ: i32) returns bool:
     return isCallable(typ) and cell(typ - callableBase, callableOnceLane) != 0
 
+# A negative type tags a global requirement in the callable interning scratch area.
+def callableTypeWithGlobal(typ: i32, globalView: bool) returns i32:
+    if globalView:
+        return -typ
+    return typ
+
+def bareCallableType(tagged: i32) returns i32:
+    if tagged < 0:
+        return -tagged
+    return tagged
+
+def callableGlobalFlag(tagged: i32) returns i32:
+    if tagged < 0:
+        return 1
+    return 0
+
+def callableGlobalParameter(row: i32, index: i32) returns bool:
+    return cell(row * 32 + index, callableGlobalParameterLane) != 0
+
+def callableGlobalResult(row: i32) returns bool:
+    return cell(row, callableGlobalResultLane) != 0
+
+def requireCallableGlobal(actual: i32, expected: i32, exact: bool):
+    local result = callableGlobalResult(actual)
+    local expectedResult = callableGlobalResult(expected)
+    if exact and result != expectedResult:
+        fail("nested callable global view contracts must match")
+    if expectedResult and not result:
+        fail("a callable must preserve the expected global result guarantee")
+    for i in (0, cell(expected, callableArgsLane)):
+        local input = callableGlobalParameter(actual, i)
+        local expectedInput = callableGlobalParameter(expected, i)
+        if exact and input != expectedInput:
+            fail("nested callable global view contracts must match")
+        if input and not expectedInput:
+            fail("a callable cannot add a global requirement to a parameter")
+
 def callableWithMultiplicity(typ: i32, once: i32) returns i32:
     local row = typ - callableBase
     local frame = state(callableParseKey) * 32
     local count = cell(row, callableArgsLane)
     for i in (0, count):
-        put(frame + i, callableScratchLane, cell(row * 32 + i, callableTypeLane))
-    return internCallableMode(frame, count, cell(row, callableResultLane), cell(row, callableEffectLane), once)
+        local arg = cell(row * 32 + i, callableTypeLane)
+        put(frame + i, callableScratchLane, callableTypeWithGlobal(arg, callableGlobalParameter(row, i)))
+    local result = callableTypeWithGlobal(cell(row, callableResultLane), callableGlobalResult(row))
+    return internCallableMode(frame, count, result, cell(row, callableEffectLane), once)
 
-def internCallableMode(frame: i32, count: i32, result: i32, effect: i32, once: i32) returns i32:
+def internCallableMode(frame: i32, count: i32, taggedResult: i32, effect: i32, once: i32) returns i32:
+    local result = bareCallableType(taggedResult)
+    local globalResult = callableGlobalFlag(taggedResult)
     local mutable row = 0
     while row < state(callableCountKey):
-        if cell(row, callableArgsLane) == count and cell(row, callableResultLane) == result and cell(row, callableEffectLane) == effect and cell(row, callableOnceLane) == once:
+        if cell(row, callableArgsLane) == count and cell(row, callableResultLane) == result and cell(row, callableGlobalResultLane) == globalResult and cell(row, callableEffectLane) == effect and cell(row, callableOnceLane) == once:
             local mutable equal = true
             local mutable i = 0
-            while i < count:
-                equal = equal and cell(frame + i, callableScratchLane) == cell(row * 32 + i, callableTypeLane)
+            while equal and i < count:
+                local arg = cell(row * 32 + i, callableTypeLane)
+                equal = cell(frame + i, callableScratchLane) == callableTypeWithGlobal(arg, callableGlobalParameter(row, i))
                 i = i + 1
             if equal:
                 return callableBase + row
         row = row + 1
     put(row, callableArgsLane, count)
     put(row, callableResultLane, result)
+    put(row, callableGlobalResultLane, globalResult)
     put(row, callableEffectLane, effect)
     put(row, callableOnceLane, once)
     local mutable i = 0
     while i < count:
-        put(row * 32 + i, callableTypeLane, cell(frame + i, callableScratchLane))
+        local arg = cell(frame + i, callableScratchLane)
+        put(row * 32 + i, callableTypeLane, bareCallableType(arg))
+        put(row * 32 + i, callableGlobalParameterLane, callableGlobalFlag(arg))
         i = i + 1
     set(callableCountKey, row + 1)
     return callableBase + row
@@ -2763,19 +2813,20 @@ def readCallable() returns i32:
         while more:
             if count == 32:
                 fail("at most 32 parameters in a callable type")
-            local typ = readType()
+            local typ = readTypeWithModes(0, callableTypePosition)
             put(frame + count, callableScratchLane, typ)
             count = count + 1
             more = accept(44)
         expect(41, "expected end of callable parameter types")
     local mutable result = tyUnit
     if eat("returns"):
-        result = readType()
-    if borrowedView(result):
+        result = readTypeWithModes(0, callableTypePosition)
+    if result >= 0 and borrowedView(result):
         local mutable i = 0
         local mutable borrowed = 0
         while i < count:
-            if borrowedView(cell(frame + i, callableScratchLane)):
+            local arg = cell(frame + i, callableScratchLane)
+            if arg >= 0 and borrowedView(arg):
                 borrowed = borrowed + 1
             i = i + 1
         if borrowed > 1:
@@ -3242,7 +3293,7 @@ def header() returns unit:
             local pname = readName()
             local mutable typ = 0
             if accept(58):
-                typ = readSignatureType(count + 1)
+                typ = readTypeWithModes(count + 1, -1)
             else:
                 typ = variable()
             local mutable prev = 0
@@ -3258,7 +3309,7 @@ def header() returns unit:
     put(fn, fnParamsLane, count)
     local mutable result = 0
     if eat("returns"):
-        result = readSignatureType(-1)
+        result = readTypeWithModes(-1, -1)
     elseif external:
         result = tyUnit
     elseif isEntry(fn):
@@ -3427,9 +3478,13 @@ def describeCallable(typ: i32) returns unit:
         if i != 0:
             write(", ")
         describeType(cell(row * 32 + i, callableTypeLane))
+        if callableGlobalParameter(row, i):
+            write(" @ global")
         i = i + 1
     write(") returns ")
     describeType(cell(row, callableResultLane))
+    if callableGlobalResult(row):
+        write(" @ global")
     local effects = cell(row, callableEffectLane)
     if effects < 0:
         write(" with inferred effects")
@@ -4646,17 +4701,18 @@ def formalCallable(row: i32, frame: i32) returns i32:
         if arg == 0:
             set(callableParseKey, depth)
             return 0
-        put(scratch + i, callableScratchLane, arg)
+        put(scratch + i, callableScratchLane, callableTypeWithGlobal(arg, callableGlobalParameter(row, i)))
     local result = formalType(cell(row, callableResultLane), frame)
     set(callableParseKey, depth)
     if result == 0:
         return 0
-    return internCallableMode(scratch, count, result, finishEffectRow(cell(row, callableEffectLane), frame), cell(row, callableOnceLane))
+    local tagged = callableTypeWithGlobal(result, callableGlobalResult(row))
+    return internCallableMode(scratch, count, tagged, finishEffectRow(cell(row, callableEffectLane), frame), cell(row, callableOnceLane))
 
 def openCallable(typ: i32) returns bool:
     return isCallable(typ) and rowOpen(cell(typ - callableBase, callableEffectLane))
 
-def constrainFormal(formal: i32, actual: i32, frame: i32) returns unit:
+def constrainFormal(formal: i32, actual: i32, frame: i32, nested: bool) returns unit:
     if isParameter(formal):
         mapCallType(frame, formal, actual)
     elseif isCallable(formal) and (unresolvedType(formal) or openCallable(formal)):
@@ -4669,25 +4725,26 @@ def constrainFormal(formal: i32, actual: i32, frame: i32) returns unit:
         local count = cell(abstractRow, callableArgsLane)
         if cell(actualRow, callableArgsLane) != count:
             fail("callable argument has the wrong parameter count")
+        requireCallableGlobal(actualRow, abstractRow, nested)
         for i in (0, count):
-            constrainFormal(cell(abstractRow * 32 + i, callableTypeLane), cell(actualRow * 32 + i, callableTypeLane), frame)
-        constrainFormal(cell(abstractRow, callableResultLane), cell(actualRow, callableResultLane), frame)
+            constrainFormal(cell(abstractRow * 32 + i, callableTypeLane), cell(actualRow * 32 + i, callableTypeLane), frame, true)
+        constrainFormal(cell(abstractRow, callableResultLane), cell(actualRow, callableResultLane), frame, true)
         inferEffectArgument(cell(abstractRow, callableEffectLane), cell(actualRow, callableEffectLane), frame)
     elseif isArray(formal) and unresolvedType(formal):
         if not isArray(actual):
             fail("array type does not match")
-        constrainFormal(element(formal), element(actual), frame)
+        constrainFormal(element(formal), element(actual), frame, true)
     elseif viewKind(formal) != 0 and unresolvedType(formal):
         if viewKind(formal) != viewKind(actual) and not (isWriteSlice(formal) and isMutableSlice(actual)):
             fail("reference or slice type does not match")
-        constrainFormal(element(formal), element(actual), frame)
+        constrainFormal(element(formal), element(actual), frame, true)
     elseif isNominal(formal) and typeBase(formal) != formal:
         local concrete = resolveType(actual)
         if typeBase(concrete) != typeBase(formal) or concrete == typeBase(concrete):
             fail("nominal constructor argument has a different type")
         local mutable i = 0
         while i < typeGenerics(formal):
-            constrainFormal(typeArgument(formal, i), typeArgument(concrete, i), frame)
+            constrainFormal(typeArgument(formal, i), typeArgument(concrete, i), frame, true)
             i = i + 1
     else:
         unify(formal, actual)
@@ -4761,7 +4818,7 @@ def constructRecord(typ: i32, hint: i32) returns i32:
         local argument = expression(1, formalType(field, frame))
         if cannotStore(valType(argument)):
             fail("a compiler-scoped value cannot be stored in a record")
-        constrainFormal(field, valType(argument), frame)
+        constrainFormal(field, valType(argument), frame, true)
         transfer(argument)
         stagePending(argument, false)
         source = combineOrigins(source, origin(argument))
@@ -4836,7 +4893,7 @@ def constructVariant(typ: i32, hint: i32) returns i32:
                     unify(cell(column, callTypeLane), valType(argument))
                 put(column, callTypeLane, valType(argument))
             else:
-                constrainFormal(field, valType(argument), frame)
+                constrainFormal(field, valType(argument), frame, true)
             transfer(argument)
             stagePending(argument, false)
             source = combineOrigins(source, origin(argument))
@@ -6662,6 +6719,7 @@ def requireType(value: i32, expected: i32) returns unit:
         if identical:
             if onceCallable(actual) and not onceCallable(wanted):
                 fail("a once callable cannot be passed as reusable")
+            requireCallableGlobal(first, second, false)
             requireEffectAbi(cell(first, callableEffectLane), cell(second, callableEffectLane))
             boundEffectRows(cell(first, callableEffectLane), cell(second, callableEffectLane), position())
             return
@@ -7782,7 +7840,7 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
             loan = loanOf(value)
         protectBorrow(loanOf(value))
         if unresolvedType(expected) or openCallable(expected):
-            constrainFormal(expected, valType(value), frame)
+            constrainFormal(expected, valType(value), frame, false)
         else:
             requireType(value, expected)
         local col = depth * 32 + argument
@@ -7937,20 +7995,20 @@ def functionValue(fn: i32, hint: i32) returns i32:
     checkTailCallable(cell(fn, fnUserEffectLane))
     if cell(fn, fnComptimeLane) != 0:
         fail("compile-time functions cannot be runtime callable values")
-    if hasGlobalViewContract(fn):
-        fail("a function with a global view contract must be called by name")
     local mutable typ = resolveType(hint)
     if typ == 0 or isVariable(typ):
         local frame = state(callableParseKey) * 32
         local count = cell(fn, fnParamsLane)
         local mutable i = 0
         while i < count:
-            put(frame + i, callableScratchLane, param(fn, i, argTypeLane))
+            local arg = param(fn, i, argTypeLane)
+            put(frame + i, callableScratchLane, callableTypeWithGlobal(arg, globalViewParameter(fn, i)))
             i = i + 1
         local mutable bound = cell(fn, fnEffectsLane)
         if bound < 0:
             bound = -fn - 1
-        typ = internCallable(frame, count, cell(fn, fnResultLane), bound)
+        local result = callableTypeWithGlobal(cell(fn, fnResultLane), globalViewResult(fn))
+        typ = internCallable(frame, count, result, bound)
     if not isCallable(typ):
         fail("a function value needs a callable type")
     local row = typ - callableBase
@@ -7960,7 +8018,11 @@ def functionValue(fn: i32, hint: i32) returns i32:
     while i < cell(row, callableArgsLane):
         if param(fn, i, argTypeLane) != cell(row * 32 + i, callableTypeLane):
             fail("function type does not match its callable context")
+        if globalViewParameter(fn, i) and not callableGlobalParameter(row, i):
+            fail("a callable cannot add a global requirement to a parameter")
         i = i + 1
+    if callableGlobalResult(row) and not globalViewResult(fn):
+        fail("a callable must preserve the expected global result guarantee")
     local bound = cell(row, callableEffectLane)
     if bound >= 0:
         boundCall(fn, bound)
@@ -8021,6 +8083,7 @@ def invokeCallable(functionValueId: i32) returns i32:
         recordPreparedRow(effects)
     local count = cell(row, callableArgsLane)
     local resultType = cell(row, callableResultLane)
+    local borrowedResult = borrowedView(resultType) and not callableGlobalResult(row)
     local mutable source = 0
     local mutable loan = 0
     local loans = state(loansKey)
@@ -8029,13 +8092,17 @@ def invokeCallable(functionValueId: i32) returns i32:
         if i != 0:
             expect(44, "expected comma between arguments")
         local expected = cell(row * 32 + i, callableTypeLane)
+        local site = position()
         local value = expression(1, expected)
         if cannotStore(valType(value)):
             fail("compiler-scoped values cannot cross a user-defined call")
         requireType(value, expected)
+        local globalInput = callableGlobalParameter(row, i)
+        if globalInput:
+            requireGlobalView(value, site)
         transfer(value)
         stagePending(value, false)
-        if borrowedView(resultType):
+        if borrowedResult and not globalInput:
             source = combineOrigins(source, origin(value))
             loan = combineLoans(loan, loanOf(value))
         protectBorrow(loanOf(value))
@@ -15236,9 +15303,7 @@ def declareLocal() returns unit:
     local name = readName()
     local mutable hint = 0
     if accept(58):
-        hint = readBaseType()
-        if accept(64):
-            hint = readModes(hint, 0, name)
+        hint = readTypeWithModes(0, name)
     initializeLocal(name, hint, writable)
 
 def initializeLocal(name: i32, hint: i32, writable: bool):

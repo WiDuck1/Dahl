@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.52 global view contracts on callables
+
+The Windows x64 migration suite passed 216 native example runs, 292 specification rejection fixtures, 14 additional rejection checks, and 40 allocation and concurrency audits. The global-callable example ran at `-O0` through `-O3`. All 45 marked book snippets compiled, and the 15 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.52 specification](../dahl-language-spec-0.52.md) · [Regression driver](tests/migration.ps1)
+
+The example verifies callable type identity, inferred and explicit contracts, generic slice types, effect rows, record storage, once-only forwarding, and a global result that outlives two local argument owners. The bundle fixture accepts a qualified callable and rejects a conversion that would erase its input requirement. Negative tests also cover weakening a promised result, nested callable substitution during inference, and preserving an ordinary result's input loan. [Global callables](../examples/global-callables.dahl) · [Rejection cases](tests/rejections.json)
+
+At `-O2`, the qualified and unqualified indirect call probes produced the same 12 Windows x64 instruction bytes. The write-mode, effect-rows, and global-views examples produced byte-identical optimized LLVM IR and object files in 0.51 and 0.52. Separate three-generation bootstraps reproduced the compiler and runtime archive byte-for-byte. The portable ZIP built and ran the new example with its bundled LLVM DLL and passed the simulated updater checks.
+
 ## Dahl 0.51 program-lifetime text and shared slices
 
-The Windows x64 migration suite passed 212 native example runs, 282 specification rejection fixtures, 13 additional rejection checks, and 40 allocation and concurrency audits. The new global-view example ran at `-O0` through `-O3`. All 44 marked book snippets compiled, and the 14 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.51 specification](../dahl-language-spec-0.51.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 212 native example runs, 282 specification rejection fixtures, 13 additional rejection checks, and 40 allocation and concurrency audits. The new global-view example ran at `-O0` through `-O3`. All 44 marked book snippets compiled, and the 14 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.51 specification](https://github.com/WiDuck1/Dahl/blob/f019d270bc78222880beb576e42da62b399c96c7/dahl-language-spec-0.51.md) · [Regression driver](tests/migration.ps1)
 
 The example checks global text and derived byte slices, replacement of local string owners after a global result returns, generic and locality forwarding, a named worker, and a build replacement that accepts a less restrictive input. The bundle fixture verifies exported guarantees and rejects an imported call with a locally backed view. Rejection fixtures cover local results, assignments, worker arguments, indirect calls, unsupported signatures, and build edits that weaken a contract. [Global views](../examples/global-views.dahl) · [Rejection cases](tests/rejections.json)
 

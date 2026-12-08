@@ -8,6 +8,7 @@ import math.Weights
 import math.makeWeights
 import math.readEnabled
 import math.displayName
+import math.checkedName
 import scenery.wind as weather
 import scenery.wind as windAlias
 
@@ -52,3 +53,6 @@ def main():
     local name: text @ global = displayName("Cavern")
     if name != "Cavern":
         return 5
+    local callback = displayName
+    if checkedName(callback) != name:
+        return 6
