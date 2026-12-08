@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.44.md">Dahl 0.44 language specification</a>
+  <a href="dahl-language-spec-0.45.md">Dahl 0.45 language specification</a>
 </p>
 
 # Dahl compiler
@@ -55,9 +55,9 @@ New-Item -ItemType Directory -Force build
 
 `main` returns exit status `0` when it reaches the end of its body. Use an explicit return such as `return 1` to exit with a different status.
 
-Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.44.md#error-handling)
+Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.45.md#error-handling)
 
-Dahl 0.44 adds owned strings to compile-time evaluation. The evaluator can copy and concatenate UTF-8, validate byte arrays, and borrow text from a string. The compiler checks that borrowed views stay within their owners' lifetimes. [Compile-time strings](examples/comptime-strings.dahl) · [Draft 0.44 specification](dahl-language-spec-0.44.md)
+Dahl 0.45 adds compile-time string interpolation with native `.Nf` rounding. Quoted functions can now use scoped immutable locals, branches, and floating-point expressions. [Compile-time interpolation](examples/comptime-interpolation.dahl) · [Quoted statements](examples/quoted-statements.dahl) · [Draft 0.45 specification](dahl-language-spec-0.45.md)
 
 Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Value: {number:.2f}"` to build a formatted string and `10: u32` to type a numeric literal.
 
@@ -67,7 +67,7 @@ Native builds cache LLVM objects and relocated sections beside the requested out
 
 A bundle can use `main.dahl` or `lib.dahl` at its root. Add `bundle.toml` for metadata, custom targets, or local dependencies. Use `import ui.menu as menu` to load `ui/menu.dahl` from the importing bundle's root. Each dependency resolves its own local imports from its own root. [Simple bundle](examples/bundles/main.dahl) · [Bundle with a dependency](examples/shared-bundles/cavern/bundle.toml)
 
-Rename `package.toml` to `bundle.toml` and change `[package]` to `[bundle]` when moving a project from 0.28. Adjust filesystem imports that previously started from a target's entry directory to start from its bundle root. [Migration rules](dahl-language-spec-0.44.md#migrate-from-dahl-028)
+Rename `package.toml` to `bundle.toml` and change `[package]` to `[bundle]` when moving a project from 0.28. Adjust filesystem imports that previously started from a target's entry directory to start from its bundle root. [Migration rules](dahl-language-spec-0.45.md#migrate-from-dahl-028)
 
 Dahl supports inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
 

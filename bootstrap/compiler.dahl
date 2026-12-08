@@ -357,7 +357,12 @@ constant ctTextByteLane: i32 = 307
 constant ctBindingOriginLane: i32 = 308
 constant ctTemporaryOriginLane: i32 = 309
 constant ctLoopLocalsLane: i32 = 310
-constant tableStride: i32 = 311
+constant ctFormatByteLane: i32 = 311
+constant quoteLocalNameLane: i32 = 312
+constant quoteLocalTypeLane: i32 = 313
+constant quoteLocalValueLane: i32 = 314
+constant quoteElseLane: i32 = 315
+constant tableStride: i32 = 316
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
 constant fnCountKey: i32 = 2
@@ -474,6 +479,8 @@ constant ctOriginKey: i32 = 113
 constant ctTemporaryOriginsKey: i32 = 114
 constant ctTemporaryBaseKey: i32 = 115
 constant ctHeapBaseKey: i32 = 116
+constant quoteScopeKey: i32 = 117
+constant quoteBlockDepthKey: i32 = 118
 constant buildDiscover: i32 = 1
 constant buildValidate: i32 = 2
 constant kindRecord: i32 = 1
@@ -584,10 +591,22 @@ constant ctStringCopy: i32 = 60
 constant ctStringConcat: i32 = 61
 constant ctStringFromUtf8: i32 = 62
 constant ctArrayByteView: i32 = 63
+constant ctFormatBegin: i32 = 64
+constant ctFormatAppend: i32 = 65
+constant ctFormatEnd: i32 = 66
+constant ctQuoteLocalRead: i32 = 67
+constant ctQuoteStatement: i32 = 68
+constant ctQuoteIf: i32 = 69
+constant ctQuoteBlock: i32 = 70
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
 constant quoteCall: i32 = 4
+constant quoteLocal: i32 = 5
+constant quoteLet: i32 = 6
+constant quoteReturn: i32 = 7
+constant quoteIf: i32 = 8
+constant quoteBlock: i32 = 9
 constant metaFnArity: i32 = 1
 constant metaFnParameter: i32 = 2
 constant metaFnResult: i32 = 3
@@ -627,7 +646,8 @@ constant ctDataLimit: i32 = 65536
 constant ctHeapWords: i32 = 32768
 constant ctTextLimit: i32 = 65536
 constant ctBytesType: i32 = comptime(100 + tyU8)
-constant ctTextCompareHint: i32 = -1
+constant ctStringBorrowHint: i32 = -1
+constant ctFixedFormatHint: i32 = -2
 constant effectFamilyLimit: i32 = 16
 constant effectOperations: i32 = 8
 
@@ -8093,6 +8113,9 @@ def constructTuple(hint: i32) returns i32:
     protectBorrow(loan)
     return fromBorrow(tuple, source, loan)
 
+def formatValueType(typ: i32) returns bool:
+    return typ == tyText or typ == tyString or effectScalar(typ)
+
 def appendFormat(builder: i32, value: i32, precision: i32) returns unit:
     local typ = valType(value)
     if precision != 0:
@@ -8113,7 +8136,7 @@ def appendFormat(builder: i32, value: i32, precision: i32) returns unit:
         typed(length)
         write(")\n")
         return
-    if typ != tyBool and not isInt(typ) and not isFloat(typ):
+    if not formatValueType(typ):
         fail("formatted string requires text, a boolean, or a number")
     local argument = outputScalar(value)
     write("  call void @dahl_format_")
@@ -8474,11 +8497,13 @@ def storeCtWord(row: i32, lane: i32, value: usize):
 
 def reserveCtHeap(count: i32, site: i32) returns i32:
     local used = state(ctHeapKey)
-    local usedByEvaluation = used - state(ctHeapBaseKey)
-    if count > ctHeapWords - usedByEvaluation:
+    if count > ctHeapRemaining():
         bootFail(cell(site, startLane), "compile-time evaluator heap limit exceeded")
     set(ctHeapKey, used + count)
     return ctDataLimit + used + 1
+
+def ctHeapRemaining() returns i32:
+    return ctHeapWords - (state(ctHeapKey) - state(ctHeapBaseKey))
 
 def ctHeapWrite(row: i32, value: usize):
     storeCtWord(row - ctDataLimit, ctHeapLowLane, value)
@@ -8585,7 +8610,9 @@ def ctPushLiteral(hint: i32, negative: bool) returns i32:
     if typ == 0:
         typ = numericAnnotation(site)
     if typ == 0:
-        if isFloat(hint):
+        if hint == ctFixedFormatHint:
+            typ = tyF64
+        elseif isFloat(hint):
             typ = hint
         elseif decimal(site):
             typ = tyF64
@@ -8807,6 +8834,8 @@ def ctPrefix(hint: i32) returns i32:
             skip()
             ctInstructionAt(ctTextLiteral, site, tyText, site)
             return tyText
+        if accept(tkFormatStart):
+            return ctFormattedString(site)
     if eat("true"):
         ctInstructionAt(ctSmall, 1, tyBool, site)
         return tyBool
@@ -8916,7 +8945,7 @@ def ctPrefix(hint: i32) returns i32:
                     ctInstructionAt(ctRead, binding, typ, first)
                     set(ctOriginKey, binding + 1)
                     return ctTextMember(tyText, true)
-                if hint == ctTextCompareHint or current() == tkEq or current() == tkNe:
+                if hint == ctStringBorrowHint or hint == ctFixedFormatHint or current() == tkEq or current() == tkNe:
                     ctInstructionAt(ctRead, binding, typ, first)
                     set(ctOriginKey, binding + 1)
                     return tyText
@@ -8987,7 +9016,7 @@ def ctReadCodeBuilder(site: i32) returns i32:
     if atWord(builder, "literal"):
         local typ = ctExpression(1, 0)
         if not quoteScalar(typ):
-            bootFail(cell(site, startLane), "an expression literal requires an integer or bool")
+            bootFail(cell(site, startLane), "an expression literal requires a number or bool")
         expect(41, "expected end of the expression literal")
         ctInstructionAt(ctQuoteLiteral, typ, 0, site)
         return tyMetaExpression
@@ -9180,6 +9209,50 @@ def ctCheckAllocationEffect(site: i32):
     local fn = state(typeFunctionKey) - 1
     if fn >= 0 and state(ctResultKey) != 0 and not ctAllowsHeap(fn):
         bootFail(cell(site, startLane), "compile-time allocation requires the heap effect")
+
+def ctFormatFieldHint() returns i32:
+    local mutable row = position()
+    local mutable nested = 0
+    while true:
+        local kind = cell(row, kindLane)
+        if kind == tkFormatStart:
+            nested = nested + 1
+        elseif kind == tkFormatEnd:
+            nested = nested - 1
+        elseif nested == 0 and kind == tkFormatPrecision:
+            return ctFixedFormatHint
+        elseif kind == 0 or (nested == 0 and kind == tkFormatClose):
+            return ctStringBorrowHint
+        row = row + 1
+    return 0
+
+def ctFormattedString(site: i32) returns i32:
+    ctCheckAllocationEffect(site)
+    ctInstructionAt(ctFormatBegin, 0, 0, site)
+    while current() != tkFormatEnd:
+        local part = position()
+        if accept(tkFormatText):
+            ctInstructionAt(ctTextLiteral, part, tyText, part)
+            ctInstructionAt(ctFormatAppend, 0, tyText, part)
+        else:
+            expect(tkFormatField, "expected formatted string text or a field")
+            if current() == tkFormatClose or current() == tkFormatPrecision:
+                fail("expected a formatted string expression")
+            local typ = ctExpression(1, ctFormatFieldHint())
+            if not formatValueType(typ):
+                bootFail(cell(part, startLane), "formatted string requires text, a boolean, or a number")
+            local mutable precision = 0
+            if current() == tkFormatPrecision:
+                local digits = take()
+                if not isFloat(typ):
+                    bootFail(cell(digits, startLane), "fixed format requires a floating-point value")
+                precision = ctIndex(ctMake(0, tyUsize, ctNumber(digits, tyUsize, false)))
+            expect(tkFormatClose, "expected end of formatted string field")
+            ctInstructionAt(ctFormatAppend, precision, typ, part)
+    skip()
+    ctInstructionAt(ctFormatEnd, 0, tyString, site)
+    set(ctOriginKey, 0)
+    return tyString
 
 def ctStringConstructor(site: i32) returns i32:
     local utf8 = eat("tryFromUtf8")
@@ -9648,6 +9721,8 @@ def checkedBodyNodeType(fn: i32, row: i32, opcode: i32) returns i32:
         return cell(row, ctExtraLane)
     if opcode >= ctTextLiteral and opcode <= ctArrayByteView:
         return cell(row, ctExtraLane)
+    if opcode == ctFormatEnd:
+        return tyString
     if opcode == ctLiteral:
         return cell(row, ctLiteralTypeLane)
     if opcode == ctCall:
@@ -9799,7 +9874,7 @@ def ctExpression(minimum: i32, hint: i32) returns i32:
             ctProtectOrigin(ctBorrowedOrigin(typ, state(ctOriginKey)))
             local mutable expected = typ
             if textComparison:
-                expected = ctTextCompareHint
+                expected = ctStringBorrowHint
             ctType(ctExpression(priority + 1, expected), typ, site)
             set(ctTemporaryOriginsKey, borrows)
             ctInstructionAt(ctBinary, op, typ, site)
@@ -9871,7 +9946,7 @@ def ctConditional(site: i32) returns bool:
     return yesReturns and noReturns
 
 def quoteScalar(typ: i32) returns bool:
-    return isInt(typ) or typ == tyBool
+    return effectScalar(typ)
 
 def wrappingOperator(name: i32) returns i32:
     if atWord(name, "wrappingAdd"):
@@ -9906,7 +9981,7 @@ def readQuote(site: i32) returns i32:
             expect(58, "quoted parameters need explicit types")
             local typ = readType()
             if not quoteScalar(typ):
-                bootFail(cell(name, startLane), "quoted parameters must be integer or bool")
+                bootFail(cell(name, startLane), "quoted parameters must be numeric or bool")
             put(quote * 32 + count, quoteArgNameLane, name)
             put(quote * 32 + count, quoteArgTypeLane, typ)
             count = count + 1
@@ -9916,20 +9991,94 @@ def readQuote(site: i32) returns i32:
         fail("a quoted function needs an explicit result type")
     local result = readType()
     if not quoteScalar(result):
-        fail("quoted results must be integer or bool")
+        fail("quoted results must be numeric or bool")
     put(quote, quoteParamsLane, count)
     put(quote, quoteResultLane, result)
-    expect(58, "expected a quoted function body")
-    expect(tkLine, "expected end of the quoted signature")
-    expect(tkIndent, "expected a quoted return expression")
-    if not eat("return"):
-        fail("a quoted function body requires one return expression")
-    local expressionSite = position()
-    ctType(quoteExpression(quote, 1, result), result, expressionSite)
-    expect(tkLine, "expected end of the quoted return")
-    expect(tkDedent, "a quoted function body requires one return expression")
+    local scope = state(quoteScopeKey)
+    set(quoteScopeKey, 0)
+    if not readQuotedBlock(quote):
+        bootFail(cell(site, startLane), "quoted function can fall through without a return")
+    set(quoteScopeKey, scope)
     ctInstructionAt(ctQuoteFunction, quote, 0, site)
     return tyMetaDeclarations
+
+def readQuotedBlock(quote: i32) returns bool:
+    local site = position()
+    local depth = state(quoteBlockDepthKey)
+    if depth >= 32:
+        fail("quoted blocks exceed the nesting limit")
+    set(quoteBlockDepthKey, depth + 1)
+    expect(58, "expected a quoted function body")
+    expect(tkLine, "expected end of the quoted block header")
+    expect(tkIndent, "expected a quoted block")
+    local mark = state(quoteScopeKey)
+    local mutable statements = 0
+    local mutable returns = false
+    while current() != tkDedent:
+        if statements == 64:
+            fail("a quoted block supports at most 64 statements")
+        if returns:
+            fail("unreachable statement after a quoted return")
+        returns = readQuotedStatement(quote, mark)
+        statements = statements + 1
+    skip()
+    ctInstructionAt(ctQuoteBlock, statements, 0, site)
+    set(quoteScopeKey, mark)
+    set(quoteBlockDepthKey, depth)
+    return returns
+
+def readQuotedStatement(quote: i32, mark: i32) returns bool:
+    local site = position()
+    if eat("return"):
+        local result = cell(quote, quoteResultLane)
+        ctType(quoteExpression(quote, 1, result), result, site)
+        expect(tkLine, "expected end of the quoted return")
+        ctInstructionAt(ctQuoteStatement, quoteReturn, 0, site)
+        return true
+    if eat("if"):
+        return readQuotedIf(quote, site)
+    if not eat("local"):
+        bootFail(cell(site, startLane), "a quoted statement must be an immutable local, if, or return")
+    if eat("mutable"):
+        bootFail(cell(site, startLane), "a quoted local is immutable")
+    local name = readName()
+    for row in (mark, state(quoteScopeKey)):
+        if same(name, cell(row, quoteLocalNameLane)):
+            bootFail(cell(name, startLane), "duplicate local in a quoted block")
+    local mutable expected = 0
+    if accept(58):
+        expected = readType()
+        if not quoteScalar(expected):
+            bootFail(cell(name, startLane), "quoted locals must be numeric or bool")
+    expect(61, "expected a quoted local initializer")
+    local typ = quoteExpression(quote, 1, expected)
+    ctType(typ, expected, site)
+    expect(tkLine, "expected end of the quoted local")
+    local row = state(quoteScopeKey)
+    put(row, quoteLocalNameLane, name)
+    put(row, quoteLocalTypeLane, typ)
+    set(quoteScopeKey, row + 1)
+    ctInstructionAt(ctQuoteStatement, quoteLet, name, site)
+    return false
+
+def readQuotedIf(quote: i32, site: i32) returns bool:
+    ctType(quoteExpression(quote, 1, tyBool), tyBool, site)
+    local yes = readQuotedBlock(quote)
+    local mutable no = false
+    if eat("elseif"):
+        local depth = state(quoteBlockDepthKey)
+        if depth >= 31:
+            fail("quoted blocks exceed the nesting limit")
+        set(quoteBlockDepthKey, depth + 1)
+        no = readQuotedIf(quote, position() - 1)
+        set(quoteBlockDepthKey, depth)
+        ctInstructionAt(ctQuoteBlock, 1, 0, site)
+    elseif eat("else"):
+        no = readQuotedBlock(quote)
+    else:
+        ctInstructionAt(ctSmall, 0, 0, site)
+    ctInstructionAt(ctQuoteIf, 0, 0, site)
+    return yes and no
 
 def quoteExpression(quote: i32, minimum: i32, hint: i32) returns i32:
     local depth = state(quoteDepthKey)
@@ -9949,7 +10098,7 @@ def quoteExpression(quote: i32, minimum: i32, hint: i32) returns i32:
                 logical = quoteAnd
             ctInstructionAt(ctQuoteBinary, logical, tyBool, site)
         else:
-            if not isInt(typ) and not (typ == tyBool and (op == tkEq or op == tkNe)):
+            if not isInt(typ) and not isFloat(typ) and not (typ == tyBool and (op == tkEq or op == tkNe)):
                 bootFail(cell(site, startLane), "quoted operator requires matching scalar operands")
             ctType(quoteExpression(quote, priority + 1, typ), typ, site)
             if priority == 3:
@@ -9984,7 +10133,7 @@ def quotePrefix(quote: i32, hint: i32) returns i32:
         ctInstructionAt(ctQuoteLiteral, typ, 0, site)
         return typ
     if negative:
-        bootFail(cell(site, startLane), "quoted unary minus requires an integer literal")
+        bootFail(cell(site, startLane), "quoted unary minus requires a numeric literal")
     if eat("true") or eat("false"):
         local mutable value = 0
         if atWord(site, "true"):
@@ -9993,13 +10142,19 @@ def quotePrefix(quote: i32, hint: i32) returns i32:
         ctInstructionAt(ctQuoteLiteral, tyBool, 0, site)
         return tyBool
     local name = readName()
+    for row in (state(quoteScopeKey) - 1, -1, -1):
+        local binding = cell(row, quoteLocalNameLane)
+        if same(name, binding):
+            local typ = cell(row, quoteLocalTypeLane)
+            ctInstructionAt(ctQuoteLocalRead, binding, typ, site)
+            return typ
     for i in (0, cell(quote, quoteParamsLane)):
         local row = quote * 32 + i
         if same(name, cell(row, quoteArgNameLane)):
             local typ = cell(row, quoteArgTypeLane)
             ctInstructionAt(ctQuoteArgument, i, typ, site)
             return typ
-    bootFail(cell(name, startLane), "quoted names must be parameters; use splice for compile-time values")
+    bootFail(cell(name, startLane), "quoted names must be parameters or quoted locals; use splice for compile-time values")
     return tyUnit
 
 def readQuoteSplice(quote: i32, hint: i32, site: i32) returns i32:
@@ -10007,10 +10162,13 @@ def readQuoteSplice(quote: i32, hint: i32, site: i32) returns i32:
     if accept(60):
         expected = readType()
         if not quoteScalar(expected):
-            bootFail(cell(site, startLane), "a typed splice requires an integer or bool type")
+            bootFail(cell(site, startLane), "a typed splice requires a numeric or bool type")
         expect(62, "expected end of the splice type")
     expect(40, "expected a compile-time splice value")
-    local typ = ctExpression(1, hint)
+    local mutable operandHint = hint
+    if expected != 0:
+        operandHint = expected
+    local typ = ctExpression(1, operandHint)
     expect(41, "expected end of splice")
     if quoteScalar(typ):
         ctType(typ, expected, site)
@@ -10685,14 +10843,75 @@ def ctCopyText(source: i32, destination: i32, length: i32):
     for index in (0, length):
         ctHeapWrite(destination + index, ctWord(ctTextAt(source, index)))
 
-def ctBuildString(typ: i32, first: i32, second: i32, firstLength: i32, secondLength: i32, site: i32) returns usize:
-    local size = firstLength + secondLength
+def ctStringBuffer(size: i32, site: i32) returns i32:
     local row = reserveCtHeap(size + 2, site)
     ctHeapWrite(row, ctWord(size))
     ctHeapWrite(row + 1, ctWord(row + 2))
+    return row
+
+def ctBuildString(typ: i32, first: i32, second: i32, firstLength: i32, secondLength: i32, site: i32) returns usize:
+    local row = ctStringBuffer(firstLength + secondLength, site)
     ctCopyText(first, row + 2, firstLength)
     ctCopyText(second, row + 2 + firstLength, secondLength)
     return ctMakeResult(typ, 0, ctWord(row), site)
+
+def ctScalarFormatKind(typ: i32) returns i32:
+    if typ == tyBool:
+        return 0
+    if isSigned(typ):
+        return 1
+    if isInt(typ):
+        return 2
+    if typ == tyF32:
+        return 3
+    return 4
+
+def ctFormatScalar(typ: i32, value: usize, precision: i32, site: i32) returns i32:
+    local limit = ctHeapRemaining() - 2
+    if limit < 1:
+        bootFail(cell(site, startLane), "compile-time evaluator heap limit exceeded while formatting a string")
+    local mutable places = 0usize
+    if precision != 0:
+        places = ctGeneratedValue(precision)
+    local length = bootFormatScalar(ctScalarFormatKind(typ), value, precision != 0, places, ctFormatByteLane, tableStride, limit)
+    if length < 0:
+        bootFail(cell(site, startLane), "compile-time evaluator heap limit exceeded while formatting a string")
+    return length
+
+def ctAppendFormat(builder: i32, typ: i32, value: usize, precision: i32, site: i32, fuel: i32) returns i32:
+    local textPart = typ == tyText or typ == tyString
+    local mutable size = 0
+    if textPart:
+        size = ctIndex(ctDataRead(ctIndex(value)))
+    else:
+        size = ctFormatScalar(typ, value, precision, site)
+    if size == 0:
+        return fuel
+    local remaining = ctSpend(fuel, size, site)
+    local chunk = reserveCtHeap(size + 2, site)
+    ctHeapWrite(chunk, ctDataRead(builder + 1))
+    ctHeapWrite(chunk + 1, ctWord(size))
+    if textPart:
+        ctCopyText(ctIndex(value), chunk + 2, size)
+    else:
+        for index in (0, size):
+            ctHeapWrite(chunk + 2 + index, ctWord(cell(index, ctFormatByteLane)))
+    ctHeapWrite(builder, ctDataRead(builder) + ctWord(size))
+    ctHeapWrite(builder + 1, ctWord(chunk))
+    return remaining
+
+def ctFinishFormat(builder: i32, size: i32, site: i32) returns i32:
+    # Linked chunks keep append work linear and snapshot each field before the next one.
+    local result = ctStringBuffer(size, site)
+    local mutable end = result + 2 + size
+    local mutable chunk = ctIndex(ctDataRead(builder + 1))
+    while chunk != 0:
+        local length = ctIndex(ctDataRead(chunk + 1))
+        end = end - length
+        for index in (0, length):
+            ctHeapWrite(end + index, ctDataRead(chunk + 2 + index))
+        chunk = ctIndex(ctDataRead(chunk))
+    return result
 
 def ctInvalidUtf8(result: i32, site: i32) returns usize:
     local error = ctNewVariant(state(textErrorKey), 0, site)
@@ -10797,6 +11016,22 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
         elseif op == ctArrayByteView:
             local row = ctIndex(memory[stack - 1])
             memory[stack - 1] = ctWord(ctHeapText(row + 1, ctDataRead(row), site))
+        elseif op == ctFormatBegin:
+            if not heapAllowed:
+                bootFail(cell(site, startLane), "compile-time call would allocate outside its caller's heap effect")
+            local builder = reserveCtHeap(2, site)
+            ctHeapWrite(builder, 0)
+            ctHeapWrite(builder + 1, 0)
+            memory[stack] = ctWord(builder)
+            stack = stack + 1
+        elseif op == ctFormatAppend:
+            stack = stack - 1
+            fuel = ctAppendFormat(ctIndex(memory[stack - 1]), extra, memory[stack], operand, site, fuel)
+        elseif op == ctFormatEnd:
+            local builder = ctIndex(memory[stack - 1])
+            local size = ctIndex(ctDataRead(builder))
+            fuel = ctSpend(fuel, size, site)
+            memory[stack - 1] = ctWord(ctFinishFormat(builder, size, site))
         elseif op == ctStringCopy or op == ctStringConcat or op == ctStringFromUtf8:
             if not heapAllowed:
                 bootFail(cell(site, startLane), "compile-time call would allocate outside its caller's heap effect")
@@ -10956,10 +11191,38 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             memory[stack - 1] = ctBatch(memory[stack - 1], 0)
         elseif op == ctQuoteLiteral:
             memory[stack - 1] = ctMake(0, operand, memory[stack - 1])
-        elseif op == ctQuoteArgument:
+        elseif op == ctQuoteArgument or op == ctQuoteLocalRead:
             local handle = ctMake(0, extra, ctWord(operand))
-            put(ctIndex(handle), quoteOpLane, quoteArgument)
+            local mutable reference = quoteArgument
+            if op == ctQuoteLocalRead:
+                reference = quoteLocal
+            put(ctIndex(handle), quoteOpLane, reference)
             memory[stack] = handle
+            stack = stack + 1
+        elseif op == ctQuoteStatement:
+            local handle = ctMake(0, tyUnit, 0)
+            local row = ctIndex(handle)
+            put(row, quoteOpLane, operand)
+            put(row, quoteLeftLane, ctIndex(memory[stack - 1]))
+            put(row, quoteRightLane, extra)
+            memory[stack - 1] = handle
+        elseif op == ctQuoteIf:
+            stack = stack - 2
+            local handle = ctMake(0, tyUnit, 0)
+            local row = ctIndex(handle)
+            put(row, quoteOpLane, quoteIf)
+            put(row, quoteLeftLane, ctIndex(memory[stack - 1]))
+            put(row, quoteRightLane, ctIndex(memory[stack]))
+            put(row, quoteElseLane, ctIndex(memory[stack + 1]))
+            memory[stack - 1] = handle
+        elseif op == ctQuoteBlock:
+            stack = stack - ctWord(operand)
+            local row = reserveCtValues(operand + 1)
+            put(row, quoteOpLane, quoteBlock)
+            put(row, quoteRightLane, operand)
+            for index in (0, operand):
+                put(row + index + 1, quoteLeftLane, ctIndex(memory[stack + ctWord(index)]))
+            memory[stack] = ctWord(row)
             stack = stack + 1
         elseif op == ctQuoteBinary:
             stack = stack - 1
@@ -14859,6 +15122,8 @@ def emitQuoteExpression(node: i32) returns i32:
         return ctEmitValue(ctGeneratedValue(node), typ)
     if op == quoteCall:
         return emitQuoteCall(node, typ)
+    if op == quoteLocal:
+        return cell(ctIndex(ctGeneratedValue(node)), quoteLocalValueLane)
     if op == quoteArgument:
         local value = valueOf(typ)
         lhs(value)
@@ -14930,11 +15195,44 @@ def emitQuoteLogical(left: i32, rightNode: i32, conjunction: bool) returns i32:
     write(" ]\n")
     return result
 
+def emitQuotedBlock(block: i32):
+    for index in (1, cell(block, quoteRightLane) + 1):
+        local node = cell(block + index, quoteLeftLane)
+        local op = cell(node, quoteOpLane)
+        if op == quoteIf:
+            emitQuotedIf(node)
+        else:
+            local value = emitQuoteExpression(cell(node, quoteLeftLane))
+            if op == quoteLet:
+                put(cell(node, quoteRightLane), quoteLocalValueLane, value)
+            else:
+                returnValue(value)
+
+def emitQuotedIf(node: i32):
+    local condition = emitQuoteExpression(cell(node, quoteLeftLane))
+    local yes = fresh()
+    local no = fresh()
+    local continuation = fresh()
+    when(condition, yes, no)
+    openBlock(yes)
+    emitQuotedBlock(cell(node, quoteRightLane))
+    local yesFallsThrough = state(closedKey) == 0
+    if yesFallsThrough:
+        branch(continuation)
+    openBlock(no)
+    local other = cell(node, quoteElseLane)
+    if other != 0:
+        emitQuotedBlock(other)
+    local noFallsThrough = state(closedKey) == 0
+    if noFallsThrough:
+        branch(continuation)
+    if yesFallsThrough or noFallsThrough:
+        openBlock(continuation)
+
 def emitQuotedFunction(fn: i32):
     entrySetup(fn)
     emitSignature(fn)
-    local result = emitQuoteExpression(cell(fn, fnGeneratedQuoteLane))
-    returnValue(result)
+    emitQuotedBlock(cell(fn, fnGeneratedQuoteLane))
     write("trap:\n  call void @llvm.trap()\n  unreachable\n}\n\n")
 
 def emitReplacement(fn: i32, implementation: i32):

@@ -827,7 +827,7 @@
   {
     "name": "quote_unspliced_capture",
     "source": "comptime def generate(offset: i32) returns meta.Declarations:\n    return quote def shift(value: i32) returns i32:\n        return value + offset\nemit generate(2)\n",
-    "diagnostic": "quoted names must be parameters; use splice for compile-time values"
+    "diagnostic": "quoted names must be parameters or quoted locals; use splice for compile-time values"
   },
   {
     "name": "quote_splice_type_mismatch",
@@ -1038,5 +1038,60 @@
     "name": "comptime_string_pending_argument_cleanup",
     "source": "pure comptime def first(value: string, number: i32) returns result<string, bool>:\n    return result.ok(move value)\npure comptime def rejected() returns result<i32, bool>:\n    return result.err(true)\npure comptime def bad(owned: string) returns result<string, bool>:\n    return first(move owned, rejected()?)\ncomptime def run() returns usize uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            match bad(move owned):\n                case result.ok(value):\n                    return value.byteLen()\n                case result.err(error):\n                    return 0\n        case result.err(error):\n            return 0\nconstant Broken: usize = comptime(run())\n",
     "diagnostic": "compile-time owner cleanup requires the heap effect"
+  },
+  {
+    "name": "comptime_format_precision_requires_float",
+    "source": "comptime def bad() returns string uses heap:\n    return f\"{true:.2f}\"\n",
+    "diagnostic": "fixed format requires a floating-point value"
+  },
+  {
+    "name": "comptime_format_precision_integer_overflow",
+    "source": "comptime def bad() returns string uses heap:\n    return f\"{1.0:.18446744073709551616f}\"\n",
+    "diagnostic": "compile-time integer literal is out of range"
+  },
+  {
+    "name": "comptime_format_precision_heap_limit",
+    "source": "comptime def bad() returns usize uses heap:\n    local label = f\"{1.0:.1000000f}\"\n    return label.byteLen()\nconstant Width: usize = comptime(bad())\n",
+    "diagnostic": "compile-time evaluator heap limit exceeded while formatting a string"
+  },
+  {
+    "name": "comptime_format_field_type",
+    "source": "comptime def bad() returns string uses heap:\n    return f\"{(1, true)}\"\n",
+    "diagnostic": "formatted string requires text, a boolean, or a number"
+  },
+  {
+    "name": "comptime_format_pure_allocation",
+    "source": "pure comptime def bad() returns string:\n    return f\"hello\"\n",
+    "diagnostic": "compile-time allocation requires the heap effect"
+  },
+  {
+    "name": "comptime_format_owner_escape",
+    "source": "def main():\n    local label = comptime(f\"Score: {10}\")\n",
+    "diagnostic": "owned compile-time values cannot escape evaluation"
+  },
+  {
+    "name": "quote_if_must_return",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def missing(value: bool) returns i32:\n        if value:\n            return 1\nemit generate()\n",
+    "diagnostic": "quoted function can fall through without a return"
+  },
+  {
+    "name": "quote_branch_local_scope",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def missing(value: bool) returns i32:\n        if value:\n            local temporary = 1\n        return temporary\nemit generate()\n",
+    "diagnostic": "quoted names must be parameters or quoted locals"
+  },
+  {
+    "name": "quote_local_is_immutable",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        local mutable value = 1\n        return value\nemit generate()\n",
+    "diagnostic": "a quoted local is immutable"
+  },
+  {
+    "name": "quote_duplicate_local",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        local value = 1\n        local value = 2\n        return value\nemit generate()\n",
+    "diagnostic": "duplicate local in a quoted block"
+  },
+  {
+    "name": "quote_floating_types_must_match",
+    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid(value: f32) returns f32:\n        return value + 1.0f64\nemit generate()\n",
+    "diagnostic": "compile-time type mismatch: expected f32, found f64"
   }
 ]

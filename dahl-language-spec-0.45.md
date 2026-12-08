@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.44**
+**Draft specification 0.45**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.44 draft
+## 11. Advanced language features in the 0.45 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -847,7 +847,9 @@ Each evaluation has a fresh 32,768-word arena shared by arrays, strings, derived
 
 Compile-time text uses the runtime UTF-8 literal and escape rules. `==` and `!=` compare bytes without normalization, and a named string operand can be borrowed for comparison. `byteLen()`, `scalarLen()`, `bytes()`, and `sliceBytes(first, stop)` follow the runtime rules, including UTF-8 boundary checks on both slicing offsets. A byte view supports `len()` and checked `usize` indexing. A byte index out of range fails compilation. A literal-backed text slice and its byte view can cross the phase boundary using a pointer into the original read-only literal with an offset and length. Decoded literals share a 65,536-byte budget for the compilation. Operations that scan or copy text count the bytes against the evaluation step budget.
 
-`string.tryCopy`, `string.tryConcat`, and `string.tryFromUtf8` create evaluator-owned strings. `tryFromUtf8` accepts byte views, including `asSlice()` on a named `array<u8>`, and reports malformed sequences as `textError.invalidUtf8` before allocating the string. Use `move` to transfer a named string. The text operations can borrow a named owner directly or through `asText()`. String interpolation, non-byte array views, and general references into evaluator storage remain outside this draft.
+`string.tryCopy`, `string.tryConcat`, and `string.tryFromUtf8` create evaluator-owned strings. `tryFromUtf8` accepts byte views, including `asSlice()` on a named `array<u8>`, and reports malformed sequences as `textError.invalidUtf8` before allocating the string. Use `move` to transfer a named string. The text operations can borrow a named owner directly or through `asText()`. Non-byte array views and general references into evaluator storage remain outside this draft.
+
+Formatted literals `f"..."` also create evaluator-owned strings. They use the same escapes, field syntax, numeric formatting, and `.Nf` rounding as native formatted literals. An untyped leading numeric literal in a fixed-format field defaults to `f64`. Use a typed `f32` operand to format a binary32 value. Fields evaluate once from left to right, and each field's bytes are appended before the next field evaluates. A named string can be borrowed for a field. A `?` failure returns from the enclosing function before evaluating any later field. Interpolation and temporary owner cleanup require `heap`. Construction counts the bytes it appends and copies against the evaluation step budget, and its intermediate and final storage count against the evaluator arena. Excessive precision or output that exhausts these budgets produces a compile error. The ordinary phase-boundary rules apply to the resulting string and any borrowed view of it.
 
 A named compile-time view keeps its owner borrowed through the end of its block. Arguments borrow through the call, and a derived result keeps the same origin. The compiler rejects moving or replacing an owner with a live view and writing to a byte array with a live view. It also rejects return of a view into an owned local, including through a tuple, record, enum, or `?` propagation. A borrowed return may instead refer to a literal or derive from the function's sole borrowed input. Views into evaluator storage cannot be embedded in native code or generated constants.
 
@@ -885,7 +887,7 @@ comptime def makeAdder(offset: i32) returns meta.Declarations:
 emit makeAdder(14)
 ```
 
-`return quote def` in a compile-time function constructs an immutable declaration. It has explicit integer or Boolean parameter and result types and a body with one return expression. The quoted expression supports parameters, scalar literals, arithmetic, comparisons, and short-circuit Boolean operators. `splice(expression)` evaluates its operand in the generator's compile-time scope and inserts its integer or Boolean value. Ordinary quoted names refer to the generated function's parameters. A parameter with the same name as a generator local does not affect that local's lookup inside `splice`.
+`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit numeric or Boolean types. A body may contain immutable `local` bindings, `if` with optional `elseif` and `else` blocks, and `return` statements. All control-flow paths must return the declared type. Blocks permit up to 64 statements and nest up to 32 levels. A local initializer evaluates once, and a branch's local bindings end with that branch. A block can shadow an outer binding with a distinct identity. Quoted expressions support parameters, locals, scalar literals, arithmetic, comparisons, and short-circuit Boolean operators. `splice(expression)` evaluates its operand in the generator's compile-time scope and inserts the resulting numeric or Boolean value. Generated locals and parameters have no effect on lookup inside `splice`.
 
 The compiler checks the generated expression's operand and result types. Runtime evaluation preserves checked arithmetic and short-circuit order. Emitting the quotation installs a pure runtime function in the receiving module under the ordinary visibility and collision rules. Quoted declarations can use `meta.code.concat` and `meta.code.exported` like other generated declarations.
 
