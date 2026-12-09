@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.55 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
+  <meta name="description" content="The Dahl 0.56 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
   <meta name="theme-color" content="#f8f9f5">
-  <title>The Dahl book — Documentation for draft 0.55</title>
+  <title>The Dahl book — Documentation for draft 0.56</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.55 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.56 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -79,7 +79,7 @@
           <h3 id="migrating-toolchain"><a href="#migrating-toolchain">Migrate from Dahl 0.30</a></h3>
           <p>Compare the new portable ZIP’s SHA-256 to the release’s <code>dahl-windows-x64.zip.sha256</code> file. Extract the verified ZIP into a separate folder. Open PowerShell there and point the new updater at your existing installation.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\updatedahl.ps1 -InstallRoot 'C:\path\to\existing\Dahl'</code></pre></div>
-          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
+          <p>The updater stages and tests the new version before activating it. From your existing installation, run <code>.\bin\dahl.ps1 --version</code> and build a sample. Run <code>.\updatedahl.ps1</code> there for future updates. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/release/README.md#migrate-from-dahl-030">Migration and cleanup details</a></p>
         </section>
 
         <section class="doc-section" id="syntax">
@@ -368,7 +368,7 @@ def main() returns i32:
         </section>
 
         <section class="doc-section" id="advanced-features">
-          <h2><a href="#advanced-features">Advanced features in draft 0.55</a></h2>
+          <h2><a href="#advanced-features">Advanced features in draft 0.56</a></h2>
           <h3 id="effect-rows"><a href="#effect-rows">Propagate a callback’s effects</a></h3>
           <p>A function can declare an effect parameter such as <code>effects E</code> and use <code>uses {..E}</code> to forward its callback’s effects. A call through a pure callback can stay pure. A call through a printing callback requires <code>io</code> and <code>blocking</code>.</p>
           <div class="code-block"><div class="code-header"><span>effect-rows.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="effect-rows">def apply&lt;effects E&gt;(value: i32, callback: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:
@@ -609,7 +609,7 @@ emit makeTotal()
 def main():
     print(total(5)) # 8</code></pre></div>
           <p>Quoted <code>while</code> loops reevaluate a Boolean condition on each iteration. Quoted <code>for</code> loops take integers of the same type, stop before the endpoint, and use a step of <code>1</code> when omitted. A negative signed step counts down and a zero step traps. <code>break</code> and <code>continue</code> target the nearest enclosing loop, including when inserted by a statement splice.</p>
-          <p>To build the same code programmatically, use <code>meta.code.mutableLocal(initializer)</code> with <code>withLocal</code>, then read or assign that binding with <code>meta.code.read</code> and <code>meta.code.assign</code>. Use <code>meta.code.whileLoop(condition, body)</code> for a Boolean loop or <code>meta.code.range(binding, stop, step, body)</code> with an immutable <code>meta.code.local(start)</code> binding. <code>meta.code.breakLoop()</code> and <code>meta.code.continueLoop()</code> build loop-control fragments. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/quoted-loops.dahl">Run the complete quoted-loop example</a></p>
+          <p>To build the same code programmatically, use <code>meta.code.mutableLocal(initializer)</code> with <code>withLocal</code>, then read or assign that binding with <code>meta.code.read</code> and <code>meta.code.assign</code>. Use <code>meta.code.whileLoop(condition, body)</code> for a Boolean loop or <code>meta.code.range(binding, stop, step, body)</code> with an immutable <code>meta.code.local(start)</code> binding. <code>meta.code.breakLoop()</code> and <code>meta.code.continueLoop()</code> build loop-control fragments. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/quoted-loops.dahl">Run the complete quoted-loop example</a></p>
           <h3 id="quoted-fields"><a href="#quoted-fields">Read a record field in a quotation</a></h3>
           <p>Pass a shared <code>ref Record</code> to a quoted function and read a visible field with dot syntax. To select a field while generating the function, use <code>meta.code.field(receiver, index)</code>. Its zero-based index follows the same visible field order as <code>fields().typeAt(index)</code>.</p>
           <div class="code-block"><div class="code-header"><span>quoted-fields.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="quoted-fields" data-executable>record Scores:
@@ -627,7 +627,7 @@ emit makeTotal()
 def main():
     scores = Scores { first = 11, second = 31 }
     print(total(borrow scores)) # 42</code></pre></div>
-          <p>Quotations support numeric and Boolean fields on nongeneric records. An inline nongeneric record field yields a shared reference, so you can read a nested field in place. Quoted functions still return a scalar. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/quoted-fields.dahl">Run the example that combines nested reads and reflection</a></p>
+          <p>Quotations support numeric and Boolean fields on nongeneric records. An inline nongeneric record field yields a shared reference, so you can read a nested field in place. Quoted functions still return a scalar. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/quoted-fields.dahl">Run the example that combines nested reads and reflection</a></p>
           <h3 id="runtime-reflection"><a href="#runtime-reflection">Runtime reflection</a></h3>
           <p>Mark a nongeneric record or enum with <code>@reflect</code> to embed its read-only descriptor. <code>reflect&lt;Type&gt;()</code> returns a <code>typeInfo</code> value with layout, exported field names and offsets, or enum tag names and payload counts. The names have program lifetime.</p>
           <div class="code-block"><div class="code-header"><span>runtime-reflection.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="runtime-reflection">@reflect
@@ -670,7 +670,7 @@ comptime build:
 
 def main():
     print("Build settings checked")</code></pre></div>
-          <p>The selected workspace’s level controls optimized IR, assembly, objects, and native output. Use <code>--emit llvm</code> to inspect raw IR. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/build-workspaces/game.dahl">See the workspace registration example</a></p>
+          <p>The selected workspace’s level controls optimized IR, assembly, objects, and native output. Use <code>--emit llvm</code> to inspect raw IR. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/build-workspaces/game.dahl">See the workspace registration example</a></p>
           <h3 id="workspace-artifacts"><a href="#workspace-artifacts">Publish several artifacts from one build</a></h3>
           <p>Repeat <code>--artifact WORKSPACE FORMAT FILE</code> to choose several outputs. Use <code>.</code> for the root, and give each output a distinct filename. Each request uses its workspace’s optimization level.</p>
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\build-workspaces --target game --opt 3 --artifact . native game.exe --artifact preview-check/inspect-check optimized-llvm inspect.ll
@@ -687,7 +687,22 @@ def main():
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>New-Item -ItemType Directory -Force out/tools | Out-Null
 .\bin\dahl.ps1 build examples\declared-outputs --target game --output-root out
 .\out\tools\report.exe</code></pre></div>
-          <p>This creates <code>out/game.ll</code>, <code>out/preview.ll</code>, and <code>out/tools/report.exe</code>. Create parent directories first. Use forward slashes in the declared names. A path that resolves outside the output root or duplicates another destination fails the build. You can add <code>--artifact</code> requests to the same batch. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/declared-outputs/bundle.toml">See the complete bundle</a></p>
+          <p>This creates <code>out/game.ll</code>, <code>out/preview.ll</code>, and <code>out/tools/report.exe</code>. Create parent directories first. Use forward slashes in the declared names. A path that resolves outside the output root or duplicates another destination fails the build. You can add <code>--artifact</code> requests to the same batch. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/declared-outputs/bundle.toml">See the complete bundle</a></p>
+          <h3 id="emission-observers"><a href="#emission-observers">Inspect staged artifacts before publication</a></h3>
+          <p>Register a zero-argument compile-time callback with <code>build.observe</code>. The callback runs after every requested output has been staged and before any published file is replaced. It sees the artifacts for its own workspace. If an assertion fails, Dahl keeps the previous outputs.</p>
+          <div class="code-block"><div class="code-header"><span>report.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl">comptime def inspectReport():
+    meta.require(build.artifactCount() == 1, "expected exactly one report artifact")
+    meta.require(build.artifactFormat(0) == "native", "the report must be a native executable")
+    meta.require(build.artifactSize(0) &gt; 0, "the report must contain machine code")
+
+comptime build:
+    build.observe(inspectReport)
+    build.output("native", "report.exe")</code></pre></div>
+          <p>Use <code>build.artifactPath(index)</code> to get the resolved destination and <code>build.optimization()</code> to get the workspace’s effective level. Artifact indexes start at zero and follow request order within the workspace.</p>
+          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>New-Item -ItemType Directory -Force out | Out-Null
+.\bin\dahl.ps1 build examples\emission-observers --target game --output-root out
+.\out\report.exe</code></pre></div>
+          <p>The example checks the root’s LLVM IR and the child workspace’s executable in one build. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/emission-observers/bundle.toml">See the complete bundle</a></p>
           <h3 id="reflection-modes"><a href="#reflection-modes">Modes</a></h3>
           <p>Annotate a shared slice with <code>@ local read</code> or a mutable destination with <code>@ write</code>. A write-only slice supports writes and <code>len()</code>. An <code>@ once</code> callable binding is consumed by its first call.</p>
           <div class="code-block"><div class="code-header"><span>locality.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="locality">pure def forward&lt;mode L: locality&gt;(value: text @ L read) returns text @ L:
@@ -710,7 +725,7 @@ def main():
 def main():
     local bytes: slice&lt;u8&gt; @ global = label("Dahl")
     print(bytes.len()) # 4</code></pre></div>
-          <p>The compiler checks global locals at initialization and assignment, global parameters at named calls, and global results on each return path. A global result can outlive the ordinary borrowed arguments of the call. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/global-views.dahl">Run the example with local strings and a worker</a></p>
+          <p>The compiler checks global locals at initialization and assignment, global parameters at named calls, and global results on each return path. A global result can outlive the ordinary borrowed arguments of the call. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/global-views.dahl">Run the example with local strings and a worker</a></p>
           <h3 id="global-callables"><a href="#global-callables">Pass a callback with a lifetime guarantee</a></h3>
           <p>Put <code>@ global</code> on a text or shared-slice parameter or result inside a callable type. A local such as <code>reader = bytesOf</code> infers the qualifiers from the function. Indirect calls check the same lifetime guarantees as named calls.</p>
           <div class="code-block"><div class="code-header"><span>global-callables.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="global-callables" data-executable>pure def bytesOf(input: text @ global) returns slice&lt;u8&gt; @ global:
@@ -722,7 +737,7 @@ pure def measure(read: def(text @ global) returns slice&lt;u8&gt; @ global) retu
 def main():
     reader = bytesOf
     print(measure(reader)) # 4</code></pre></div>
-          <p>A callback can accept a broader set of argument values than its destination type requires or return a stronger lifetime guarantee. The destination type controls what callers can rely on. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/global-callables.dahl">Run the example with generics, records, and once-only callbacks</a></p>
+          <p>A callback can accept a broader set of argument values than its destination type requires or return a stronger lifetime guarantee. The destination type controls what callers can rely on. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/global-callables.dahl">Run the example with generics, records, and once-only callbacks</a></p>
           <h3 id="bulk-slices"><a href="#bulk-slices">Bulk slice operations</a></h3>
           <p>Use <code>par.scatterInto</code> for checked writes to distinct indexes, <code>par.segmentedScanInto</code> for prefixes within each segment, or <code>par.treeReduce</code> for fixed pairwise reduction. You supply the destination and any required scratch.</p>
           <p>A named, provably total scalar kernel can use <code>par.treeReduce(input, identity, combine)</code> with no scratch. Dahl uses a depth-first traversal with logarithmic stack depth and the same fixed pairing. Pass scratch explicitly if the kernel can trap or diverge.</p>
@@ -764,7 +779,7 @@ def main():
             print(total) # 32
         case result.err(error):
             return 1</code></pre></div>
-          <p>Use the corresponding ordered operation when a kernel contains a checked operation that could trap, an unproved loop, or an indirect call. For a serial tree reduction, pass scratch to preserve the defined call order. A build replacement or rewrite must preserve totality through every helper. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/parallel-total-kernels.dahl">Run the fusion, pool, and tree example</a></p>
+          <p>Use the corresponding ordered operation when a kernel contains a checked operation that could trap, an unproved loop, or an indirect call. For a serial tree reduction, pass scratch to preserve the defined call order. A build replacement or rewrite must preserve totality through every helper. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/parallel-total-kernels.dahl">Run the fusion, pool, and tree example</a></p>
           <h3 id="bounded-kernel-ranges"><a href="#bounded-kernel-ranges">Use a bounded range in a kernel</a></h3>
           <p>In a total kernel, an integer <code>for</code> range can use literals, named constants, or <code>comptime(...)</code> results for its bounds and step. The step defaults to <code>1</code> and must be nonzero. The same proof checks nested loops and operations in the body.</p>
           <div class="code-block"><div class="code-header"><span>bounded-kernel.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="bounded-kernel" data-executable>constant Stop: u32 = 4
@@ -786,9 +801,9 @@ def main():
             print(total) # 44
         case result.err(error):
             return 1</code></pre></div>
-          <p>Use an ordered operation for a range with runtime bounds or a <code>while</code> loop. <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/parallel-bounded-kernels.dahl">Run the nested-range and integer-limit example</a></p>
-          <p>Try the runnable examples for <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/comptime-aggregates.dahl">compile-time records and tuples</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/comptime-enums.dahl">compile-time enums and errors</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/comptime-floats.dahl">compile-time floating-point arithmetic</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/comptime-arrays.dahl">compile-time arrays</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/comptime-text.dahl">compile-time text</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/comptime-strings.dahl">compile-time strings</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/comptime-interpolation.dahl">compile-time interpolation</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/quotation.dahl">typed quotations</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/quoted-statements.dahl">quoted statements</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/statement-splices.dahl">statement splicing</a>, <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/write-mode.dahl">inferred modes</a>, and <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/examples/parallel-tree.dahl">fixed-tree reductions</a>.</p>
-          <p>The broader design still includes higher-order resumable callbacks, general borrowed payloads, unrestricted typed quotation, broader mode inference, and emission observers.</p>
+          <p>Use an ordered operation for a range with runtime bounds or a <code>while</code> loop. <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/parallel-bounded-kernels.dahl">Run the nested-range and integer-limit example</a></p>
+          <p>Try the runnable examples for <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/comptime-aggregates.dahl">compile-time records and tuples</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/comptime-enums.dahl">compile-time enums and errors</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/comptime-floats.dahl">compile-time floating-point arithmetic</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/comptime-arrays.dahl">compile-time arrays</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/comptime-text.dahl">compile-time text</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/comptime-strings.dahl">compile-time strings</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/comptime-interpolation.dahl">compile-time interpolation</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/quotation.dahl">typed quotations</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/quoted-statements.dahl">quoted statements</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/statement-splices.dahl">statement splicing</a>, <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/write-mode.dahl">inferred modes</a>, and <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/examples/parallel-tree.dahl">fixed-tree reductions</a>.</p>
+          <p>The broader design still includes higher-order resumable callbacks, general borrowed payloads, unrestricted typed quotation, broader mode inference, and declared build-tool inputs.</p>
         </section>
 
         <section class="doc-section" id="compiler">
@@ -810,14 +825,14 @@ def main():
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.55.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/dahl-language-spec-0.55.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.56.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/e5de1368c1e0e03a2e61c60888597e1401569b2d/dahl-language-spec-0.56.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
