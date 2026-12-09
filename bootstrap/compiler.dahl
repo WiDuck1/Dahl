@@ -387,7 +387,10 @@ constant workspaceOptimizationLane: i32 = 335
 constant buildObserverLane: i32 = 336
 constant artifactFormatTextLane: i32 = 337
 constant artifactPathTextLane: i32 = 338
-constant tableStride: i32 = 339
+constant buildInputBytesLane: i32 = 339
+constant buildInputDigestLane: i32 = 340
+constant buildInputTextValidLane: i32 = 341
+constant tableStride: i32 = 342
 constant callableTypePosition: i32 = -2
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
@@ -662,6 +665,12 @@ constant ctBuildOptimization: i32 = 83
 constant ctBuildOutput: i32 = 84
 constant ctBuildObserve: i32 = 85
 constant ctBuildArtifact: i32 = 86
+constant ctBuildInput: i32 = 87
+constant ctBuildInputRead: i32 = 88
+constant buildInputDeclare: i32 = 0
+constant buildInputReadBytes: i32 = 1
+constant buildInputReadText: i32 = 2
+constant buildInputReadDigest: i32 = 3
 constant artifactCountQuery: i32 = 0
 constant artifactFormatQuery: i32 = 1
 constant artifactPathQuery: i32 = 2
@@ -9808,12 +9817,15 @@ def ctTextMember(typ: i32, owned: bool) returns i32:
 def ctReadBuildMember(site: i32) returns i32:
     local operation = position() + 2
     local query = buildArtifactQuery(operation)
-    if query < 0 and not atWord(operation, "observe") and not atWord(operation, "check") and not atWord(operation, "replace") and not atWord(operation, "rewrite") and not atWord(operation, "workspace") and not atWord(operation, "output") and not atWord(operation, "optimization"):
+    local input = buildInputOperation(operation)
+    if query < 0 and input < 0 and not atWord(operation, "observe") and not atWord(operation, "check") and not atWord(operation, "replace") and not atWord(operation, "rewrite") and not atWord(operation, "workspace") and not atWord(operation, "output") and not atWord(operation, "optimization"):
         return 0
     if state(regionFamilyKey) != 0:
         fail("build hooks are unavailable in resumable handlers")
     if query >= 0:
         return ctReadBuildArtifact(site, query)
+    if input >= 0:
+        return ctReadBuildInput(site, input)
     if atWord(operation, "observe"):
         return ctReadBuildCallback(site, true)
     if atWord(operation, "replace"):
@@ -9877,6 +9889,32 @@ def ctReadBuildArtifact(site: i32, query: i32) returns i32:
     ctInstructionAt(ctBuildArtifact, query, result, site)
     return result
 
+def buildInputOperation(operation: i32) returns i32:
+    if atWord(operation, "input"):
+        return buildInputDeclare
+    if atWord(operation, "readBytes"):
+        return buildInputReadBytes
+    if atWord(operation, "readText"):
+        return buildInputReadText
+    if atWord(operation, "inputDigest"):
+        return buildInputReadDigest
+    return -1
+
+def ctReadBuildInput(site: i32, operation: i32) returns i32:
+    skip()
+    skip()
+    skip()
+    expect(40, "expected a build input path")
+    local path = readBuildPath()
+    expect(41, "expected end of the build input operation")
+    if operation == buildInputDeclare:
+        ctInstructionAt(ctBuildInput, path, state(moduleKey), site)
+        return tyUnit
+    ctInstructionAt(ctBuildInputRead, path, operation, site)
+    if operation == buildInputReadBytes:
+        return ctBytesType
+    return tyText
+
 def ctReadBuildReplacement(site: i32, rewrite: i32) returns i32:
     skip()
     skip()
@@ -9931,30 +9969,34 @@ def readBuildOutput(site: i32) returns i32:
         fail("build.output requires a quoted format")
     local format = buildOutputFormat(take())
     expect(44, "expected a build output path")
+    local path = readBuildPath()
+    expect(41, "expected end of build.output")
+    local row = ctInstruction(ctBuildOutput, path, format, site)
+    put(row, ctLiteralTypeLane, state(moduleKey))
+    return tyUnit
+
+def readBuildPath() returns i32:
     if current() != tkText:
-        fail("build.output requires a quoted relative path")
+        fail("build paths require a quoted relative path")
     local path = take()
     local start = cell(path, startLane) + 1
     local size = cell(path, lengthLane) - 2
     if size < 1 or size >= 260:
-        bootFail(start, "build output paths require 1 to 259 characters")
+        bootFail(start, "build paths require 1 to 259 characters")
     local mutable component = 0
     for index in (start, start + size):
         local byte = bootByte(index)
         if byte == 47:
             if component == 0 or bootByte(index - 1) == 46:
-                bootFail(index, "build output paths require nonempty components without leading or trailing dots")
+                bootFail(index, "build paths require nonempty components without leading or trailing dots")
             component = 0
         else:
             if not letter(byte) and not digit(byte) and byte != 45 and (byte != 46 or component == 0):
-                bootFail(index, "build output paths require relative names with letters, digits, underscores, hyphens, or internal dots")
+                bootFail(index, "build paths require relative names with letters, digits, underscores, hyphens, or internal dots")
             component = component + 1
     if component == 0 or bootByte(start + size - 1) == 46:
-        bootFail(start + size - 1, "build output paths require a filename without leading or trailing dots")
-    expect(41, "expected end of build.output")
-    local row = ctInstruction(ctBuildOutput, path, format, site)
-    put(row, ctLiteralTypeLane, state(moduleKey))
-    return tyUnit
+        bootFail(start + size - 1, "build paths require a filename without leading or trailing dots")
+    return path
 
 def workspaceIdentifier() returns i32:
     if current() != tkText:
@@ -10235,6 +10277,10 @@ def checkedBodyNodeType(fn: i32, row: i32, opcode: i32) returns i32:
         return tyI32
     if opcode == ctBuildArtifact:
         return cell(row, ctExtraLane)
+    if opcode == ctBuildInputRead:
+        if cell(row, ctExtraLane) == buildInputReadBytes:
+            return ctBytesType
+        return tyText
     if opcode == ctBinary:
         local op = cell(row, ctOperandLane)
         if op == tkEq or op == tkNe or op == 60 or op == 62 or op == tkLe or op == tkGe:
@@ -11820,6 +11866,15 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             registerBuildOutput(operand, extra, cell(pc, ctLiteralTypeLane), site)
             memory[stack] = 0
             stack = stack + 1
+        elseif op == ctBuildInput:
+            registerBuildInput(operand, extra, site)
+            memory[stack] = 0
+            stack = stack + 1
+        elseif op == ctBuildInputRead:
+            local (view, work) = readBuildInput(operand, extra, site)
+            fuel = ctSpend(fuel, work, site)
+            memory[stack] = view
+            stack = stack + 1
         elseif op == ctBuildOptimization:
             if state(buildPhaseKey) == 0:
                 bootFail(cell(site, startLane), "build.optimization requires a build block or registered validator or observer")
@@ -12276,6 +12331,60 @@ def registerBuildOutput(path: i32, format: i32, requester: i32, site: i32):
     if bootFile(28, cell(path, startLane) + 1, cell(path, lengthLane) - 2, format) != 0:
         bootFail(source, "build.output requires --output-root DIR")
 
+def registerBuildInput(path: i32, requester: i32, site: i32):
+    local source = cell(site, startLane)
+    if state(buildPhaseKey) != buildDiscover or requester != state(buildModuleKey):
+        bootFail(source, "build.input can register only in the selected root module's comptime build")
+    local bundleId = state(buildBundleKey)
+    if cell(bundleId, bundleManifestLane) == 0:
+        bootFail(source, "build.input requires an explicit bundle.toml")
+    local status = bootFile(32, cell(path, startLane) + 1, cell(path, lengthLane) - 2, cell(bundleId, bundlePathLane))
+    if status == -1:
+        bootFail(source, "build input was already declared")
+    if status == -2:
+        bootFail(source, "a workspace may declare at most 32 build inputs")
+
+def readBuildInput(path: i32, operation: i32, site: i32) returns (usize, i32):
+    if state(buildPhaseKey) != buildDiscover and state(buildPhaseKey) != buildValidate:
+        bootFail(cell(site, startLane), "build input reads require a build block or registered validator")
+    local source = cell(path, startLane)
+    local row = bootFile(33, source + 1, cell(path, lengthLane) - 2, 0)
+    if row == -1:
+        bootFail(source, "build input must be declared first in this workspace")
+    if row == -2:
+        bootFail(source, "could not open the declared build input as a regular file")
+    if row == -3:
+        bootFail(source, "declared build input resolves outside its bundle root")
+    if row == -4:
+        bootFail(source, "declared build input exceeds 16384 bytes")
+    if row < 0:
+        bootFail(source, "could not read the declared build input")
+    local mutable lane = buildInputBytesLane
+    local mutable field = 0
+    if operation == buildInputReadDigest:
+        lane = buildInputDigestLane
+        field = 1
+    local mutable view = cell(row, lane)
+    local mutable work = 0
+    if view == 0:
+        local size = bootFile(34, row, field, -1)
+        local start = state(ctTextBytesKey)
+        if size < 0 or size > ctTextLimit - start:
+            bootFail(source, "build input exceeds the compile-time text and byte budget")
+        for index in (0, size):
+            put(start + index, ctTextByteLane, bootFile(34, row, field, index))
+        set(ctTextBytesKey, start + size)
+        view = ctNewText(-1, 0, start, size)
+        put(row, lane, view)
+        work = size
+    if operation == buildInputReadText and cell(row, buildInputTextValidLane) == 0:
+        local length = ctIndex(ctDataRead(view))
+        if not ctUtf8Valid(view, length):
+            bootFail(source, "declared build input is not valid UTF-8 text")
+        put(row, buildInputTextValidLane, 1)
+        work = work + length
+    return (ctWord(view), work)
+
 def workspaceTarget(bundleId: i32, literal: i32) returns i32:
     local size = cell(literal, lengthLane) - 2
     local start = cell(literal, startLane) + 1
@@ -12381,6 +12490,8 @@ def ctEmitValue(value: usize, typ: i32) returns i32:
         local row = ctIndex(value)
         if row > ctDataLimit:
             fail("borrowed compile-time views cannot be embedded in a program")
+        if cell(row, ctTextOriginLane) < 0:
+            fail("build input views cannot be embedded directly in a program")
         return literalTextDescriptor(cell(row, ctTextOriginLane), cell(row, ctTextOffsetLane), ctIndex(ctGeneratedValue(row)), typ)
     if typeKind(typ) == kindEnum:
         local row = ctIndex(value)

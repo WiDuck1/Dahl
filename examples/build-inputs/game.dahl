@@ -1,0 +1,14 @@
+comptime def verifyProfile():
+    local profile = build.readText("config/profile.txt")
+    meta.require(profile == "arcade\n", "expected the arcade build profile")
+    local bytes = build.readBytes("config/profile.txt")
+    meta.require(bytes.len() == 7, "expected seven profile bytes")
+    local digest = build.inputDigest("config/profile.txt")
+    meta.require(digest.byteLen() == 64, "expected a SHA-256 digest")
+
+comptime build:
+    build.input("config/profile.txt")
+    build.check(verifyProfile)
+
+def main():
+    print("Build profile checked")

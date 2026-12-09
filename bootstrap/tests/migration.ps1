@@ -386,9 +386,9 @@ try {
     Write-Output 'Skipped junction tests because this process cannot create junctions'
 }
 foreach ($case in @(
-    @{ Path = '../escaped.ll'; Error = 'build output paths require relative names' }
-    @{ Path = 'C:/escaped.ll'; Error = 'build output paths require relative names' }
-    @{ Path = 'tools//escaped.ll'; Error = 'build output paths require nonempty components' }
+    @{ Path = '../escaped.ll'; Error = 'build paths require relative names' }
+    @{ Path = 'C:/escaped.ll'; Error = 'build paths require relative names' }
+    @{ Path = 'tools//escaped.ll'; Error = 'build paths require nonempty components' }
     @{ Path = 'missing/escaped.ll'; Error = 'could not resolve the build output directory' }
     @{ Path = 'GAME.LL'; Error = 'duplicate artifact destination' }
 )) {
@@ -527,6 +527,126 @@ comptime build:
 def main():
     pass
 '@ 'build.output can register only in the selected root module'
+
+$inputBundle = Join-Path $build 'build-inputs'
+Copy-Item -Recurse (Join-Path $root 'examples/build-inputs') $inputBundle
+$inputSource = Join-Path $inputBundle 'game.dahl'
+$inputCode = [IO.File]::ReadAllText($inputSource)
+$inputProfile = Join-Path $inputBundle 'config/profile.txt'
+$inputExe = Join-Path $build 'profile.exe'
+$inputArgs = @('build', $inputBundle, '--target', 'game', '-o', $inputExe)
+$savedInputTrace = $env:DAHL_BUILD_INPUT_TRACE
+$profileTrace = Join-Path $build 'profile-trace.txt'
+try {
+    $env:DAHL_BUILD_INPUT_TRACE = '1'
+    & $compilerPath @inputArgs 2> $profileTrace
+    if ($LASTEXITCODE -ne 0) {
+        throw "Declared profile failed. $(Get-Content -Raw -LiteralPath $profileTrace)"
+    }
+    $profileHash = (Get-FileHash -LiteralPath $inputProfile).Hash.ToLowerInvariant()
+    $traceLines = @(Get-Content -LiteralPath $profileTrace)
+    if ($traceLines.Count -ne 1 -or $traceLines[0] -cne "dahl build input: config/profile.txt sha256=$profileHash" -or
+        (Invoke-Checked $inputExe @()) -cne 'Build profile checked') {
+        throw 'Text, bytes, and digest queries should reuse one snapshot and report its SHA-256'
+    }
+} finally {
+    $env:DAHL_BUILD_INPUT_TRACE = $savedInputTrace
+}
+$previousProfileExe = (Get-FileHash -LiteralPath $inputExe).Hash
+$vectors = [System.Collections.Generic.List[string]]::new()
+$vectors.Add('comptime build:')
+$vectors.Add('    build.input("unused.txt")')
+foreach ($size in 0, 1, 3, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 1024, 16384) {
+    $relative = "config/vector-$size.bin"
+    $file = Join-Path $inputBundle $relative
+    $content = [byte[]]::new($size)
+    for ($index = 0; $index -lt $size; $index++) {
+        $content[$index] = ($index * 29 + 255) -band 255
+    }
+    [IO.File]::WriteAllBytes($file, $content)
+    $digest = (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
+    $vectors.Add("    build.input(`"$relative`")")
+    $vectors.Add("    meta.require(build.inputDigest(`"$relative`") == `"$digest`", `"SHA-256 vector $size`")")
+    $vectors.Add("    meta.require(build.readBytes(`"$relative`").len() == $size, `"snapshot size $size`")")
+    if ($size -gt 0) {
+        $last = $size - 1
+        $byte = $content[$last]
+        $vectors.Add(('    meta.require(build.readBytes("{0}")[{1}] == {2}u8, "snapshot byte {3}")' -f $relative, $last, $byte, $size))
+    }
+}
+[IO.File]::WriteAllBytes((Join-Path $inputBundle 'config/utf8.txt'), [byte[]](99, 97, 102, 195, 169))
+$vectors.Add('    build.input("config/utf8.txt")')
+$vectors.Add('    meta.require(build.readText("config/utf8.txt").scalarLen() == 4, "four UTF-8 scalars")')
+$vectors.Add('')
+$vectors.Add('def main():')
+$vectors.Add('    pass')
+[IO.File]::WriteAllLines($inputSource, $vectors)
+$null = Invoke-Checked $compilerPath @('build', $inputBundle, '--target', 'game', '--emit', 'llvm', '-o', (Join-Path $build 'profile-vectors.ll'))
+
+[IO.File]::WriteAllText($inputSource, ($inputCode -replace '(?m)^    build\.input[^\r\n]*\r?\n', ''))
+Reject-DeclaredOutput $inputArgs 'build input must be declared first in this workspace'
+[IO.File]::WriteAllText($inputSource, $inputCode.Replace('    build.check(verifyProfile)', "    build.input(`"config/PROFILE.txt`")`n    build.check(verifyProfile)"))
+Reject-DeclaredOutput $inputArgs 'build input was already declared'
+[IO.File]::WriteAllText($inputSource, $inputCode.Replace('config/profile.txt', '../profile.txt'))
+Reject-DeclaredOutput $inputArgs 'build paths require relative names'
+[IO.File]::WriteAllText($inputSource, $inputCode.Replace('config/profile.txt', 'config/missing.txt'))
+Reject-DeclaredOutput $inputArgs 'could not open the declared build input as a regular file'
+[IO.File]::WriteAllText($inputSource, $inputCode.Replace('config/profile.txt', 'config'))
+Reject-DeclaredOutput $inputArgs 'could not open the declared build input as a regular file'
+[IO.File]::WriteAllText($inputSource, $inputCode.Replace('build.check(verifyProfile)', 'build.observe(verifyProfile)'))
+Reject-DeclaredOutput $inputArgs 'build input reads require a build block or registered validator'
+[IO.File]::WriteAllText($inputSource, $inputCode)
+$initialProfile = [IO.File]::ReadAllBytes($inputProfile)
+[IO.File]::WriteAllBytes($inputProfile, [byte[]](255, 0))
+Reject-DeclaredOutput $inputArgs 'declared build input is not valid UTF-8 text'
+[IO.File]::WriteAllBytes($inputProfile, [byte[]]::new(16385))
+Reject-DeclaredOutput $inputArgs 'declared build input exceeds 16384 bytes'
+[IO.File]::WriteAllBytes($inputProfile, $initialProfile)
+$heldInput = [IO.File]::Open($inputProfile, 'Open', 'Write', 'ReadWrite')
+try {
+    Reject-DeclaredOutput $inputArgs 'could not open the declared build input as a regular file'
+} finally {
+    $heldInput.Dispose()
+}
+if ($junctionsAvailable) {
+    $outsideInputs = (New-Item -ItemType Directory -Path (Join-Path $build 'outside-inputs') -Force).FullName
+    Copy-Item -LiteralPath $inputProfile -Destination $outsideInputs
+    $null = New-Item -ItemType Junction -Path (Join-Path $inputBundle 'outside') -Target $outsideInputs
+    $null = New-Item -ItemType Junction -Path (Join-Path $inputBundle 'inside') -Target (Split-Path $inputProfile)
+    [IO.File]::WriteAllText($inputSource, $inputCode.Replace('config/profile.txt', 'outside/profile.txt'))
+    Reject-DeclaredOutput $inputArgs 'declared build input resolves outside its bundle root'
+    [IO.File]::WriteAllText($inputSource, $inputCode.Replace('config/profile.txt', 'inside/profile.txt'))
+    $null = Invoke-Checked $compilerPath @('build', $inputBundle, '--target', 'game', '--emit', 'llvm', '-o', (Join-Path $build 'profile-inside.ll'))
+}
+
+$inputManifest = Join-Path $inputBundle 'bundle.toml'
+[IO.File]::AppendAllText($inputManifest, "`npreview = `"preview.dahl`"`n")
+[IO.File]::WriteAllText($inputSource, $inputCode.Replace('    build.check(verifyProfile)', "    build.check(verifyProfile)`n    build.workspace(`"preview`", `"preview`")"))
+$previewInput = Join-Path $inputBundle 'preview.dahl'
+$previewInputCode = @'
+comptime build:
+    meta.require(build.readBytes("config/profile.txt").len() == 7, "preview profile size")
+
+def main():
+    pass
+'@
+[IO.File]::WriteAllText($previewInput, $previewInputCode)
+Reject-DeclaredOutput $inputArgs 'build input must be declared first in this workspace'
+if ((Get-Content -Raw -LiteralPath $workspaceDiagnostic) -notmatch '\[workspace preview\]' -or
+    (Get-FileHash -LiteralPath $inputExe).Hash -ne $previousProfileExe) {
+    throw 'A child must declare its own inputs and a failed child must preserve the previous output'
+}
+[IO.File]::WriteAllText($previewInput, $previewInputCode.Replace('comptime build:', "comptime build:`n    build.input(`"config/profile.txt`")"))
+$null = Invoke-Checked $compilerPath $inputArgs
+Write-Output 'Verified declared build input snapshots, SHA-256 vectors, phase checks, and workspace isolation'
+
+Reject 'build-input-without-bundle' @'
+comptime build:
+    build.input("config.txt")
+
+def main():
+    pass
+'@ 'build.input requires an explicit bundle.toml'
 
 $treeIR = Join-Path $build 'stack-tree.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-tree']), '--emit', 'llvm', '-o', $treeIR)

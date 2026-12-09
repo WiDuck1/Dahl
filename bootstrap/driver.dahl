@@ -90,7 +90,17 @@ constant observedChildren: usize = 280
 constant nextObservedChild: usize = 288
 constant observationRows: usize = 296
 constant observationCount: usize = 304
-constant stateSize: usize = 312
+constant buildInputs: usize = 312
+constant buildInputCount: usize = 320
+constant stateSize: usize = 328
+constant inputName: usize = 0
+constant inputBundleRoot: usize = 8
+constant inputBytes: usize = 16
+constant inputSize: usize = 24
+constant inputDigest: usize = 32
+constant inputStride: usize = 96
+constant inputLimit: usize = 32
+constant inputSizeLimit: usize = 16384
 constant artifactSelection: usize = 0
 constant artifactMode: usize = 8
 constant artifactDestination: usize = 16
@@ -204,6 +214,7 @@ def cleanup():
     if name != nil() and rawByte(name) != 0u8:
         local deleted = DeleteFileA(name)
     cleanupBatch(context)
+    releaseBuildInputs(context)
     local mutable child = ptr(context, observedChildren)
     while child != nil():
         local following = ptr(child, nextObservedChild)
@@ -520,22 +531,30 @@ def resolvedPath(name: pointer, buffer: pointer, required: bool) returns usize:
         if required:
             fatal("could not resolve the build output directory or destination")
         return size
-    local finalPath = rawStack(264)
-    local finalSize = rawUsize(GetFinalPathNameByHandleA(file, finalPath, 264u32, 0u32))
+    local finalSize = resolvedHandlePath(file, buffer)
     local closed = CloseHandle(file)
-    if finalSize >= 264:
+    if finalSize < 0:
         fatal("resolved source path is too long")
-    if finalSize < 4 or memcmp(finalPath, z("\\\\?\\"), 4) != 0:
+    if finalSize == 0:
         if required:
             fatal("could not resolve the build output directory or destination")
         return size
+    return rawUsize(finalSize)
+
+def resolvedHandlePath(file: pointer, buffer: pointer) returns i32:
+    local finalPath = rawStack(264)
+    local finalSize = rawUsize(GetFinalPathNameByHandleA(file, finalPath, 264u32, 0u32))
+    if finalSize >= 264:
+        return -1
+    if finalSize < 4 or memcmp(finalPath, z("\\\\?\\"), 4) != 0:
+        return 0
     if finalSize >= 8 and memcmp(at(finalPath, 4), z("UNC\\"), 4) == 0:
         rawStore(buffer, 92u8)
         rawStore(at(buffer, 1), 92u8)
         local unc = memcpy(at(buffer, 2), at(finalPath, 8), finalSize - 7)
-        return finalSize - 6
+        return rawI32(finalSize - 6)
     local copied = memcpy(buffer, at(finalPath, 4), finalSize - 3)
-    return finalSize - 4
+    return rawI32(finalSize - 4)
 
 def intern(name: pointer) returns i32:
     local context = state()
@@ -762,6 +781,12 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         return rawI32(number(context, observationCount))
     if operation == 31:
         return observedArtifactField(context, a, b, c)
+    if operation == 32:
+        return registerInput(context, a, b, c)
+    if operation == 33:
+        return snapshotInput(context, a, b)
+    if operation == 34:
+        return buildInputField(context, a, b, c)
     fatal("unknown filesystem primitive")
     return -1
 
@@ -849,6 +874,7 @@ def checkWorkspace(sourceId: i32, nameStart: i32, options: i32) returns i32:
     return 0
 
 def releaseWorkspace(child: pointer):
+    releaseBuildInputs(child)
     release(ptr(child, sourcePtr))
     release(ptr(child, scratchPtr))
     release(ptr(child, paths))
@@ -1217,6 +1243,238 @@ def observedArtifactField(context: pointer, index: i32, field: i32, offset: i32)
     if offset < 0 or offset >= size:
         fatal("invalid build artifact text offset")
     return rawI32(rawByte(at(value, rawUsize(offset))))
+
+def buildInputRow(context: pointer, index: usize) returns pointer:
+    return at(ptr(context, buildInputs), index * inputStride)
+
+def releaseBuildInputs(context: pointer):
+    for index in (0usize, number(context, buildInputCount)):
+        local row = buildInputRow(context, index)
+        release(ptr(row, inputName))
+        release(ptr(row, inputBytes))
+    release(ptr(context, buildInputs))
+
+def findBuildInput(context: pointer, name: pointer, size: usize, folded: bool) returns i32:
+    for index in (0usize, number(context, buildInputCount)):
+        local registered = ptr(buildInputRow(context, index), inputName)
+        if length(registered) == size:
+            if folded and sameBytesFolded(registered, name, size):
+                return rawI32(index)
+            if not folded and memcmp(registered, name, size) == 0:
+                return rawI32(index)
+    return -1
+
+def registerInput(context: pointer, start: i32, size: i32, bundleRoot: i32) returns i32:
+    if not validSpan(start, size) or size < 1:
+        fatal("invalid declared build input path")
+    local name = at(ptr(context, sourcePtr), rawUsize(start))
+    if findBuildInput(context, name, rawUsize(size), true) >= 0:
+        return -1
+    local count = number(context, buildInputCount)
+    if count >= inputLimit:
+        return -2
+    if ptr(context, buildInputs) == nil():
+        setPtr(context, buildInputs, allocate(inputLimit * inputStride))
+    local row = buildInputRow(context, count)
+    local saved = allocate(rawUsize(size) + 1)
+    local copied = memcpy(saved, name, rawUsize(size))
+    setPtr(row, inputName, saved)
+    setNumber(row, inputBundleRoot, rawUsize(bundleRoot))
+    setNumber(context, buildInputCount, count + 1)
+    return 0
+
+def snapshotInput(context: pointer, start: i32, size: i32) returns i32:
+    if not validSpan(start, size) or size < 1:
+        fatal("invalid build input lookup")
+    local name = at(ptr(context, sourcePtr), rawUsize(start))
+    local index = findBuildInput(context, name, rawUsize(size), false)
+    if index < 0:
+        return -1
+    local row = buildInputRow(context, rawUsize(index))
+    if ptr(row, inputBytes) == nil():
+        local status = captureBuildInput(row)
+        if status != 0:
+            return status
+    return index
+
+def captureBuildInput(row: pointer) returns i32:
+    local root = path(rawI32(number(row, inputBundleRoot)))
+    local rootSize = length(root)
+    local relative = ptr(row, inputName)
+    local relativeSize = length(relative)
+    if rootSize + relativeSize + 1 >= maxPath:
+        return -2
+    local name = rawStack(260)
+    local copied = memcpy(name, root, rootSize)
+    local mutable start = rootSize
+    if rawByte(at(root, rootSize - 1)) != 92u8:
+        rawStore(at(name, start), 92u8)
+        start = start + 1
+    local suffix = memcpy(at(name, start), relative, relativeSize + 1)
+    # Resolve and read through the same handle. Hold a read-only share while making the snapshot.
+    local file = CreateFileA(name, 2147483648u32, 1u32, nil(), 3u32, 128u32, nil())
+    if file == invalidHandle():
+        return -2
+    local status = captureOpenBuildInput(file, name, start, row)
+    local closed = CloseHandle(file)
+    if status != 0:
+        return status
+    local trace = rawStack(8)
+    if GetEnvironmentVariableA(z("DAHL_BUILD_INPUT_TRACE"), trace, 8u32) == 1u32 and rawByte(trace) == 49u8:
+        local errors = GetStdHandle(4294967284u32)
+        workspaceDiagnostic(errors)
+        message(errors, "dahl build input: ")
+        local shown = send(errors, relative, relativeSize)
+        message(errors, " sha256=")
+        local printed = send(errors, at(row, inputDigest), 64)
+        message(errors, "\n")
+    return 0
+
+def captureOpenBuildInput(file: pointer, requested: pointer, rootSize: usize, row: pointer) returns i32:
+    local resolved = rawStack(260)
+    local resolvedSize = resolvedHandlePath(file, resolved)
+    if resolvedSize <= 0:
+        return -2
+    if rawUsize(resolvedSize) <= rootSize or memcmp(resolved, requested, rootSize) != 0:
+        return -3
+    local measure = rawStack(8)
+    if GetFileSizeEx(file, measure) == 0:
+        return -5
+    local size = rawSize(measure)
+    if size > inputSizeLimit:
+        return -4
+    local bytes = allocate(size + 1)
+    local received = rawStack(4)
+    local mutable cursor = 0usize
+    while cursor < size:
+        if ReadFile(file, at(bytes, cursor), rawU32(size - cursor), received, nil()) == 0 or rawWord(received) == 0u32:
+            release(bytes)
+            return -5
+        cursor = cursor + rawUsize(rawWord(received))
+    hashBuildInput(bytes, size, at(row, inputDigest))
+    setNumber(row, inputSize, size)
+    setPtr(row, inputBytes, bytes)
+    return 0
+
+def buildInputField(context: pointer, index: i32, field: i32, offset: i32) returns i32:
+    if index < 0 or rawUsize(index) >= number(context, buildInputCount):
+        fatal("invalid build input snapshot index")
+    local row = buildInputRow(context, rawUsize(index))
+    local mutable value = ptr(row, inputBytes)
+    local mutable size = rawI32(number(row, inputSize))
+    if field == 1:
+        value = at(row, inputDigest)
+        size = 64
+    if offset == -1:
+        return size
+    if offset < 0 or offset >= size:
+        fatal("invalid build input byte offset")
+    return rawI32(rawByte(at(value, rawUsize(offset))))
+
+pure def shaWord(words: pointer, index: usize) returns usize:
+    return rawUsize(rawWord(at(words, index * 4)))
+
+pure def storeShaWord(words: pointer, index: usize, value: usize):
+    rawStore(at(words, index * 4), rawU32(rawAnd(value, 4294967295usize)))
+
+pure def shaXor(left: usize, right: usize) returns usize:
+    return left + right - rawAnd(left, right) * 2
+
+pure def shaRotate(word: usize, distance: usize) returns usize:
+    return rawShiftRight(word, distance) + rawAnd(rawShiftLeft(word, 32 - distance), 4294967295usize)
+
+def loadShaWords(table: pointer, digits: text):
+    for index in (0usize, digits.byteLen() / 8):
+        local mutable word = 0usize
+        for place in (0usize, 8usize):
+            local byte = rawUsize(rawByte(at(z(digits), index * 8 + place)))
+            local mutable value = byte - 48
+            if byte >= 97:
+                value = byte - 87
+            word = word * 16 + value
+        storeShaWord(table, index, word)
+
+def extendShaSchedule(schedule: pointer, block: pointer):
+    for index in (0usize, 16usize):
+        local mutable word = 0usize
+        for byte in (0usize, 4usize):
+            word = word * 256 + rawUsize(rawByte(at(block, index * 4 + byte)))
+        storeShaWord(schedule, index, word)
+    for index in (16usize, 64usize):
+        local earlier = shaWord(schedule, index - 15)
+        local later = shaWord(schedule, index - 2)
+        local first = shaXor(shaXor(shaRotate(earlier, 7), shaRotate(earlier, 18)), rawShiftRight(earlier, 3))
+        local second = shaXor(shaXor(shaRotate(later, 17), shaRotate(later, 19)), rawShiftRight(later, 10))
+        storeShaWord(schedule, index, shaWord(schedule, index - 16) + first + shaWord(schedule, index - 7) + second)
+
+def compressShaBlock(hash: pointer, rounds: pointer, block: pointer):
+    local schedule = rawStack(256)
+    extendShaSchedule(schedule, block)
+    local mutable a = shaWord(hash, 0)
+    local mutable b = shaWord(hash, 1)
+    local mutable c = shaWord(hash, 2)
+    local mutable d = shaWord(hash, 3)
+    local mutable e = shaWord(hash, 4)
+    local mutable f = shaWord(hash, 5)
+    local mutable g = shaWord(hash, 6)
+    local mutable h = shaWord(hash, 7)
+    for index in (0usize, 64usize):
+        local sumE = shaXor(shaXor(shaRotate(e, 6), shaRotate(e, 11)), shaRotate(e, 25))
+        local choose = shaXor(rawAnd(e, f), rawAnd(4294967295usize - e, g))
+        local first = h + sumE + choose + shaWord(rounds, index) + shaWord(schedule, index)
+        local sumA = shaXor(shaXor(shaRotate(a, 2), shaRotate(a, 13)), shaRotate(a, 22))
+        local majority = shaXor(shaXor(rawAnd(a, b), rawAnd(a, c)), rawAnd(b, c))
+        h = g
+        g = f
+        f = e
+        e = rawAnd(d + first, 4294967295usize)
+        d = c
+        c = b
+        b = a
+        a = rawAnd(first + sumA + majority, 4294967295usize)
+    storeShaWord(hash, 0, shaWord(hash, 0) + a)
+    storeShaWord(hash, 1, shaWord(hash, 1) + b)
+    storeShaWord(hash, 2, shaWord(hash, 2) + c)
+    storeShaWord(hash, 3, shaWord(hash, 3) + d)
+    storeShaWord(hash, 4, shaWord(hash, 4) + e)
+    storeShaWord(hash, 5, shaWord(hash, 5) + f)
+    storeShaWord(hash, 6, shaWord(hash, 6) + g)
+    storeShaWord(hash, 7, shaWord(hash, 7) + h)
+
+def hashBuildInput(bytes: pointer, size: usize, digest: pointer):
+    local hash = rawStack(32)
+    local rounds = rawStack(256)
+    # SHA-256 initial words and round constants, in groups of eight words.
+    loadShaWords(hash, "6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19")
+    loadShaWords(at(rounds, 0), "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5")
+    loadShaWords(at(rounds, 32), "d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174")
+    loadShaWords(at(rounds, 64), "e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da")
+    loadShaWords(at(rounds, 96), "983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca635114292967")
+    loadShaWords(at(rounds, 128), "27b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85")
+    loadShaWords(at(rounds, 160), "a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa070")
+    loadShaWords(at(rounds, 192), "19a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3")
+    loadShaWords(at(rounds, 224), "748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2")
+    local mutable offset = 0usize
+    while size - offset >= 64:
+        compressShaBlock(hash, rounds, at(bytes, offset))
+        offset = offset + 64
+    local final = rawStack(128)
+    local zeroed = memset(final, 0, 128)
+    local copied = memcpy(final, at(bytes, offset), size - offset)
+    rawStore(at(final, size - offset), 128u8)
+    local mutable padding = 64usize
+    if size - offset >= 56:
+        padding = 128
+    for index in (0usize, 8usize):
+        rawStore(at(final, padding - 1 - index), rawU8(rawAnd(rawShiftRight(size * 8, index * 8), 255usize)))
+    compressShaBlock(hash, rounds, final)
+    if padding == 128:
+        compressShaBlock(hash, rounds, at(final, 64))
+    local hex = z("0123456789abcdef")
+    for index in (0usize, 8usize):
+        local word = shaWord(hash, index)
+        for digit in (0usize, 8usize):
+            rawStore(at(digest, index * 8 + digit), rawByte(at(hex, rawAnd(rawShiftRight(word, (7 - digit) * 4), 15usize))))
 
 def tempNextTo(dest: pointer, slot: usize) returns pointer:
     local absolute = rawStack(260)

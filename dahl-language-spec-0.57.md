@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.56**
+**Draft specification 0.57**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.56 draft
+## 11. Advanced language features in the 0.57 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -998,6 +998,30 @@ dahl build examples/build-workspaces --target game --opt 3 --artifact . native g
 ```
 
 The driver checks the workspace tree once and rejects duplicate destinations using Windows path resolution and filename comparison. Each destination's parent directory must exist. The driver stages each output and backs up existing files before publishing any artifact. A validation or staging failure preserves the previous outputs. If publication fails, the driver restores replaced files and removes new files from that batch. If the filesystem blocks rollback, Dahl reports the affected file and leaves any backup available. Publication is atomic per file. The rollback covers failures handled by the compiler process. Native batch staging operates without the per-file build caches.
+
+#### Declare workspace inputs
+
+Use `build.input("relative/path")` in the selected root module's `comptime build` block to grant reads of a file in its explicit bundle. Each workspace declares its own inputs, up to 32 files. A child uses its own declarations. Paths are plain quoted literals with forward slashes and nonempty components containing ASCII letters, digits, underscores, hyphens, or internal dots. A component cannot begin or end with a dot. Windows case variants of an existing declaration are duplicates. Queries use the exact spelling in the declaration.
+
+```dahl
+comptime def verifyProfile():
+    local profile = build.readText("config/profile.txt")
+    meta.require(profile == "arcade\n", "expected the arcade build profile")
+
+comptime build:
+    build.input("config/profile.txt")
+    build.check(verifyProfile)
+```
+
+After the declaration has run, the build block and registered validators can query the file, including through compile-time helpers. The first query opens the file and checks that the resolved path stays inside its bundle root. Dahl reads the file through that same handle and holds read-only sharing while it captures an immutable snapshot. Each snapshot contains at most 16,384 bytes. All queries for the file in that workspace use the same snapshot for the rest of the build. An unused declaration leaves the file unopened.
+
+- `build.readBytes(path)` returns the snapshot as `slice<u8>`.
+- `build.readText(path)` validates UTF-8 and returns `text` with the original bytes, including line endings.
+- `build.inputDigest(path)` returns the lowercase SHA-256 digest of the snapshot as 64 ASCII characters of `text`.
+
+The usual compile-time evaluator text and byte budget applies. Build input views are compile-time values. A failed read or validator fails the build and preserves previous artifacts. Each new invocation captures fresh snapshots.
+
+Set `DAHL_BUILD_INPUT_TRACE=1` to print each consumed relative path and its digest to stderr in first-read order, with a workspace prefix for child inputs. The [build-input example](examples/build-inputs) queries all three views of one snapshot.
 
 #### Declare workspace outputs
 
