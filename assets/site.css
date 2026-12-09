@@ -119,11 +119,14 @@ code { font-family: var(--mono); font-size: .91em; }
 .doc-masthead p { max-width: 46rem; margin: 13px auto 0; font-size: clamp(1rem, 1.8vw, 1.16rem); text-wrap: balance; }
 .doc-layout { display: grid; grid-template-columns: minmax(190px, 240px) minmax(0, 1fr); gap: clamp(22px, 6vw, 76px); padding-block: 29px 77px; }
 .doc-sidebar { align-self: start; position: sticky; top: 91px; max-height: calc(100dvh - 108px); overflow-y: auto; padding: 5px 2px; scrollbar-width: thin; }
-.doc-sidebar details > summary { display: none; }
+.doc-sidebar #chapter-menu > summary { display: none; }
 .doc-index { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.doc-index a, .search-results a { display: block; border-radius: 8px; color: var(--muted); padding: 7px 10px; font-size: .9rem; line-height: 1.35; text-decoration: none; }
-.doc-index a:hover, .doc-index a[aria-current="location"], .search-results a:hover { color: #1d5741; background: #e8f0e5; }
-.doc-index a[aria-current="location"] { font-weight: 700; }
+.doc-index a, .search-results a { display: block; text-decoration: none; }
+.doc-index a, .chapter-group > summary, .search-results a { border-radius: 8px; color: var(--muted); padding: 7px 10px; font-size: .9rem; line-height: 1.35; }
+.doc-index a:hover, .chapter-group > summary:hover, .doc-index [aria-current="location"], .search-results a:hover { color: #1d5741; background: #e8f0e5; }
+.doc-index [aria-current="location"] { font-weight: 700; }
+.chapter-group > summary { cursor: pointer; }
+.doc-subindex { margin: 2px 0 4px 18px; padding-left: 6px; border-left: 1px solid var(--line); list-style: none; }
 .doc-search { margin-bottom: 12px; }
 .doc-search input { width: 100%; min-height: 40px; border: 1px solid #cbd8cd; border-radius: 10px; background: var(--paper); color: var(--ink); padding: 6px 10px; font-size: .88rem; }
 .doc-search input:focus { outline: none; border-color: #727a77; }
@@ -191,9 +194,9 @@ code { font-family: var(--mono); font-size: .91em; }
   .doc-masthead h1 { font-size: clamp(2.55rem, 13vw, 3.45rem); }
   .doc-layout { padding-top: 18px; gap: 26px; }
   .doc-sidebar { position: static; max-height: none; padding: 10px 14px; border: 1px solid var(--line); border-radius: 13px; background: #f2f5ee; }
-  .doc-sidebar details > summary { display: list-item; cursor: pointer; font-weight: 690; }
+  .doc-sidebar #chapter-menu > summary { display: list-item; cursor: pointer; font-weight: 690; }
   .doc-nav-content { margin-top: 9px; }
-  .doc-index a, .search-results a { padding: 6px 9px; }
+  .doc-index a, .chapter-group > summary, .search-results a { padding: 6px 9px; }
   .table-wrap { border-radius: 11px; }
 }
 

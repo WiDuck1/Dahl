@@ -80,10 +80,21 @@ if (search) {
   const input = search.querySelector("#doc-query");
   const results = search.querySelector("#doc-results");
   const searchStatus = search.querySelector("#search-status");
-  const chapters = [...document.querySelectorAll(".doc-index a")];
   const menu = document.querySelector("#chapter-menu");
+  const sidebar = menu.closest(".doc-sidebar");
+  const advanced = menu.querySelector("#advanced-chapters");
+  const advancedSummary = advanced.querySelector("summary");
+  const chapters = [...menu.querySelectorAll(".doc-index a, #advanced-chapters > summary")].map((entry) => ({
+    entry,
+    target: document.getElementById(entry === advancedSummary ? "advanced-features" : entry.hash.slice(1)),
+    advanced: advanced.contains(entry)
+  }));
   const narrow = window.matchMedia("(max-width: 680px)");
   const articles = [];
+  let current = chapters[0];
+  let marked = menu.querySelector("[aria-current]");
+  let anchorY = null;
+  let scrollFrame = 0;
 
   for (const section of document.querySelectorAll(".doc-section")) {
     const chapter = section.querySelector("h2").textContent;
@@ -98,11 +109,61 @@ if (search) {
   }
 
   function markChapter() {
-    const section = document.getElementById(location.hash.slice(1))?.closest(".doc-section");
-    const active = section ? "#" + section.id : chapters[0].hash;
-    for (const entry of chapters) {
-      if (entry.hash === active) entry.setAttribute("aria-current", "location");
-      else entry.removeAttribute("aria-current");
+    const entry = current.advanced && !advanced.open ? advancedSummary : current.entry;
+    if (marked === entry) return;
+    marked?.removeAttribute("aria-current");
+    entry.setAttribute("aria-current", "location");
+    marked = entry;
+
+    if (!narrow.matches && !search.contains(document.activeElement) && results.hidden) {
+      const item = entry.getBoundingClientRect();
+      const bounds = sidebar.getBoundingClientRect();
+      if (item.top < bounds.top) sidebar.scrollTop += item.top - bounds.top;
+      else if (item.bottom > bounds.bottom) sidebar.scrollTop += item.bottom - bounds.bottom;
+    }
+  }
+
+  function selectChapter(chapter) {
+    if (chapter.advanced && !current.advanced) advanced.open = true;
+    current = chapter;
+    markChapter();
+  }
+
+  function updateReadingPosition() {
+    scrollFrame = 0;
+    if (anchorY === window.scrollY) return;
+    anchorY = null;
+
+    const root = document.documentElement;
+    if (window.scrollY > 0 && window.scrollY + window.innerHeight >= root.scrollHeight - 1) {
+      selectChapter(chapters.at(-1));
+      return;
+    }
+
+    const readingLine = (parseFloat(getComputedStyle(root).scrollPaddingTop) || 0) + 8;
+    let chapter = chapters[0];
+    for (const candidate of chapters) {
+      if (candidate.target.getBoundingClientRect().top > readingLine) break;
+      chapter = candidate;
+    }
+    selectChapter(chapter);
+  }
+
+  function queueReadingPosition() {
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(updateReadingPosition);
+  }
+
+  function markLocation() {
+    const target = document.getElementById(location.hash.slice(1));
+    const chapter = target && chapters.findLast(({ target: heading }) =>
+      heading === target || (heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)
+    );
+    anchorY = chapter ? window.scrollY : null;
+    if (chapter) {
+      if (chapter.advanced && chapter.entry !== advancedSummary) advanced.open = true;
+      selectChapter(chapter);
+    } else {
+      queueReadingPosition();
     }
   }
 
@@ -172,8 +233,15 @@ if (search) {
     const heading = section.matches("h3") ? section : section.querySelector("h2");
     heading.setAttribute("tabindex", "-1");
     heading.focus({ preventScroll: true });
-    markChapter();
+    markLocation();
   });
-  window.addEventListener("hashchange", markChapter);
-  markChapter();
+  advanced.addEventListener("toggle", markChapter);
+  window.addEventListener("scroll", queueReadingPosition, { passive: true });
+  window.addEventListener("resize", () => {
+    anchorY = null;
+    queueReadingPosition();
+  });
+  window.addEventListener("hashchange", markLocation);
+  window.addEventListener("pageshow", markLocation);
+  markLocation();
 }
