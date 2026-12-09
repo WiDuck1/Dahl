@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.63**
+**Draft specification 0.64**
 
 ## 1. Purpose and scope
 
@@ -23,8 +23,8 @@ The current native compiler targets Windows x64. This draft covers local bundles
 - Keywords are lowercase, such as `def`, `with`, and `await`. Built-in names and example identifiers use lower camel case, such as `array`, `tryFilled`, `mutableSlice`, and `healthAfterHit`. For multiword names, the first word starts with a lowercase letter and each later word starts with a capital. User-defined identifiers follow the identifier rules above.
 - A block header ends with `:`. The next line with code must be indented further than the header. Sibling lines in a block start at the same indentation level, and top-level declarations start at the left margin. Dedenting must return to an existing enclosing level, and the compiler closes any open blocks at the end of the file. Indent with spaces. The examples use four spaces per level. An unexpected indent, an unmatched dedent, or a tab in indentation is a compile error. Use `pass` for a statement block that intentionally does nothing.
 - `name = value` introduces a mutable local when no local binding of that name is visible. The compiler infers its type and scopes it to the current block. The initializer is checked before the binding becomes visible.
-- If a local binding is visible, `name = value` assigns to that binding. It must be mutable, and the new value must have its type. This also reinitializes a mutable binding after a move. Assignment never writes a module declaration.
-- `local name = value` explicitly introduces an immutable binding. `local mutable name = value` explicitly introduces a mutable one. Either form can shadow an outer binding or specify a type, as in `local mutable speed: f32 = 4.0`. Every binding starts with a value. Tuple patterns retain the explicit `local` forms.
+- If a local binding is visible, `name = value` assigns to the nearest one. It must be mutable, and the new value must have its type. This also reinitializes a mutable binding after a move. Assignment never writes a module declaration.
+- `const name = value` introduces an immutable local. Its initializer can run at runtime, and the declaration may shadow an outer binding. The compiler rejects a second declaration of the same name in the same block. Use a different name to introduce a separate mutable local in a nested block. Both declarations require an initializer and accept a type annotation, as in `const limit: i32 = 10` or `speed: f32 = 4.0`. A typed mutable declaration requires a fresh name.
 - In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` requires a `unit` result. Falling through the function body is allowed for `unit` functions and the executable entry point (§3). An expression of type `unit` can be a statement on its own.
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
 - `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
@@ -200,7 +200,7 @@ import math.horizontal
 import scenery.wind as weather
 
 def main():
-    local wind: vec2 = horizontal(weather.speed())
+    const wind: vec2 = horizontal(weather.speed())
     if wind.x <= 0.0:
         return 1
 
@@ -233,7 +233,7 @@ Libraries expose resolved function types and effective effect sets through their
 
 Thread and task handles have compiler-inferred types. A handle is tied to the group that created it and can be used once to collect its result.
 
-Generic parameters follow the declared name in angle brackets. `def identity<itemType>(value: itemType) returns itemType:` introduces a type parameter. A constraint such as `itemType: copy` requires an implicitly copyable type. A call infers type arguments from its arguments and expected result type when those determine a unique answer. For example, `local mask: array<u8> = ...` gives the element type explicitly. Generic operations must be valid under the declared constraints.
+Generic parameters follow the declared name in angle brackets. `def identity<itemType>(value: itemType) returns itemType:` introduces a type parameter. A constraint such as `itemType: copy` requires an implicitly copyable type. A call infers type arguments from its arguments and expected result type when those determine a unique answer. For example, `const mask: array<u8> = ...` gives the element type explicitly. Generic operations must be valid under the declared constraints.
 
 ### Tuples
 
@@ -241,14 +241,14 @@ Tuples have one to eight ordered elements. Two tuple types are identical when th
 
 Use a numeric projection such as `pair.0` or `pair.1` to select a position. The position must exist in the tuple type and is checked at compile time. A mutable tuple binding or an exclusive reference to a tuple permits an element assignment. Borrowing a position follows the ordinary rules for fields, including conservative overlap between positions of the same binding.
 
-`local (left, right) = pair` destructures a tuple into local bindings in positional order. The pattern must bind one name for each element, and `local mutable` makes the bindings writable. To destructure a named move-only tuple, write `local (left, right) = move pair`. Individual move-only elements can be borrowed, and moves use a whole binding or a destructuring pattern.
+`const (left, right) = pair` destructures a tuple into immutable locals in positional order. Write `(left, right) = pair` to declare mutable locals. Every name in a mutable pattern must be new in the visible scope. The pattern must bind one name for each element. To destructure a named move-only tuple, write `const (left, right) = move pair`. Individual move-only elements can be borrowed, and moves use a whole binding or a destructuring pattern.
 
 ```dahl
 pure def spawnPoint(x: f32, y: f32) returns (f32, f32):
     return (x, y)
 
 pure def spawnHeight() returns f32:
-    local (x, y) = spawnPoint(2.0, 5.0)
+    const (x, y) = spawnPoint(2.0, 5.0)
     return y
 ```
 
@@ -364,8 +364,8 @@ At the outermost level of a field, a colon introduces the format. A numeric anno
 
 ```dahl
 def showValue():
-    local number = 3.14159: f64
-    local message = f"Value: {number:.2f}"
+    const number = 3.14159: f64
+    const message = f"Value: {number:.2f}"
     print(message)
     print(f"{{{(3.14159: f64):.2f}}}")
     print(f"{(10: u32)}")
@@ -438,7 +438,7 @@ The function writes the UTF-8 bytes for each argument to standard output, with o
 
 ```text
 def showHealth(health: u32, damage: u32):
-    local remaining = healthAfterHit(health, damage)
+    const remaining = healthAfterHit(health, damage)
     print("Health:", remaining)
 ```
 
@@ -446,7 +446,7 @@ The compiler infers `io` and `blocking` for `showHealth` and propagates both to 
 
 ```text
 def showArea(areaName: text) uses heap, io, blocking:
-    local label = string.tryConcat(heap, "Entering ", areaName)
+    const label = string.tryConcat(heap, "Entering ", areaName)
     match move label:
         case result.ok(message):
             print(message)
@@ -483,7 +483,7 @@ def creditDestination(tiles: ref mutable array<u32>, destination: usize, ticks: 
     with tiles.indexed() as grid:
         match grid.validate(destination):
             case option.some(target):
-                local mutable remaining = ticks
+                remaining = ticks
                 while remaining > 0:
                     grid[target] = grid[target] + 1
                     remaining = remaining - 1
@@ -499,7 +499,7 @@ The example checks the destination once, then uses it on each tick. The addition
 
 ```text
 with frameArena as temporary:
-    local reservation = temporary.tryFilled(256, 0u32)
+    const reservation = temporary.tryFilled(256, 0u32)
     # A successful result contains a mutable slice valid in this block.
 ```
 
@@ -521,7 +521,7 @@ def moveParticles(positions: array<f32>, distance: f32) returns array<f32>:
 
 def updateOnWorker(positions: array<f32>, distance: f32) returns array<f32> uses threads, heap:
     with threads as workers:
-        local job = workers.start(moveParticles, move positions, distance)
+        const job = workers.start(moveParticles, move positions, distance)
         return workers.join(move job)
 ```
 
@@ -539,17 +539,17 @@ A scoped worker may also receive a named reference, slice, or `text` view as a t
 
 ```text
 def addDistance(positions: mutableSlice<f32>, dx: f32) uses mutation:
-    local mutable index: usize = 0
+    index: usize = 0
     while index < positions.len():
         positions[index] = positions[index] + dx
         index = index + 1
 
 def updateTwoChunks(input: array<f32>, midpoint: usize, dx: f32) returns array<f32> uses threads, heap, mutation:
-    local mutable positions = move input
+    positions = move input
     with positions.splitAt(midpoint) as left, right:
         with threads as workers:
-            local first = workers.start(addDistance, move left, dx)
-            local second = workers.start(addDistance, move right, dx)
+            const first = workers.start(addDistance, move left, dx)
+            const second = workers.start(addDistance, move right, dx)
     # Both workers have finished. Return the original buffer.
     return move positions
 ```
@@ -613,14 +613,14 @@ async def delayedValue(value: i32, delay: u32) returns i32 uses schedule, heap, 
 
 async def combinedValue() returns i32 uses schedule, heap, io:
     with tasks as group:
-        local first = group.start(delayedValue(10, 20))
-        local second = group.start(delayedValue(20, 10))
-        local a = await move first
-        local b = await move second
+        const first = group.start(delayedValue(10, 20))
+        const second = group.start(delayedValue(20, 10))
+        const a = await move first
+        const b = await move second
         return a + b
 
 def main() returns i32 uses schedule, heap, io, blocking:
-    local combined = run(combinedValue())
+    const combined = run(combinedValue())
     if combined == 30:
         return 0
     return 1
@@ -642,8 +642,8 @@ record vec2:
     y: f32
 
 pure def advance(positions: array<vec2>, wind: vec2, dt: f32) returns array<vec2>:
-    local dx = wind.x * dt
-    local dy = wind.y * dt
+    const dx = wind.x * dt
+    const dy = wind.y * dt
 
     return array.mapInPlace(
         move positions,
@@ -779,7 +779,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.63 draft
+## 11. Advanced language features in the 0.64 draft
 
 The following features are implemented within the scope described in this section.
 
@@ -822,7 +822,7 @@ pure def fixed() returns i32:
         case return(value):
             return value + 3
         case ask(channel, rest):
-            local value = resume(move rest, 20 + channel)
+            const value = resume(move rest, 20 + channel)
             return value * 2
 ```
 
@@ -848,7 +848,7 @@ The compiler emits native LLVM blocks and explicit saved program counters. `hand
 
 `comptime(expression)` evaluates a typed expression in the compiler and can embed integers, `f32`, `f64`, `bool`, `unit`, literal-backed `text` and `slice<u8>`, and tuples, records, or enums composed of supported values. Fully annotated compile-time and ordinary synchronous functions may be evaluated with supported types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, `for`, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Evaluated calls can allocate and mutate only evaluator-owned storage. An explicit effect bound must allow `heap` for allocation and owner cleanup, including work performed by callees. Host I/O, scheduling, threads, and foreign calls are unavailable. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and integer division by zero during evaluation also produce compile errors.
 
-Tuple, record, and enum constructors evaluate their operands in source order. Tuples support positional projection and `local (first, second) = value` destructuring. Record fields follow ordinary visibility rules. A record literal must initialize each field once. A generic record or enum constructor uses a concrete type supplied by context. Compile-time enums require copyable payloads supported by the evaluator, with the exception of a `result` that owns an evaluator array or string in its success case. Copyable aggregates can pass through evaluator calls. Aggregates containing only runtime-representable values can be embedded with their ordinary native layout. Evaluation supports up to 64 levels of nested data and shares the 65,536-entry allocation limit for values and generated declarations.
+Tuple, record, and enum constructors evaluate their operands in source order. Tuples support positional projection and destructuring with `const (first, second) = value` or `(first, second) = value`. Record fields follow ordinary visibility rules. A record literal must initialize each field once. A generic record or enum constructor uses a concrete type supplied by context. Compile-time enums require copyable payloads supported by the evaluator, with the exception of a `result` that owns an evaluator array or string in its success case. Copyable aggregates can pass through evaluator calls. Aggregates containing only runtime-representable values can be embedded with their ordinary native layout. Evaluation supports up to 64 levels of nested data and shares the 65,536-entry allocation limit for values and generated declarations.
 
 `match` evaluates its enum operand once. Each arm exposes its payload bindings in that arm's block. A match must cover all cases or end with an `else` arm. A case may appear only once. `option<T>` and `result<T, E>` follow the same rules as user-defined enums. Inside a result-returning compile-time function, postfix `?` evaluates a result operand once. It yields the success payload or returns the original error from that function. The operand and function must have the same error type. Their success types may differ.
 
@@ -902,7 +902,7 @@ comptime def makeAdder(offset: i32) returns meta.Declarations:
 emit makeAdder(14)
 ```
 
-`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit types. Results are numeric or Boolean. Parameters also accept shared references to nongeneric records. A body may contain `local` bindings, assignment, `if` with optional `elseif` and `else` blocks, `while`, integer `for` ranges, `break`, `continue`, `return`, `pass`, and statement splices. The body must return the declared type on every path that exits the function. Written blocks permit up to 64 statements and nest up to 32 levels. `local` creates an immutable binding and `local mutable` creates a writable binding. A bare `name = value` assigns to a visible mutable binding or declares a mutable local when no binding exists. Parameters and range indices are immutable. An assignment preserves the binding's exact type. A block can explicitly shadow an outer binding with a distinct identity. Each initializer evaluates when its block executes.
+`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit types. Results are numeric or Boolean. Parameters also accept shared references to nongeneric records. A body may contain local bindings, assignment, `if` with optional `elseif` and `else` blocks, `while`, integer `for` ranges, `break`, `continue`, `return`, `pass`, and statement splices. The body must return the declared type on every path that exits the function. Written blocks permit up to 64 statements and nest up to 32 levels. `const name = value` creates an immutable binding. A bare `name = value` assigns to a visible mutable binding or declares a mutable local when no binding exists. Parameters and range indices are immutable. An assignment preserves the binding's exact type. A `const` declaration can shadow an outer binding. Each initializer evaluates when its block executes.
 
 Quoted expressions support parameters, locals, scalar literals, arithmetic, comparisons, unary minus, `not`, and short-circuit Boolean operators. `splice(expression)` in an expression evaluates its operand in the generator's compile-time scope and inserts the resulting numeric or Boolean value. Generated locals and parameters have no effect on lookup inside `splice`.
 
@@ -945,7 +945,7 @@ emit makeTotal()
 
 ### Shared record fields in quotations
 
-A quoted function can take a shared `ref Record` to a named nongeneric record. Use ordinary dot syntax to read a visible numeric or Boolean field. Reading an inline field whose type is another named nongeneric record produces a shared reference to that subrecord. You can chain the reads, bind the reference with immutable `local`, or pass it to a resolved synchronous pure function returning a scalar. The reference derives from the original parameter and is valid for the call. Quote results and mutable locals are restricted to numeric and Boolean values. Callers borrow the record under the ordinary ownership rules. Public quoted functions require a public type for each record parameter.
+A quoted function can take a shared `ref Record` to a named nongeneric record. Use ordinary dot syntax to read a visible numeric or Boolean field. Reading an inline field whose type is another named nongeneric record produces a shared reference to that subrecord. You can chain the reads, bind the reference with `const`, or pass it to a resolved synchronous pure function returning a scalar. The reference derives from the original parameter and is valid for the call. Quote results and mutable locals are restricted to numeric and Boolean values. Callers borrow the record under the ordinary ownership rules. Public quoted functions require a public type for each record parameter.
 
 ```dahl
 record Scores:
@@ -953,8 +953,8 @@ record Scores:
     second: i32
 
 comptime def makeTotal(info: meta.Type) returns meta.Declarations:
-    local scores = meta.code.parameter(0, info)
-    local first = meta.code.field(scores, 0)
+    const scores = meta.code.parameter(0, info)
+    const first = meta.code.field(scores, 0)
     return quote def total(scores: ref Scores) returns i32:
         return wrappingAdd(splice<i32>(first), scores.second)
 
@@ -980,7 +980,7 @@ pure def double(value: u32) returns u32:
     return wrappingAdd(value, value)
 
 comptime def verifyDouble():
-    local info = meta.function<double>()
+    const info = meta.function<double>()
     meta.require(info.parameterAt(0) == meta.type<u32>(), "double must take u32")
     meta.require(info.isPure(), "double must remain pure")
 
@@ -1020,7 +1020,7 @@ Use `build.input("relative/path")` in the selected root module's `comptime build
 
 ```dahl
 comptime def verifyProfile():
-    local profile = build.readText("config/profile.txt")
+    const profile = build.readText("config/profile.txt")
     meta.require(profile == "arcade\n", "expected the arcade build profile")
 
 comptime build:
@@ -1122,7 +1122,7 @@ pure def label(input: text @ global) returns slice<u8> @ global:
     return input.bytes()
 
 def main():
-    local bytes: slice<u8> @ global = label("Dahl")
+    const bytes: slice<u8> @ global = label("Dahl")
     print(bytes.len())
 ```
 
@@ -1142,7 +1142,7 @@ pure def measure(read: def(text @ global) returns slice<u8> @ global) returns us
     return read("Dahl").len()
 
 def main():
-    local reader = bytesOf
+    const reader = bytesOf
     print(measure(reader))
 ```
 

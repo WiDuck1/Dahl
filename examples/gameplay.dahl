@@ -18,7 +18,7 @@ def apply(action: def(i32) returns i32, value: i32) returns i32:
     return action(value)
 
 def readReward() returns i32:
-    local message = outcome.awarded(initial)
+    const message = outcome.awarded(initial)
     match message:
         case outcome.awarded(rewardValue):
             return apply(root.plusOne, rewardValue.amount)

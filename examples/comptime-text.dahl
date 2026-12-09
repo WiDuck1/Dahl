@@ -3,7 +3,7 @@ record Caption:
     suffix: text
 
 comptime def caption() returns Caption:
-    local label = "å雪\u{1f642}\0"
+    const label = "å雪\u{1f642}\0"
     meta.require(label.byteLen() == 10 and label.scalarLen() == 4, "UTF-8 bytes and Unicode scalars differ")
     meta.require(label.bytes()[0] == 195 and label.bytes()[1] == 165, "UTF-8 byte indexing preserves the encoding")
     meta.require(label.bytes()[9] == 0, "an embedded zero is part of the text")
@@ -15,7 +15,7 @@ comptime def caption() returns Caption:
             return Caption { title = "", suffix = "" }
 
 comptime def checkBoundaries():
-    local label = "å雪"
+    const label = "å雪"
     match label.sliceBytes(1, 2):
         case option.none:
             pass

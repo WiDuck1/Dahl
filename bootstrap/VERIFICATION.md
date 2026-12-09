@@ -1,5 +1,13 @@
 # Native Dahl compiler verification
 
+## Dahl 0.64 local bindings
+
+The [binding example](../examples/bindings.dahl) checks runtime initialization of immutable locals, shadowing, mutation of enclosing bindings, typed declarations, tuple destructuring, compile-time evaluation, quoted code, and ownership after reassignment. The rejection suite checks assignment through an immutable shadow, annotations and mutable tuple patterns that reuse an existing name, and compile-time reassignment and redeclaration. [Draft 0.64 specification](../dahl-language-spec-0.64.md#2-source-syntax-and-evaluation)
+
+Two Windows x64 three-generation bootstraps produced identical compiler binaries and runtime archives. The migrated hello, loops and tuples, and strings examples produced byte-identical COFF objects at `-O2`. Their optimized LLVM IR matched after normalizing private string symbol names in the loops and tuples example. All 46 marked book snippets compiled, and all 16 executable snippets ran. The portable build and updater suite passed, as did 297 floating-point cases at each of `-O0` and `-O2`.
+
+The migration suite ran 216 example configurations and passed 301 specification rejection fixtures and 40 allocation and concurrency audits. The host denied junction creation, so the existing junction tests were skipped.
+
 ## Dahl 0.57 declared build inputs
 
 The [build-input bundle](../examples/build-inputs) read UTF-8 text, bytes, and a digest from one snapshot, including in the portable ZIP. Fifteen binary vectors from 0 through 16,384 bytes matched Windows' SHA-256 results. These cover single- and double-block padding, full block boundaries, and non-UTF-8 bytes. Separate builds of an unchanged source with same-length, changed file contents produced fresh digests and identical LLVM IR. A read in registration and a later read in validation emitted one trace line for the shared snapshot. [Draft 0.57 specification](https://github.com/WiDuck1/Dahl/blob/a020659fc713e674e9773fa1f6abdcd85c86d3f4/dahl-language-spec-0.57.md#declare-workspace-inputs) · [Regression driver](tests/migration.ps1)

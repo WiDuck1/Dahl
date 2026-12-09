@@ -1,5 +1,5 @@
 def makeScores(length: usize) returns result<array<u32>, allocError> uses heap:
-    local mutable scores = array.tryFilled(heap, length, 0u32)?
+    scores = array.tryFilled(heap, length, 0u32)?
     for index in (0usize, scores.len()):
         scores[index] = 7
     return result.ok(move scores)
@@ -14,8 +14,8 @@ comptime def sumScores(scores: array<u32>) returns u32:
 
 comptime def measure(length: usize) returns result<(u32, usize), allocError> uses heap:
     scores = makeScores(length)?
-    local count = scores.len()
-    local total = sumScores(move scores)
+    const count = scores.len()
+    const total = sumScores(move scores)
     scores = makeScores(1)?
     if scores[0] != 7:
         return result.ok((0, 0))

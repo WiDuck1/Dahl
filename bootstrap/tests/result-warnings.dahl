@@ -6,9 +6,9 @@ pure def compute() returns result<u32, bool>:
 
 def main():
     compute()
-    local value = compute()
+    const value = compute()
     value
-    local inspection = check { status = compute() }
+    const inspection = check { status = compute() }
     inspection.status
     discard(compute())
     discard(value)

@@ -4,15 +4,15 @@ effect Reader:
 def sumFrom(position: i32) returns i32 uses Reader:
     if position == 0:
         return 0
-    local value = perform Reader.read(position)
+    const value = perform Reader.read(position)
     return wrappingAdd(value, advance(position - 1))
 
 def advance(position: i32) returns i32 uses Reader:
     return sumFrom(position)
 
 def repeated(count: i32) returns i32 uses Reader:
-    local mutable position = 0
-    local mutable total = 0
+    position = 0
+    total = 0
     while position < count:
         total = wrappingAdd(total, perform Reader.read(position))
         position = position + 1

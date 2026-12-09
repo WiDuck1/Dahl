@@ -13,17 +13,17 @@ import scenery.wind as weather
 import scenery.wind as windAlias
 
 comptime def buildWeightsReader() returns meta.Declarations:
-    local weights = meta.code.parameter(0, meta.type<ref Weights>())
-    local sample = meta.code.field(weights, 0)
+    const weights = meta.code.parameter(0, meta.type<ref Weights>())
+    const sample = meta.code.field(weights, 0)
     return quote def readSample(weights: ref Weights) returns i32:
         return splice<i32>(sample)
 
 emit buildWeightsReader()
 
 comptime def verifyImports():
-    local entry = meta.module()
-    local wind = meta.module<weather>()
-    local dependency = meta.module<math>()
+    const entry = meta.module()
+    const wind = meta.module<weather>()
+    const dependency = meta.module<math>()
     meta.require(entry == meta.module<root>(), "both queries must refer to the entry module")
     meta.require(wind == meta.module<windAlias>(), "aliases must preserve canonical module identity")
     meta.require(entry.importCount() == 2, "only module imports appear in the import list")
@@ -39,20 +39,20 @@ comptime build:
     build.check(verifyImports)
 
 def main():
-    local wind: vec2 = horizontal(weather.speed())
+    const wind: vec2 = horizontal(weather.speed())
     if wind.x <= 0.0:
         return 1
-    local axis = Axis { value = 42 }
+    const axis = Axis { value = 42 }
     if AxisCount != 1 or axisValue(borrow axis) != 42:
         return 2
     if addBonus(40) != 42:
         return 3
-    local weights = makeWeights(19)
+    const weights = makeWeights(19)
     if not readEnabled(borrow weights) or readSample(borrow weights) != 19:
         return 4
-    local name: text @ global = displayName("Cavern")
+    const name: text @ global = displayName("Cavern")
     if name != "Cavern":
         return 5
-    local callback = displayName
+    const callback = displayName
     if checkedName(callback) != name:
         return 6

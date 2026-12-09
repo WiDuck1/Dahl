@@ -25,9 +25,9 @@ def main() returns i32:
             pass
     match string.tryFromUtf8(heap, "a\0b".bytes()):
         case result.ok(data):
-            local value = label { data = option.some(move data) }
-            local another = greeting()
-            local view = another.asText()
+            const value = label { data = option.some(move data) }
+            const another = greeting()
+            const view = another.asText()
             if view != another or another.bytes()[3] != 122u8:
                 return 4
         case result.err(error):

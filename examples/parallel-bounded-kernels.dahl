@@ -50,19 +50,19 @@ pure def combine(left: i32, right: i32) returns i32:
     return total
 
 def verify() returns result<bool, allocError>:
-    local mutable workers = pool.new(heap, 3, 3, 24)
-    local mutable input = array.tryFilled(heap, 35, 0)?
-    local mutable output = array.tryFilled(heap, 35, 0)?
-    local mutable parallelOutput = array.tryFilled(heap, 35, 0)?
-    local mutable first = array.tryFilled(heap, 18, 0)?
-    local mutable second = array.tryFilled(heap, 9, 0)?
+    workers = pool.new(heap, 3, 3, 24)
+    input = array.tryFilled(heap, 35, 0)?
+    output = array.tryFilled(heap, 35, 0)?
+    parallelOutput = array.tryFilled(heap, 35, 0)?
+    first = array.tryFilled(heap, 18, 0)?
+    second = array.tryFilled(heap, 9, 0)?
     value = 2147483647
     for index in (0usize, input.len()):
         input[index] = value
         value = wrappingAdd(wrappingMul(value, 1664525), 1013904223)
 
     par.writeInto(par.map(par.input(input.asSlice()), transform), output.asMutableSlice())
-    local expected = par.treeReduce(input.asSlice(), 0, combine, first.asMutableSlice())
+    const expected = par.treeReduce(input.asSlice(), 0, combine, first.asMutableSlice())
     if par.treeReduce(input.asSlice(), 0, combine) != expected:
         return result.ok(false)
     for grain in (1usize, 41usize):

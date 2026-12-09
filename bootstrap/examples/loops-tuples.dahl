@@ -1,11 +1,11 @@
 export pure def rangeFold(first: u32, stop: u32, seed: u32) returns u32:
-    local mutable acc = seed
+    acc = seed
     for index in (first, stop):
         acc = wrappingAdd(wrappingMul(acc, 33), index)
     return acc
 
 export pure def sliceTotal(values: slice<u32>) returns u32:
-    local mutable total = 0u32
+    total = 0u32
     for value in values:
         total = wrappingAdd(total, value)
     return total
@@ -14,14 +14,14 @@ pure def offsets(x: u32, y: u32) returns (u32, u32):
     return (wrappingAdd(x, 3), wrappingMul(y, 5))
 
 export pure def tupleMix(x: u32, y: u32) returns u32:
-    local (left, right) = offsets(x, y)
+    const (left, right) = offsets(x, y)
     return wrappingAdd(wrappingMul(left, right), x)
 
 pure def pair<T: copy>(value: T) returns (T, (T,)):
     return (value, (value,))
 
 pure def signedRange() returns i32:
-    local mutable total = 0
+    total = 0
     for value in (-3, 5):
         if value == -2:
             continue
@@ -44,8 +44,8 @@ def bound(value: u32, calls: ref mutable counter) returns u32 uses mutation:
     return value
 
 def testRanges() returns bool uses mutation:
-    local mutable calls = counter { count = 0 }
-    local mutable total = 0u32
+    calls = counter { count = 0 }
+    total = 0u32
     for index in (bound(2, borrow mutable calls), bound(6, borrow mutable calls)):
         for nested in (0u32, index):
             total = total + nested
@@ -58,13 +58,13 @@ def testRanges() returns bool uses mutation:
     return calls.count == 283 and total == 7
 
 pure def steppedSum(first: i32, stop: i32, step: i32) returns i32:
-    local mutable sum = 0
+    sum = 0
     for value in (first, stop, step):
         sum = sum + value
     return sum
 
 pure def descendingControl() returns i32:
-    local mutable sum = 0
+    sum = 0
     for value in (8, -1, -2,):
         if value == 6:
             continue
@@ -74,7 +74,7 @@ pure def descendingControl() returns i32:
     return sum
 
 pure def boundarySteps() returns i32:
-    local mutable count = 0
+    count = 0
     for value in (254u8, 255u8, 2u8):
         count = count + 1
     for value in (2147483646, 2147483647, 2):
@@ -88,7 +88,7 @@ pure def boundarySteps() returns i32:
 def testBuffers() returns bool uses heap:
     match array.tryFilled(heap, 3, (7u32, false)):
         case result.ok(items):
-            local mutable total = 0u32
+            total = 0u32
             for (points, blocked) in (items):
                 if not blocked:
                     total = total + points
@@ -105,8 +105,8 @@ def testBuffers() returns bool uses heap:
 def testOwnedTuple() returns bool uses heap:
     match string.tryCopy(heap, "Dahl"):
         case result.ok(name):
-            local value = (move name, 22u32)
-            local (label, version) = move value
+            const value = (move name, 22u32)
+            const (label, version) = move value
             return label == "Dahl" and version == 22
         case result.err(error):
             return false
@@ -122,7 +122,7 @@ def main():
         return 4
     if tupleMix(4, 2) != 74:
         return 5
-    local mutable nested = pair(2u32)
+    nested = pair(2u32)
     nested.0 = 3
     if nested.0 != 3 or nested.1.0 != 2:
         return 6

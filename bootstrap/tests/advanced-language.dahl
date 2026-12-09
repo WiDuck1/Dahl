@@ -9,14 +9,14 @@ export def vectorFixture(output: mutableSlice<u32>) uses mutation:
     par.mapInPlace(move output, transform)
 
 def parity(length: usize, seed: u32) returns result<bool, allocError>:
-    local mutable input = array.tryFilled(heap, length, seed)?
-    local mutable output = array.tryFilled(heap, length, 0u32)?
-    local mutable stateValue = seed
+    input = array.tryFilled(heap, length, seed)?
+    output = array.tryFilled(heap, length, 0u32)?
+    stateValue = seed
     for i in (0usize, length):
         stateValue = wrappingAdd(wrappingMul(stateValue, 1664525), 1013904223)
         input[i] = stateValue
     par.prefixFoldInto(input.asSlice(), output.asMutableSlice(), seed, ordered)
-    local mutable expected = seed
+    expected = seed
     for i in (0usize, length):
         expected = ordered(expected, input[i])
         if output[i] != expected:
@@ -60,7 +60,7 @@ pure def pureCalls() returns bool:
 def main():
     if not pureCalls():
         return 1
-    local mutable seed = 701u32
+    seed = 701u32
     for round in (0usize, 16usize):
         for length in (0usize, 70usize):
             seed = wrappingAdd(wrappingMul(seed, 1664525), 1013904223)

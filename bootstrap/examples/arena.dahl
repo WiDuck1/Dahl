@@ -29,14 +29,14 @@ def split(buffer: ref mutable array<u32>) uses mutation:
 def main() returns i32:
     match arena.tryNew(heap, 16):
         case result.ok(value):
-            local mutable storage = move value
+            storage = move value
             if fillScratch(borrow mutable storage, 0) != 12 or fillScratch(borrow mutable storage, 3) != 12:
                 return 1
         case result.err(error):
             return 2
     match array.tryFilled(heap, 3, 0u32):
         case result.ok(value):
-            local mutable buffer = move value
+            buffer = move value
             split(borrow mutable buffer)
             if buffer[0] != 2 or buffer[1] != 1 or buffer[2] != 0:
                 return 3

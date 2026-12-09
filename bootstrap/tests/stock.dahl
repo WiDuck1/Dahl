@@ -12,16 +12,16 @@ def simulationChecks() returns i32:
     simulation.runAbandonedTask()
     match arena.tryNew(heap, 64):
         case result.ok(value):
-            local mutable storage = move value
+            storage = move value
             if simulation.firstAllocation(borrow mutable storage) != 12 or simulation.firstAllocation(borrow mutable storage) != 12:
                 return 4
         case result.err(error):
             return 5
     match array.tryFilled(heap, 5, 0.0f32):
         case result.ok(value):
-            local first = simulation.updateOnWorker(move value, 1.0f32)
-            local mutable positions = simulation.updateTwoChunks(move first, 2, 3.0f32)
-            local mutable workers = pool.new(heap, 2, 2, 64)
+            const first = simulation.updateOnWorker(move value, 1.0f32)
+            positions = simulation.updateTwoChunks(move first, 2, 3.0f32)
+            workers = pool.new(heap, 2, 2, 64)
             simulation.updateWithPool(borrow mutable workers, borrow mutable positions, 5, 1.0f32)
             simulation.updateWithPool(borrow mutable workers, borrow mutable positions, 0, 1.0f32)
             if positions[0] != 6.0f32 or positions[4] != 6.0f32:
@@ -31,7 +31,7 @@ def simulationChecks() returns i32:
     return 0
 
 def textChecks() returns i32:
-    local textValue = textCases.staticGreeting()
+    const textValue = textCases.staticGreeting()
     if textCases.runStaticView() != textValue.byteLen() or textCases.scopedText() != textValue.byteLen():
         return 8
     if textCases.testTemporaryMatch() != 1 or textCases.defaultHealth(90, 30) != 60:
@@ -48,7 +48,7 @@ def textChecks() returns i32:
     return 0
 
 def main() returns i32:
-    local result = simulationChecks()
+    const result = simulationChecks()
     if result != 0:
         return result
     return textChecks()

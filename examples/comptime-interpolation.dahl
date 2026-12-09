@@ -11,25 +11,25 @@ comptime def badField() returns i32:
     return 1 / 0
 
 comptime def propagate() returns result<usize, FormatFailure> uses heap:
-    local message = f"Before {unavailable()?} after {badField()}"
+    const message = f"Before {unavailable()?} after {badField()}"
     return result.ok(message.byteLen())
 
 comptime def measure() returns usize uses heap:
-    local title = "Dahl"
-    local message = f"\u{e5} {{{title}}} {(10: u32)} {suffix()}"
+    const title = "Dahl"
+    const message = f"\u{e5} {{{title}}} {(10: u32)} {suffix()}"
     meta.require(message == "å {Dahl} 10 true\0", "decode literal segments and interpolate a temporary owner")
-    local mutable source = suffix()
-    local second = f"{source}{move source}"
+    source = suffix()
+    const second = f"{source}{move source}"
     meta.require(second == "true\0true\0", "read each field before running the next one")
-    local lower = 2.5f32
-    local upper = 3.5f64
-    local zero = -0.0f32
-    local numbers = f"{lower:.0f} {upper:.0f} {zero:.2f} {1.25f32:.1f} {-128i8} {18446744073709551615usize}"
+    const lower = 2.5f32
+    const upper = 3.5f64
+    const zero = -0.0f32
+    const numbers = f"{lower:.0f} {upper:.0f} {zero:.2f} {1.25f32:.1f} {-128i8} {18446744073709551615usize}"
     meta.require(numbers == "2 4 -0.00 1.2 -128 18446744073709551615", "format signed values and exact binary ties")
-    local inferred = f"{1:.2f}"
+    const inferred = f"{1:.2f}"
     meta.require(inferred == "1.00", "fixed precision supplies an implicit floating literal type")
-    local infinity = 1.0 / 0.0
-    local special = f"{infinity:.18446744073709551615f} {0.0 / 0.0} {1.401298464324817e-45f32}"
+    const infinity = 1.0 / 0.0
+    const special = f"{infinity:.18446744073709551615f} {0.0 / 0.0} {1.401298464324817e-45f32}"
     meta.require(special == "inf nan 1e-45", "use the same spellings as native scalar output")
     match propagate():
         case result.ok(length):

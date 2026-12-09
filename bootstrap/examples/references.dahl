@@ -23,15 +23,15 @@ def update(data: ref mutable array<u8>) uses mutation:
                 pass
 
 def main() returns i32:
-    local mutable items = counter { count = 2 }
+    items = counter { count = 2 }
     bump(borrow mutable items)
     if read(borrow items) != 3:
         return 1
     match array.tryFilled(heap, 2, 7u8):
         case result.ok(contents):
-            local mutable data = move contents
+            data = move contents
             update(borrow mutable data)
-            local bytes = getBytes(borrow data)
+            const bytes = getBytes(borrow data)
             if bytes[0] != 8 or bytes[1] != 42:
                 return 2
         case result.err(error):

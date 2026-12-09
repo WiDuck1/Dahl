@@ -11,12 +11,12 @@ pure def value(enabled: bool) returns i32:
     return 0
 
 def main():
-    local sample = (
+    const sample = (
         value(true) ## Delimiters like ) and ] inside this block are ignored.
         ##,
         "quoted # ## -- and \"text\""
     )
-    local expected = 7 ## This block spans a statement-ending newline.
+    const expected = 7 ## This block spans a statement-ending newline.
     ## if sample.0 != expected:
         return 1
     #### if sample.1 != "quoted # ## -- and \"text\"":

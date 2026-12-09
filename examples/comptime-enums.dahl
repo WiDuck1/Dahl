@@ -15,7 +15,7 @@ comptime def decode(valid: bool) returns result<Decision, Failure>:
     return result.err(Failure.missing(7))
 
 comptime def total(valid: bool) returns result<u32, Failure>:
-    local decision = decode(valid)?
+    const decision = decode(valid)?
     match decision:
         case Decision.ready(packet, active):
             if active:

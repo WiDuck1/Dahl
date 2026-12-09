@@ -54,7 +54,7 @@ pure def forward<Value, Error>(input: result<Value, Error>) returns result<Value
     return result.ok((move input)?)
 
 pure def inferredInput(input):
-    local value: u32 = input?
+    const value: u32 = input?
     if value == 0:
         return result.err(failure.declined)
     return result.ok(value + 1)
@@ -68,9 +68,9 @@ def owned(ok: bool) returns result<string, string>:
     return result.err(f"failure")
 
 def forwardOwner(ok: bool) returns result<usize, string>:
-    local guard = f"live local"
-    local input = owned(ok)
-    local value = (move input)?
+    const guard = f"live local"
+    const input = owned(ok)
+    const value = (move input)?
     return result.ok(value.byteLen())
 
 def ownerLength(input: string, number: u32) returns usize:
@@ -79,7 +79,7 @@ def ownerLength(input: string, number: u32) returns usize:
     return input.byteLen()
 
 def callInterrupted() returns result<usize, failure>:
-    local input = f"moved into pending argument"
+    const input = f"moved into pending argument"
     return result.ok(ownerLength(move input, numberOrError(false)?))
 
 def tupleInterrupted() returns result<(string, u32), failure>:
@@ -95,22 +95,22 @@ def bufferIndex() returns result<u32, allocError>:
     return result.ok(array.tryFilled(heap, 1, 41u32)?[0])
 
 def lambdaResult(ok: bool) returns result<u32, allocError>:
-    local item = numberOrError(ok)
-    local items = array.tryFilled(heap, 1, item)?
-    local mapped = array.mapInPlace(move items, lambda input: result.ok(input? + 1))
+    const item = numberOrError(ok)
+    const items = array.tryFilled(heap, 1, item)?
+    const mapped = array.mapInPlace(move items, lambda input: result.ok(input? + 1))
     return result.ok(resultOrZero(mapped[0]))
 
 def useArena(storage: ref mutable arena) returns result<u32, allocError>:
     with storage as frame:
-        local first = frame.tryFilled(1, 1u32)?
-        local second = frame.tryFilled(1, 2u32)?
+        const first = frame.tryFilled(1, 1u32)?
+        const second = frame.tryFilled(1, 2u32)?
         return result.ok(first[0] + second[0])
 
 def verifyArena() returns result<bool, allocError>:
-    local mutable storage = arena.tryNew(heap, 4)?
+    storage = arena.tryNew(heap, 4)?
     discard(useArena(borrow mutable storage))
     with storage as frame:
-        local values = frame.tryFilled(1, 9u32)?
+        const values = frame.tryFilled(1, 9u32)?
         return result.ok(values[0] == 9)
 
 def lockedFailure(lockValue: ref mutex<visits>) returns result<u32, failure>:
@@ -118,7 +118,7 @@ def lockedFailure(lockValue: ref mutex<visits>) returns result<u32, failure>:
         return result.ok(value.digits + numberOrError(false)?)
 
 def verifyLock() returns bool:
-    local lockValue = mutex.new(heap, visits { digits = 1 })
+    const lockValue = mutex.new(heap, visits { digits = 1 })
     discard(lockedFailure(borrow lockValue))
     with lock lockValue as value:
         return value.digits == 1
@@ -128,7 +128,7 @@ def workerValue() returns string:
 
 def leaveWorkers() returns result<u32, failure>:
     with threads as group:
-        local worker = group.start(workerValue)
+        const worker = group.start(workerValue)
         return result.ok(numberOrError(false)?)
 
 async def produce() returns result<u32, failure>:
@@ -137,12 +137,12 @@ async def produce() returns result<u32, failure>:
 
 async def awaitError() returns result<u32, failure>:
     with tasks as group:
-        local other = group.start(produce())
-        local value = (await produce())?
+        const other = group.start(produce())
+        const value = (await produce())?
         return result.ok(value)
 
 def testValues() returns bool:
-    local mutable log = execution { history = visits { digits = 0 } }
+    log = execution { history = visits { digits = 0 } }
     if resultOrZero(runVisits(borrow mutable log, true)) != 18 or log.history.digits != 123:
         return false
     log.history = visits { digits = 0 }

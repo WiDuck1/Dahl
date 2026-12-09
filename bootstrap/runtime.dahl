@@ -38,7 +38,7 @@ def countAt(offset: usize) returns pointer:
 
 def countEvent(offset: usize):
     if auditMode != 0:
-        local previous = rawCounterAdd(countAt(offset), 1)
+        const previous = rawCounterAdd(countAt(offset), 1)
 
 def sampleCount(offset: usize) returns usize:
     return rawCounterAdd(countAt(offset), 0)
@@ -46,7 +46,7 @@ def sampleCount(offset: usize) returns usize:
 export def dahl_runtime_check(status: i32) returns i32:
     if auditMode == 0 or status != 0:
         return status
-    local allocations = sampleCount(countAlloc)
+    const allocations = sampleCount(countAlloc)
     if allocations != sampleCount(countFree):
         return 101
     if auditMode == 1 and allocations != 3:
@@ -86,7 +86,7 @@ export def dahl_runtime_check(status: i32) returns i32:
     return 0
 
 export def memcpy(destination: pointer, source: pointer, count: usize) returns pointer:
-    local mutable i: usize = 0
+    i: usize = 0
     while i < count:
         rawVolatileStore(rawOffset(destination, i), rawVolatileByte(rawOffset(source, i)))
         i = wrappingAdd(i, 1)
@@ -95,25 +95,25 @@ export def memcpy(destination: pointer, source: pointer, count: usize) returns p
 export def memmove(destination: pointer, source: pointer, count: usize) returns pointer:
     if rawUsize(destination) <= rawUsize(source):
         return memcpy(destination, source, count)
-    local mutable i = count
+    i = count
     while i > 0:
         i = wrappingSub(i, 1)
         rawVolatileStore(rawOffset(destination, i), rawVolatileByte(rawOffset(source, i)))
     return destination
 
 export def memset(destination: pointer, value: i32, count: usize) returns pointer:
-    local byte = rawU8(value)
-    local mutable i: usize = 0
+    const byte = rawU8(value)
+    i: usize = 0
     while i < count:
         rawVolatileStore(rawOffset(destination, i), byte)
         i = wrappingAdd(i, 1)
     return destination
 
 export def memcmp(first: pointer, second: pointer, count: usize) returns i32:
-    local mutable i: usize = 0
+    i: usize = 0
     while i < count:
-        local a = rawI32(rawByte(rawOffset(first, i)))
-        local b = rawI32(rawByte(rawOffset(second, i)))
+        const a = rawI32(rawByte(rawOffset(first, i)))
+        const b = rawI32(rawByte(rawOffset(second, i)))
         if a != b:
             return a - b
         i = wrappingAdd(i, 1)
@@ -122,20 +122,20 @@ export def memcmp(first: pointer, second: pointer, count: usize) returns i32:
 export def dahl_native_alloc(size: usize) returns pointer:
     if size == 0:
         return nil()
-    local memory = HeapAlloc(GetProcessHeap(), 0, size)
+    const memory = HeapAlloc(GetProcessHeap(), 0, size)
     if memory != nil():
         countEvent(countAlloc)
     return memory
 
 export def dahl_native_require(size: usize) returns pointer:
-    local memory = dahl_native_alloc(size)
+    const memory = dahl_native_alloc(size)
     if memory == nil():
         rawTrap()
     return memory
 
 export def dahl_native_free(memory: pointer):
     if memory != nil():
-        local released = HeapFree(GetProcessHeap(), 0, memory)
+        const released = HeapFree(GetProcessHeap(), 0, memory)
         if released != 0:
             countEvent(countFree)
 
@@ -161,17 +161,17 @@ def effectActivation(frame: pointer, index: usize) returns pointer:
     return effectAddress(rawPointer(effectAddress(frame, effectData)), index * effectActivationWords)
 
 def effectReserve(frame: pointer, index: usize):
-    local capacityAddress = effectAddress(frame, effectCapacity)
-    local capacity = rawSize(capacityAddress)
+    const capacityAddress = effectAddress(frame, effectCapacity)
+    const capacity = rawSize(capacityAddress)
     if index < capacity:
         return
     if rawSize(effectAddress(frame, effectMode)) != 2 or index != capacity and index != capacity + 1:
         rawTrap()
-    local bytes = capacity * effectActivationWords * 8
-    local dataAddress = effectAddress(frame, effectData)
-    local previous = rawPointer(dataAddress)
-    local expanded = dahl_native_require(bytes * 2)
-    local copied = memcpy(expanded, previous, bytes)
+    const bytes = capacity * effectActivationWords * 8
+    const dataAddress = effectAddress(frame, effectData)
+    const previous = rawPointer(dataAddress)
+    const expanded = dahl_native_require(bytes * 2)
+    const copied = memcpy(expanded, previous, bytes)
     if previous != effectAddress(frame, effectHeader):
         dahl_native_free(previous)
     rawStore(dataAddress, expanded)
@@ -184,7 +184,7 @@ def effectOwnerHead(frame: pointer, active: usize) returns pointer:
     return effectAddress(effectActivation(frame, active), 3)
 
 def effectAttach(head: pointer, box: pointer):
-    local first = rawPointer(head)
+    const first = rawPointer(head)
     rawStore(rawOffset(box, 16), nil())
     rawStore(rawOffset(box, 24), first)
     if first != nil():
@@ -192,8 +192,8 @@ def effectAttach(head: pointer, box: pointer):
     rawStore(head, box)
 
 def effectDetach(head: pointer, box: pointer):
-    local previous = rawPointer(rawOffset(box, 16))
-    local next = rawPointer(rawOffset(box, 24))
+    const previous = rawPointer(rawOffset(box, 16))
+    const next = rawPointer(rawOffset(box, 24))
     if previous == nil():
         rawStore(head, next)
     else:
@@ -202,7 +202,7 @@ def effectDetach(head: pointer, box: pointer):
         rawStore(rawOffset(next, 16), previous)
 
 export def dahl_effect_owner_box(frame: pointer, data: pointer, length: usize) returns usize:
-    local box = dahl_native_require(32)
+    const box = dahl_native_require(32)
     rawStore(box, data)
     rawStore(rawOffset(box, 8), length)
     effectAttach(effectAddress(effectCurrent(frame), 3), box)
@@ -211,7 +211,7 @@ export def dahl_effect_owner_box(frame: pointer, data: pointer, length: usize) r
 export def dahl_effect_owner_release(frame: pointer, word: usize, action: usize):
     if word == 0:
         return
-    local box = rawFromAddress(word)
+    const box = rawFromAddress(word)
     if action != 2:
         effectDetach(effectAddress(effectCurrent(frame), 3), box)
     if action == 1:
@@ -219,23 +219,23 @@ export def dahl_effect_owner_release(frame: pointer, word: usize, action: usize)
     dahl_native_free(box)
 
 export def dahl_effect_owner_bind(frame: pointer, word: usize):
-    local box = rawFromAddress(word)
-    local head = effectAddress(effectCurrent(frame), 3)
+    const box = rawFromAddress(word)
+    const head = effectAddress(effectCurrent(frame), 3)
     effectDetach(head, box)
     effectAttach(head, box)
 
 def effectDropOwners(frame: pointer, active: usize):
-    local head = effectOwnerHead(frame, active)
-    local mutable box = rawPointer(head)
+    const head = effectOwnerHead(frame, active)
+    box = rawPointer(head)
     rawStore(head, nil())
     while box != nil():
-        local next = rawPointer(rawOffset(box, 24))
+        const next = rawPointer(rawOffset(box, 24))
         dahl_native_free(rawPointer(box))
         dahl_native_free(box)
         box = next
 
 def effectDiscardProtected(frame: pointer):
-    local mutable active = rawSize(effectAddress(frame, effectCallee))
+    active = rawSize(effectAddress(frame, effectCallee))
     while true:
         effectDropOwners(frame, active)
         if active == 0:
@@ -243,7 +243,7 @@ def effectDiscardProtected(frame: pointer):
         active = active - 2
 
 def effectOpen(frame: pointer, index: usize):
-    local activation = effectActivation(frame, index)
+    const activation = effectActivation(frame, index)
     rawStore(activation, 0usize)
     rawStore(effectAddress(activation, 1), 0usize)
     rawStore(effectAddress(activation, 2), 0usize)
@@ -261,16 +261,16 @@ export def dahl_effect_init(frame: pointer, returnPc: usize, mode: usize, capaci
     effectOpen(frame, 0)
 
 export def dahl_effect_push(frame: pointer, value: usize):
-    local activation = effectCurrent(frame)
-    local size = rawSize(activation)
+    const activation = effectCurrent(frame)
+    const size = rawSize(activation)
     if size >= effectActivationWords - effectStackStart:
         rawTrap()
     rawStore(effectAddress(activation, effectStackStart + size), value)
     rawStore(activation, size + 1)
 
 export def dahl_effect_pop(frame: pointer) returns usize:
-    local activation = effectCurrent(frame)
-    local size = rawSize(activation)
+    const activation = effectCurrent(frame)
+    const size = rawSize(activation)
     if size == 0:
         rawTrap()
     rawStore(activation, size - 1)
@@ -283,26 +283,26 @@ export def dahl_effect_store(frame: pointer, index: usize, value: usize):
     rawStore(effectAddress(effectCurrent(frame), 4 + index), value)
 
 def effectPassArgs(frame: pointer, destination: usize, arguments: usize):
-    local activation = effectActivation(frame, destination)
+    const activation = effectActivation(frame, destination)
     for i in (0usize, arguments):
         rawStore(effectAddress(activation, 4 + arguments - i - 1), dahl_effect_pop(frame))
 
 def effectPassOwners(frame: pointer, source: usize, destination: usize, arguments: usize, owners: usize):
     if owners == 0:
         return
-    local from = effectOwnerHead(frame, source)
-    local to = effectOwnerHead(frame, destination)
-    local activation = effectActivation(frame, destination)
+    const from = effectOwnerHead(frame, source)
+    const to = effectOwnerHead(frame, destination)
+    const activation = effectActivation(frame, destination)
     for index in (0usize, arguments):
         if rawAnd(owners, rawShiftLeft(1, index)) != 0:
-            local box = rawPointer(effectAddress(activation, 4 + index))
+            const box = rawPointer(effectAddress(activation, 4 + index))
             effectDetach(from, box)
             effectAttach(to, box)
 
 def effectPushClause(frame: pointer, arguments: usize, owners: usize):
-    local source = rawSize(effectAddress(frame, effectActive))
-    local depth = rawSize(effectAddress(frame, effectDepth)) + 1
-    local destination = depth * 2 - 1
+    const source = rawSize(effectAddress(frame, effectActive))
+    const depth = rawSize(effectAddress(frame, effectDepth)) + 1
+    const destination = depth * 2 - 1
     effectReserve(frame, destination)
     effectPassArgs(frame, destination, arguments)
     rawStore(effectAddress(frame, effectDepth), depth)
@@ -310,9 +310,9 @@ def effectPushClause(frame: pointer, arguments: usize, owners: usize):
     effectPassOwners(frame, source, destination, arguments, owners)
 
 export def dahl_effect_call(frame: pointer, nextPc: usize, arguments: usize, owners: usize):
-    local callee = effectAddress(frame, effectCallee)
-    local source = rawSize(callee)
-    local destination = source + 2
+    const callee = effectAddress(frame, effectCallee)
+    const source = rawSize(callee)
+    const destination = source + 2
     effectReserve(frame, destination)
     effectPassArgs(frame, destination, arguments)
     effectOpen(frame, destination)
@@ -330,9 +330,9 @@ export def dahl_effect_shallow_initial(frame: pointer) returns usize:
     return 0
 
 def effectConsume(frame: pointer) returns usize:
-    local activation = effectCurrent(frame)
-    local suspended = effectAddress(frame, effectSuspended)
-    local target = rawSize(suspended)
+    const activation = effectCurrent(frame)
+    const suspended = effectAddress(frame, effectSuspended)
+    const target = rawSize(suspended)
     if rawSize(effectAddress(activation, 2)) != 0 or target == 0:
         rawTrap()
     rawStore(effectAddress(activation, 2), 1usize)
@@ -340,11 +340,11 @@ def effectConsume(frame: pointer) returns usize:
     return target
 
 export def dahl_effect_resume(frame: pointer, nextPc: usize, supplied: usize, owned: usize) returns usize:
-    local target = effectConsume(frame)
+    const target = effectConsume(frame)
     rawStore(effectAddress(effectCurrent(frame), 1), nextPc)
-    local destination = rawSize(effectAddress(frame, effectCallee))
+    const destination = rawSize(effectAddress(frame, effectCallee))
     if owned != 0:
-        local box = rawFromAddress(supplied)
+        const box = rawFromAddress(supplied)
         effectDetach(effectAddress(effectCurrent(frame), 3), box)
         effectAttach(effectOwnerHead(frame, destination), box)
     rawStore(effectAddress(frame, effectActive), destination)
@@ -352,12 +352,12 @@ export def dahl_effect_resume(frame: pointer, nextPc: usize, supplied: usize, ow
     return target
 
 export def dahl_effect_cancel(frame: pointer):
-    local discarded = effectConsume(frame)
+    const discarded = effectConsume(frame)
     effectDiscardProtected(frame)
 
 def effectMoveAnswer(frame: pointer, source: usize, destination: usize, answer: usize, owned: usize):
     if owned != 0:
-        local box = rawFromAddress(answer)
+        const box = rawFromAddress(answer)
         effectDetach(effectOwnerHead(frame, source), box)
         effectAttach(effectOwnerHead(frame, destination), box)
     effectDropOwners(frame, source)
@@ -370,15 +370,15 @@ def effectDeliver(frame: pointer, source: usize, depth: usize, answer: usize, ow
         effectDropOwners(frame, source)
         rawStore(effectAddress(frame, effectAnswer), answer)
         return 0
-    local destination = depth * 2 - 1
+    const destination = depth * 2 - 1
     effectMoveAnswer(frame, source, destination, answer, owned)
     rawStore(effectAddress(frame, effectActive), destination)
     dahl_effect_push(frame, answer)
     return rawSize(effectAddress(effectCurrent(frame), 1))
 
 export def dahl_effect_complete(frame: pointer, answer: usize, owned: usize) returns usize:
-    local depth = rawSize(effectAddress(frame, effectDepth))
-    local active = rawSize(effectAddress(frame, effectActive))
+    const depth = rawSize(effectAddress(frame, effectDepth))
+    const active = rawSize(effectAddress(frame, effectActive))
     if rawSize(effectAddress(frame, effectSuspended)) != 0:
         effectDiscardProtected(frame)
     rawStore(effectAddress(frame, effectSuspended), 0usize)
@@ -390,7 +390,7 @@ export def dahl_effect_complete(frame: pointer, answer: usize, owned: usize) ret
         effectDropOwners(frame, active)
         return rawSize(effectAddress(frame, effectReturn))
     if remainder(active, 2) == 0:
-        local target = rawSize(effectAddress(effectCurrent(frame), 1))
+        const target = rawSize(effectAddress(effectCurrent(frame), 1))
         effectMoveAnswer(frame, active, active - 2, answer, owned)
         rawStore(effectAddress(frame, effectCallee), active - 2)
         rawStore(effectAddress(frame, effectActive), active - 2)
@@ -399,7 +399,7 @@ export def dahl_effect_complete(frame: pointer, answer: usize, owned: usize) ret
     return effectDeliver(frame, active, depth - 1, answer, owned)
 
 export def dahl_effect_answer(frame: pointer) returns usize:
-    local data = rawPointer(effectAddress(frame, effectData))
+    const data = rawPointer(effectAddress(frame, effectData))
     if data != effectAddress(frame, effectHeader):
         dahl_native_free(data)
     return rawSize(effectAddress(frame, effectAnswer))
@@ -407,16 +407,16 @@ export def dahl_effect_answer(frame: pointer) returns usize:
 export def dahl_native_write(data: pointer, length: usize):
     if length == 0:
         return
-    local destination = GetStdHandle(4294967285u32)
-    local reported = rawStack(4)
-    local mutable cursor: usize = 0
+    const destination = GetStdHandle(4294967285u32)
+    const reported = rawStack(4)
+    cursor: usize = 0
     while cursor < length:
-        local mutable chunk = length - cursor
+        chunk = length - cursor
         if chunk > 1048576:
             chunk = 1048576
         if WriteFile(destination, rawOffset(data, cursor), rawU32(chunk), reported, nil()) == 0:
             rawTrap()
-        local written = rawUsize(rawWord(reported))
+        const written = rawUsize(rawWord(reported))
         if written == 0 or written > chunk:
             rawTrap()
         cursor = cursor + written
@@ -427,21 +427,21 @@ export def dahl_format_begin(builder: pointer):
     rawStore(rawOffset(builder, 16), 0usize)
 
 def formatSpace(builder: pointer, additional: usize) returns pointer:
-    local lengthSlot = rawOffset(builder, 8)
-    local capacitySlot = rawOffset(builder, 16)
-    local length = rawSize(lengthSlot)
-    local capacity = rawSize(capacitySlot)
-    local required = length + additional
-    local mutable data = rawPointer(builder)
+    const lengthSlot = rawOffset(builder, 8)
+    const capacitySlot = rawOffset(builder, 16)
+    const length = rawSize(lengthSlot)
+    const capacity = rawSize(capacitySlot)
+    const required = length + additional
+    data = rawPointer(builder)
     if required > capacity:
-        local mutable next = required
+        next = required
         if capacity <= largest / 2 and capacity * 2 > next:
             next = capacity * 2
         if next < 64:
             next = 64
-        local replacement = dahl_native_require(next)
+        const replacement = dahl_native_require(next)
         if length != 0:
-            local copied = memcpy(replacement, data, length)
+            const copied = memcpy(replacement, data, length)
         dahl_native_free(data)
         data = replacement
         rawStore(builder, data)
@@ -451,7 +451,7 @@ def formatSpace(builder: pointer, additional: usize) returns pointer:
 
 export def dahl_format_text(builder: pointer, data: pointer, length: usize):
     if length != 0:
-        local copied = memcpy(formatSpace(builder, length), data, length)
+        const copied = memcpy(formatSpace(builder, length), data, length)
 
 def outputBytes(sink: pointer, data: pointer, length: usize):
     if sink == nil():
@@ -475,30 +475,30 @@ def remainder(value: usize, divisor: usize) returns usize:
     return value - value / divisor * divisor
 
 def digits(input: usize, output: pointer) returns usize:
-    local mutable value = input
-    local reverse = rawStack(20)
-    local mutable n: usize = 0
+    value = input
+    const reverse = rawStack(20)
+    n: usize = 0
     while true:
         rawStore(rawOffset(reverse, n), rawU8(48usize + remainder(value, 10)))
         n = n + 1
         value = value / 10
         if value == 0:
             break
-    local mutable i: usize = 0
+    i: usize = 0
     while i < n:
         rawStore(rawOffset(output, i), rawByte(rawOffset(reverse, n - i - 1)))
         i = i + 1
     return n
 
 export def dahl_format_unsigned(sink: pointer, value: usize):
-    local output = rawStack(20)
+    const output = rawStack(20)
     outputBytes(sink, output, digits(value, output))
 
 export def dahl_native_unsigned(value: usize):
     dahl_format_unsigned(nil(), value)
 
 export def dahl_format_i32(sink: pointer, value: i32):
-    local word = rawU32(value)
+    const word = rawU32(value)
     if value < 0:
         outputText(sink, "-")
         dahl_format_unsigned(sink, rawUsize(wrappingSub(0u32, word)))
@@ -515,29 +515,29 @@ record decimal:
 
 # Represent an exact binary value as a decimal integer and a base-ten exponent.
 def dyadic(input: usize, power: i32, output: pointer) returns decimal:
-    local base = 1000000000usize
-    local limbs = rawStack(360)
-    local mutable value = input
-    local mutable used: usize = 0
+    const base = 1000000000usize
+    const limbs = rawStack(360)
+    value = input
+    used: usize = 0
     while true:
         rawStore(rawOffset(limbs, used * 4), rawU32(remainder(value, base)))
         used = used + 1
         value = value / base
         if value == 0:
             break
-    local mutable multiplier: usize = 2
-    local mutable scale = 0
-    local mutable steps = power
+    multiplier: usize = 2
+    scale = 0
+    steps = power
     if power < 0:
         multiplier = 5
         scale = power
         steps = -power
     while steps > 0:
-        local mutable i: usize = 0
-        local mutable carry: usize = 0
+        i: usize = 0
+        carry: usize = 0
         while i < used:
-            local address = rawOffset(limbs, i * 4)
-            local product = rawUsize(rawWord(address)) * multiplier + carry
+            const address = rawOffset(limbs, i * 4)
+            const product = rawUsize(rawWord(address)) * multiplier + carry
             rawStore(address, rawU32(remainder(product, base)))
             carry = product / base
             i = i + 1
@@ -546,11 +546,11 @@ def dyadic(input: usize, power: i32, output: pointer) returns decimal:
             used = used + 1
         steps = steps - 1
     used = used - 1
-    local mutable length = digits(rawUsize(rawWord(rawOffset(limbs, used * 4))), output)
+    length = digits(rawUsize(rawWord(rawOffset(limbs, used * 4))), output)
     while used > 0:
         used = used - 1
-        local mutable remaining = rawUsize(rawWord(rawOffset(limbs, used * 4)))
-        local mutable j: usize = 9
+        remaining = rawUsize(rawWord(rawOffset(limbs, used * 4)))
+        j: usize = 9
         while j > 0:
             j = j - 1
             rawStore(rawOffset(output, length + j), rawU8(48usize + remainder(remaining, 10)))
@@ -559,14 +559,14 @@ def dyadic(input: usize, power: i32, output: pointer) returns decimal:
     return decimal { bytes = output, length = rawI32(length), scale = scale }
 
 def compareDecimal(value: usize, scale: i32, bound: decimal) returns i32:
-    local bytes = rawStack(20)
-    local length = rawI32(digits(value, bytes))
+    const bytes = rawStack(20)
+    const length = rawI32(digits(value, bytes))
     if length + scale != bound.length + bound.scale:
         return length + scale - bound.length - bound.scale
-    local mutable i = 0
+    i = 0
     while i < length or i < bound.length:
-        local mutable a = 48u8
-        local mutable b = 48u8
+        a = 48u8
+        b = 48u8
         if i < length:
             a = rawByte(rawOffset(bytes, rawUsize(i)))
         if i < bound.length:
@@ -577,29 +577,29 @@ def compareDecimal(value: usize, scale: i32, bound: decimal) returns i32:
     return 0
 
 def roundsTo(value: usize, scale: i32, low: decimal, high: decimal, closed: bool) returns bool:
-    local a = compareDecimal(value, scale, low)
-    local b = compareDecimal(value, scale, high)
+    const a = compareDecimal(value, scale, low)
+    const b = compareDecimal(value, scale, high)
     return (a > 0 or (closed and a == 0)) and (b < 0 or (closed and b == 0))
 
 def writeDecimal(sink: pointer, input: usize, inputScale: i32):
-    local mutable value = input
-    local mutable scale = inputScale
+    value = input
+    scale = inputScale
     while remainder(value, 10) == 0:
         value = value / 10
         scale = scale + 1
-    local bytes = rawStack(20)
-    local best = rawStack(28)
-    local candidate = rawStack(28)
-    local n = rawI32(digits(value, bytes))
-    local point = n + scale
-    local mutable fixedLength = n + 1
+    const bytes = rawStack(20)
+    const best = rawStack(28)
+    const candidate = rawStack(28)
+    const n = rawI32(digits(value, bytes))
+    const point = n + scale
+    fixedLength = n + 1
     if point <= 0:
         fixedLength = 2 - point + n
     elseif point >= n:
         fixedLength = point
-    local mutable bestLength: usize = 28
+    bestLength: usize = 28
     if fixedLength < 28:
-        local mutable cursor: usize = 0
+        cursor: usize = 0
         if point <= 0:
             rawStore(best, 48u8)
             rawStore(rawOffset(best, 1), 46u8)
@@ -607,7 +607,7 @@ def writeDecimal(sink: pointer, input: usize, inputScale: i32):
             while cursor < rawUsize(2 - point):
                 rawStore(rawOffset(best, cursor), 48u8)
                 cursor = cursor + 1
-        local mutable i = 0
+        i = 0
         while i < n:
             if i > 0 and i == point:
                 rawStore(rawOffset(best, cursor), 46u8)
@@ -619,12 +619,12 @@ def writeDecimal(sink: pointer, input: usize, inputScale: i32):
             rawStore(rawOffset(best, cursor), 48u8)
             cursor = cursor + 1
         bestLength = cursor
-    local mutable split = 1
+    split = 1
     while split <= n:
-        local exponent = point - split
+        const exponent = point - split
         if exponent != 0:
-            local mutable cursor: usize = 0
-            local mutable i = 0
+            cursor: usize = 0
+            i = 0
             while i < n:
                 if i == split:
                     rawStore(rawOffset(candidate, cursor), 46u8)
@@ -634,14 +634,14 @@ def writeDecimal(sink: pointer, input: usize, inputScale: i32):
                 i = i + 1
             rawStore(rawOffset(candidate, cursor), 101u8)
             cursor = cursor + 1
-            local mutable magnitude = exponent
+            magnitude = exponent
             if exponent < 0:
                 rawStore(rawOffset(candidate, cursor), 45u8)
                 cursor = cursor + 1
                 magnitude = -exponent
             cursor = cursor + digits(rawUsize(magnitude), rawOffset(candidate, cursor))
             if cursor < bestLength:
-                local copied = memcpy(best, candidate, cursor)
+                const copied = memcpy(best, candidate, cursor)
                 bestLength = cursor
         split = split + 1
     outputBytes(sink, best, bestLength)
@@ -649,11 +649,11 @@ def writeDecimal(sink: pointer, input: usize, inputScale: i32):
 def roundUp(input: decimal, kept: i32, odd: bool) returns bool:
     if kept >= input.length:
         return false
-    local next = rawByte(rawOffset(input.bytes, rawUsize(kept)))
+    const next = rawByte(rawOffset(input.bytes, rawUsize(kept)))
     if next > 53 or (next == 53 and odd):
         return true
     if next == 53:
-        local mutable cursor = kept + 1
+        cursor = kept + 1
         while cursor < input.length:
             if rawByte(rawOffset(input.bytes, rawUsize(cursor))) != 48:
                 return true
@@ -663,18 +663,18 @@ def roundUp(input: decimal, kept: i32, odd: bool) returns bool:
 def roundedFixed(input: decimal, precision: usize) returns decimal:
     if input.scale >= 0 or precision >= rawUsize(-input.scale):
         return input
-    local point = input.length + input.scale
-    local kept = point + rawI32(precision)
+    const point = input.length + input.scale
+    const kept = point + rawI32(precision)
     if kept >= 0:
-        local mutable odd = false
+        odd = false
         if kept > 0:
             odd = rawAnd(rawUsize(rawByte(rawOffset(input.bytes, rawUsize(kept - 1)))), 1) != 0
         if roundUp(input, kept, odd):
-            local mutable cursor = kept
+            cursor = kept
             while cursor > 0:
                 cursor = cursor - 1
-                local digit = rawOffset(input.bytes, rawUsize(cursor))
-                local byte = rawByte(digit)
+                const digit = rawOffset(input.bytes, rawUsize(cursor))
+                const byte = rawByte(digit)
                 if byte != 57:
                     rawStore(digit, byte + 1)
                     return decimal { bytes = input.bytes, length = kept, scale = point - kept }
@@ -688,15 +688,15 @@ def roundedFixed(input: decimal, precision: usize) returns decimal:
 
 def formatZeros(sink: pointer, count: usize):
     if count != 0:
-        local cleared = memset(formatSpace(sink, count), 48, count)
+        const cleared = memset(formatSpace(sink, count), 48, count)
 
 def fixedDecimal(sink: pointer, exact: decimal, precision: usize):
-    local input = roundedFixed(exact, precision)
-    local point = input.length + input.scale
+    const input = roundedFixed(exact, precision)
+    const point = input.length + input.scale
     if point <= 0:
         outputText(sink, "0")
     else:
-        local mutable whole = input.length
+        whole = input.length
         if point < whole:
             whole = point
         dahl_format_text(sink, input.bytes, rawUsize(whole))
@@ -704,17 +704,17 @@ def fixedDecimal(sink: pointer, exact: decimal, precision: usize):
     if precision == 0:
         return
     outputText(sink, ".")
-    local mutable start = point
-    local mutable remaining = precision
+    start = point
+    remaining = precision
     if point < 0:
         start = 0
-        local mutable zeros = rawUsize(-point)
+        zeros = rawUsize(-point)
         if zeros > remaining:
             zeros = remaining
         formatZeros(sink, zeros)
         remaining = remaining - zeros
     if start < input.length:
-        local mutable amount = rawUsize(input.length - start)
+        amount = rawUsize(input.length - start)
         if amount > remaining:
             amount = remaining
         dahl_format_text(sink, rawOffset(input.bytes, rawUsize(start)), amount)
@@ -722,10 +722,10 @@ def fixedDecimal(sink: pointer, exact: decimal, precision: usize):
     formatZeros(sink, remaining)
 
 def formatFloat(sink: pointer, bits: usize, fractionBits: usize, exponentBits: usize, bias: i32, precision: usize, fixed: bool):
-    local leading = rawShiftLeft(1, fractionBits)
-    local fraction = rawAnd(bits, leading - 1)
-    local exponentMask = rawShiftLeft(1, exponentBits) - 1
-    local exponent = rawAnd(rawShiftRight(bits, fractionBits), exponentMask)
+    const leading = rawShiftLeft(1, fractionBits)
+    const fraction = rawAnd(bits, leading - 1)
+    const exponentMask = rawShiftLeft(1, exponentBits) - 1
+    const exponent = rawAnd(rawShiftRight(bits, fractionBits), exponentMask)
     if exponent == exponentMask and fraction != 0:
         outputText(sink, "nan")
         return
@@ -740,35 +740,35 @@ def formatFloat(sink: pointer, bits: usize, fractionBits: usize, exponentBits: u
             outputText(sink, ".")
             formatZeros(sink, precision)
         return
-    local mutable significand = fraction
-    local mutable normalExponent = 1
+    significand = fraction
+    normalExponent = 1
     if exponent != 0:
         significand = leading + fraction
         normalExponent = rawI32(exponent)
-    local center = significand * 4
-    local power = normalExponent - bias - rawI32(fractionBits) - 2
-    local exact = dyadic(center, power, rawStack(800))
+    const center = significand * 4
+    const power = normalExponent - bias - rawI32(fractionBits) - 2
+    const exact = dyadic(center, power, rawStack(800))
     if fixed:
         fixedDecimal(sink, exact, precision)
         return
-    local mutable lower = center - 1
+    lower = center - 1
     if fraction != 0 or exponent <= 1:
         lower = lower - 1
-    local low = dyadic(lower, power, rawStack(800))
-    local high = dyadic(center + 2, power, rawStack(800))
-    local closed = rawAnd(significand, 1) == 0
-    local mutable floor: usize = 0
-    local mutable limit = 17
+    const low = dyadic(lower, power, rawStack(800))
+    const high = dyadic(center + 2, power, rawStack(800))
+    const closed = rawAnd(significand, 1) == 0
+    floor: usize = 0
+    limit = 17
     if fractionBits == 23:
         limit = 9
-    local mutable places = 1
+    places = 1
     while places <= limit:
         floor = floor * 10
         if places <= exact.length:
             floor = floor + rawUsize(rawByte(rawOffset(exact.bytes, rawUsize(places - 1))) - 48u8)
-        local scale = exact.length + exact.scale - places
-        local mutable nearest = floor
-        local mutable other = floor + 1
+        const scale = exact.length + exact.scale - places
+        nearest = floor
+        other = floor + 1
         if roundUp(exact, places, rawAnd(floor, 1) != 0):
             nearest = floor + 1
             other = floor
@@ -794,14 +794,14 @@ export def dahl_native_f64(value: f64):
     dahl_format_f64(nil(), value, 0, false)
 
 def compareInput(input: decimal, bound: decimal, sticky: bool) returns i32:
-    local aPoint = input.scale + input.length
-    local bPoint = bound.scale + bound.length
+    const aPoint = input.scale + input.length
+    const bPoint = bound.scale + bound.length
     if aPoint != bPoint:
         return aPoint - bPoint
-    local mutable i = 0
+    i = 0
     while i < input.length or i < bound.length:
-        local mutable a = 48u8
-        local mutable b = 48u8
+        a = 48u8
+        b = 48u8
         if i < input.length:
             a = rawByte(rawOffset(input.bytes, rawUsize(i)))
         if i < bound.length:
@@ -815,20 +815,20 @@ def compareInput(input: decimal, bound: decimal, sticky: bool) returns i32:
 
 # Search between adjacent IEEE encodings using exact decimal midpoints.
 def nearestEncoding(input: decimal, sticky: bool, fractionBits: usize, infinity: usize, bias: i32) returns usize:
-    local scratch = rawStack(800)
-    local leading = rawShiftLeft(1, fractionBits)
-    local mutable low: usize = 0
-    local mutable high = infinity
+    const scratch = rawStack(800)
+    const leading = rawShiftLeft(1, fractionBits)
+    low: usize = 0
+    high = infinity
     while low < high:
-        local mid = low + (high - low) / 2
-        local exponent = rawI32(rawShiftRight(mid, fractionBits))
-        local mutable significand = rawAnd(mid, leading - 1)
-        local mutable scale = 1 - bias
+        const mid = low + (high - low) / 2
+        const exponent = rawI32(rawShiftRight(mid, fractionBits))
+        significand = rawAnd(mid, leading - 1)
+        scale = 1 - bias
         if exponent != 0:
             significand = significand + leading
             scale = exponent - bias
-        local bound = dyadic(2 * significand + 1, scale - rawI32(fractionBits) - 1, scratch)
-        local order = compareInput(input, bound, sticky)
+        const bound = dyadic(2 * significand + 1, scale - rawI32(fractionBits) - 1, scratch)
+        const order = compareInput(input, bound, sticky)
         if order > 0 or (order == 0 and rawAnd(mid, 1) != 0):
             low = mid + 1
         else:
@@ -839,10 +839,10 @@ def nearestEncoding(input: decimal, sticky: bool, fractionBits: usize, infinity:
 def widenSingle(bits: usize) returns usize:
     if bits == 0:
         return 0
-    local leading = 8388608usize
-    local exponent = rawI32(bits / leading)
-    local mutable significand = remainder(bits, leading)
-    local mutable scale = exponent - 127
+    const leading = 8388608usize
+    const exponent = rawI32(bits / leading)
+    significand = remainder(bits, leading)
+    scale = exponent - 127
     if exponent == 0:
         scale = -126
         while significand < leading:
@@ -853,15 +853,15 @@ def widenSingle(bits: usize) returns usize:
     return rawShiftLeft(rawUsize(scale + 1023), 52) + rawShiftLeft(significand - leading, 29)
 
 export def dahl_parse_float(source: pointer, length: usize, flags: i32, output: pointer) returns bool:
-    local digitsBuffer = rawStack(800)
-    local mutable cursor: usize = 0
-    local mutable total = 0
-    local mutable point = -1
-    local mutable first = -1
-    local mutable saved: i32 = 0
-    local mutable sticky = false
+    const digitsBuffer = rawStack(800)
+    cursor: usize = 0
+    total = 0
+    point = -1
+    first = -1
+    saved: i32 = 0
+    sticky = false
     while cursor < length:
-        local ch = rawByte(rawOffset(source, cursor))
+        const ch = rawByte(rawOffset(source, cursor))
         if ch == 46 and point == -1:
             point = total
         elseif ch >= 48 and ch <= 57:
@@ -881,22 +881,22 @@ export def dahl_parse_float(source: pointer, length: usize, flags: i32, output: 
         return false
     if point == -1:
         point = total
-    local mutable exponent = 0
+    exponent = 0
     if cursor < length:
-        local marker = rawByte(rawOffset(source, cursor))
+        const marker = rawByte(rawOffset(source, cursor))
         if marker != 101 and marker != 69:
             return false
         cursor = cursor + 1
-        local mutable negative = false
+        negative = false
         if cursor < length:
-            local sign = rawByte(rawOffset(source, cursor))
+            const sign = rawByte(rawOffset(source, cursor))
             if sign == 45 or sign == 43:
                 negative = sign == 45
                 cursor = cursor + 1
         if cursor == length:
             return false
         while cursor < length:
-            local ch = rawByte(rawOffset(source, cursor))
+            const ch = rawByte(rawOffset(source, cursor))
             if ch < 48 or ch > 57:
                 return false
             if exponent < 100000000:
@@ -904,18 +904,18 @@ export def dahl_parse_float(source: pointer, length: usize, flags: i32, output: 
             cursor = cursor + 1
         if negative:
             exponent = -exponent
-    local singleTarget = rawAnd(rawUsize(flags), 1) != 0
-    local negativeTarget = rawAnd(rawUsize(flags), 2) != 0
-    local rawSingle = singleTarget and rawAnd(rawUsize(flags), 4) != 0
-    local mutable bits: usize = 0
+    const singleTarget = rawAnd(rawUsize(flags), 1) != 0
+    const negativeTarget = rawAnd(rawUsize(flags), 2) != 0
+    const rawSingle = singleTarget and rawAnd(rawUsize(flags), 4) != 0
+    bits: usize = 0
     if first >= 0:
-        local digitsPoint = point - first + exponent
+        const digitsPoint = point - first + exponent
         if digitsPoint > 310:
             return false
         if digitsPoint > -330:
-            local input = decimal { bytes = digitsBuffer, length = saved, scale = digitsPoint - saved }
+            const input = decimal { bytes = digitsBuffer, length = saved, scale = digitsPoint - saved }
             if singleTarget:
-                local single = nearestEncoding(input, sticky, 23, 2139095040usize, 127)
+                const single = nearestEncoding(input, sticky, 23, 2139095040usize, 127)
                 if single == 2139095040usize:
                     return false
                 if rawSingle:
@@ -935,8 +935,8 @@ export def dahl_parse_float(source: pointer, length: usize, flags: i32, output: 
     return true
 
 export def dahl_native_scalar_len(data: pointer, length: usize) returns usize:
-    local mutable i: usize = 0
-    local mutable count: usize = 0
+    i: usize = 0
+    count: usize = 0
     while i < length:
         if not continuation(rawByte(rawOffset(data, i))):
             count = count + 1
@@ -950,25 +950,25 @@ export def dahl_native_text_equal(first: pointer, firstLen: usize, second: point
     return firstLen == secondLen and memcmp(first, second, firstLen) == 0
 
 export def dahl_native_utf8_valid(data: pointer, length: usize) returns bool:
-    local mutable i: usize = 0
+    i: usize = 0
     while i < length:
-        local lead = rawByte(rawOffset(data, i))
+        const lead = rawByte(rawOffset(data, i))
         i = i + 1
         if lead < 128:
             continue
         if lead < 194 or lead > 244:
             return false
-        local mutable width: usize = 1
+        width: usize = 1
         if lead >= 240:
             width = 3
         elseif lead >= 224:
             width = 2
         if length - i < width:
             return false
-        local first = rawByte(rawOffset(data, i))
+        const first = rawByte(rawOffset(data, i))
         if (lead == 224 and first < 160) or (lead == 237 and first >= 160) or (lead == 240 and first < 144) or (lead == 244 and first >= 144):
             return false
-        local n = i + width
+        const n = i + width
         while i < n:
             if not continuation(rawByte(rawOffset(data, i))):
                 return false
@@ -978,28 +978,28 @@ export def dahl_native_utf8_valid(data: pointer, length: usize) returns bool:
 export def dahl_native_string_join(first: pointer, firstLen: usize, second: pointer, secondLen: usize, outData: pointer, outLength: pointer) returns bool:
     if firstLen > largest - secondLen:
         return false
-    local count = firstLen + secondLen
-    local data = dahl_native_alloc(count)
+    const count = firstLen + secondLen
+    const data = dahl_native_alloc(count)
     if count > 0:
         if data == nil():
             return false
-        local a = memcpy(data, first, firstLen)
-        local b = memcpy(rawOffset(data, firstLen), second, secondLen)
+        const a = memcpy(data, first, firstLen)
+        const b = memcpy(rawOffset(data, firstLen), second, secondLen)
     rawStore(outData, data)
     rawStore(outLength, count)
     return true
 
 export def dahl_native_reserve(arena: pointer, length: usize, width: usize, alignment: usize) returns pointer:
-    local cursorSlot = rawOffset(arena, 16)
-    local cursor = rawSize(cursorSlot)
-    local capacity = rawSize(rawOffset(arena, 8))
+    const cursorSlot = rawOffset(arena, 16)
+    const cursor = rawSize(cursorSlot)
+    const capacity = rawSize(rawOffset(arena, 8))
     if width != 0 and length > largest / width:
         return nil()
-    local padding = alignment - 1
+    const padding = alignment - 1
     if cursor > largest - padding:
         return nil()
-    local start = rawAnd(cursor + padding, wrappingSub(0usize, alignment))
-    local count = length * width
+    const start = rawAnd(cursor + padding, wrappingSub(0usize, alignment))
+    const count = length * width
     if start > capacity or count > capacity - start:
         return nil()
     if count == 0:
@@ -1015,7 +1015,7 @@ constant threadDiscard: usize = 32
 constant threadTaken: usize = 40
 
 def launchThread(entry: pointer, payload: pointer) returns pointer:
-    local handle = CreateThread(nil(), 0, entry, payload, 0, nil())
+    const handle = CreateThread(nil(), 0, entry, payload, 0, nil())
     if handle == nil():
         rawTrap()
     countEvent(countThreads)
@@ -1030,7 +1030,7 @@ def waitThread(handle: pointer):
         rawTrap()
 
 export def dahl_native_thread_start(group: pointer, payload: pointer, runCallback: pointer, discardCallback: pointer) returns pointer:
-    local job = dahl_native_require(48)
+    const job = dahl_native_require(48)
     rawStore(job, rawPointer(group))
     rawStore(rawOffset(job, threadPayload), payload)
     rawStore(rawOffset(job, threadRun), runCallback)
@@ -1046,18 +1046,18 @@ export def dahl_native_thread_take(job: pointer) returns pointer:
     return rawPointer(rawOffset(job, threadPayload))
 
 export def dahl_native_threads_close(group: pointer):
-    local mutable job = rawPointer(group)
+    job = rawPointer(group)
     while job != nil():
         waitThread(rawPointer(rawOffset(job, threadHandle)))
         job = rawPointer(job)
     job = rawPointer(group)
     rawStore(group, nil())
     while job != nil():
-        local next = rawPointer(job)
-        local payload = rawPointer(rawOffset(job, threadPayload))
+        const next = rawPointer(job)
+        const payload = rawPointer(rawOffset(job, threadPayload))
         if rawByte(rawOffset(job, threadTaken)) == 0:
             rawCallback(rawPointer(rawOffset(job, threadDiscard)), payload)
-        local closed = CloseHandle(rawPointer(rawOffset(job, threadHandle)))
+        const closed = CloseHandle(rawPointer(rawOffset(job, threadHandle)))
         dahl_native_free(payload)
         dahl_native_free(job)
         job = next
@@ -1094,9 +1094,9 @@ def increment(slot: pointer):
     rawStore(slot, rawSize(slot) + 1)
 
 def poolEntry(poolValue: pointer) returns u32:
-    local claimed = rawOffset(poolValue, poolClaimed)
-    local submitted = rawOffset(poolValue, poolSubmitted)
-    local stop = rawOffset(poolValue, poolStop)
+    const claimed = rawOffset(poolValue, poolClaimed)
+    const submitted = rawOffset(poolValue, poolSubmitted)
+    const stop = rawOffset(poolValue, poolStop)
     AcquireSRWLockExclusive(poolValue)
     while true:
         while rawByte(stop) == 0 and rawSize(claimed) == rawSize(submitted):
@@ -1104,10 +1104,10 @@ def poolEntry(poolValue: pointer) returns u32:
         if rawByte(stop) != 0:
             ReleaseSRWLockExclusive(poolValue)
             return 0
-        local index = rawSize(claimed)
+        const index = rawSize(claimed)
         increment(claimed)
-        local callback = rawPointer(rawOffset(rawPointer(rawOffset(poolValue, poolCallbacks)), index * 8))
-        local payload = rawOffset(rawPointer(rawOffset(poolValue, poolPayloads)), index * rawSize(rawOffset(poolValue, poolStride)))
+        const callback = rawPointer(rawOffset(rawPointer(rawOffset(poolValue, poolCallbacks)), index * 8))
+        const payload = rawOffset(rawPointer(rawOffset(poolValue, poolPayloads)), index * rawSize(rawOffset(poolValue, poolStride)))
         ReleaseSRWLockExclusive(poolValue)
         rawCallback(callback, payload)
         AcquireSRWLockExclusive(poolValue)
@@ -1117,10 +1117,10 @@ def poolEntry(poolValue: pointer) returns u32:
 export def dahl_native_pool_new(workers: usize, capacity: usize, jobBytes: usize) returns pointer:
     if workers == 0 or capacity == 0 or jobBytes == 0:
         rawTrap()
-    local stride = rawAnd(jobBytes + 15, 18446744073709551600usize)
-    local poolValue = dahl_native_require(112)
-    local cleared = memset(poolValue, 0, 112)
-    local workerList = dahl_native_require(workers * 8)
+    const stride = rawAnd(jobBytes + 15, 18446744073709551600usize)
+    const poolValue = dahl_native_require(112)
+    const cleared = memset(poolValue, 0, 112)
+    const workerList = dahl_native_require(workers * 8)
     rawStore(rawOffset(poolValue, poolWorkers), workerList)
     rawStore(rawOffset(poolValue, poolCallbacks), dahl_native_require(capacity * 8))
     rawStore(rawOffset(poolValue, poolPayloads), dahl_native_require(capacity * stride))
@@ -1128,7 +1128,7 @@ export def dahl_native_pool_new(workers: usize, capacity: usize, jobBytes: usize
     rawStore(rawOffset(poolValue, poolCapacity), capacity)
     rawStore(rawOffset(poolValue, poolBytes), jobBytes)
     rawStore(rawOffset(poolValue, poolStride), stride)
-    local mutable i: usize = 0
+    i: usize = 0
     while i < workers:
         rawStore(rawOffset(workerList, i * 8), launchThread(rawFunction(poolEntry), poolValue))
         i = i + 1
@@ -1139,12 +1139,12 @@ export def dahl_native_pool_drop(poolValue: pointer):
     rawStore(rawOffset(poolValue, poolStop), 1u8)
     WakeAllConditionVariable(rawOffset(poolValue, poolReady))
     ReleaseSRWLockExclusive(poolValue)
-    local workerList = rawPointer(rawOffset(poolValue, poolWorkers))
-    local mutable i: usize = 0
+    const workerList = rawPointer(rawOffset(poolValue, poolWorkers))
+    i: usize = 0
     while i < rawSize(rawOffset(poolValue, poolWorkerCount)):
-        local worker = rawPointer(rawOffset(workerList, i * 8))
+        const worker = rawPointer(rawOffset(workerList, i * 8))
         waitThread(worker)
-        local closed = CloseHandle(worker)
+        const closed = CloseHandle(worker)
         i = i + 1
     dahl_native_free(rawPointer(rawOffset(poolValue, poolPayloads)))
     dahl_native_free(rawPointer(rawOffset(poolValue, poolCallbacks)))
@@ -1158,21 +1158,21 @@ export def dahl_native_jobs_open(poolValue: pointer, limit: usize, group: pointe
     rawStore(rawOffset(group, 8), limit)
 
 export def dahl_native_jobs_submit(group: pointer, callback: pointer, payload: pointer, bytes: usize):
-    local poolValue = rawPointer(group)
-    local submitted = rawOffset(poolValue, poolSubmitted)
+    const poolValue = rawPointer(group)
+    const submitted = rawOffset(poolValue, poolSubmitted)
     AcquireSRWLockExclusive(poolValue)
-    local index = rawSize(submitted)
+    const index = rawSize(submitted)
     if index >= rawSize(rawOffset(group, 8)) or bytes > rawSize(rawOffset(poolValue, poolBytes)):
         rawTrap()
-    local destination = rawOffset(rawPointer(rawOffset(poolValue, poolPayloads)), index * rawSize(rawOffset(poolValue, poolStride)))
-    local written = memcpy(destination, payload, bytes)
+    const destination = rawOffset(rawPointer(rawOffset(poolValue, poolPayloads)), index * rawSize(rawOffset(poolValue, poolStride)))
+    const written = memcpy(destination, payload, bytes)
     rawStore(rawOffset(rawPointer(rawOffset(poolValue, poolCallbacks)), index * 8), callback)
     increment(submitted)
     WakeConditionVariable(rawOffset(poolValue, poolReady))
     ReleaseSRWLockExclusive(poolValue)
 
 export def dahl_native_jobs_close(group: pointer):
-    local poolValue = rawPointer(group)
+    const poolValue = rawPointer(group)
     AcquireSRWLockExclusive(poolValue)
     while rawSize(rawOffset(poolValue, poolFinished)) != rawSize(rawOffset(poolValue, poolSubmitted)):
         waitCondition(rawOffset(poolValue, poolCompleted), poolValue)
@@ -1184,7 +1184,7 @@ export def dahl_native_jobs_close(group: pointer):
 def parChunkCount(length: usize, workers: usize, grain: usize) returns usize:
     if length == 0:
         return 0
-    local mutable chunks = length / grain
+    chunks = length / grain
     if chunks == 0:
         chunks = 1
     if chunks > workers:
@@ -1194,13 +1194,13 @@ def parChunkCount(length: usize, workers: usize, grain: usize) returns usize:
 def parChunks(poolValue: pointer, length: usize, grain: usize, jobBytes: usize) returns usize:
     if grain == 0:
         rawTrap()
-    local chunks = parChunkCount(length, rawSize(rawOffset(poolValue, poolWorkerCount)), grain)
+    const chunks = parChunkCount(length, rawSize(rawOffset(poolValue, poolWorkerCount)), grain)
     if length != 0 and (chunks == 0 or chunks > rawSize(rawOffset(poolValue, poolCapacity)) or rawSize(rawOffset(poolValue, poolBytes)) < jobBytes):
         rawTrap()
     return chunks
 
 def parAmount(length: usize, chunks: usize, chunk: usize) returns usize:
-    local width = length / chunks
+    const width = length / chunks
     if chunk < length - width * chunks:
         return width + 1
     return width
@@ -1212,33 +1212,33 @@ def parRequireSpan(length: usize, bytes: usize):
 export def dahl_native_par_scratch(length: usize, workers: usize, grain: usize, includesMask: bool) returns usize:
     if workers == 0 or grain == 0:
         return largest
-    local chunks = parChunkCount(length, workers, grain)
+    const chunks = parChunkCount(length, workers, grain)
     if chunks > largest / 8:
         return largest
-    local chunkBytes = chunks * 8
+    const chunkBytes = chunks * 8
     if not includesMask:
         return chunkBytes
     if length > largest - 7:
         return largest
-    local maskBytes = ((length + 7) / 8) * 8
+    const maskBytes = ((length + 7) / 8) * 8
     if maskBytes > largest - chunkBytes:
         return largest
     return maskBytes + chunkBytes
 
 def parIndexedJob(payload: pointer, scatter: bool):
-    local input = rawPointer(payload)
-    local indexes = rawPointer(rawOffset(payload, 8))
-    local output = rawPointer(rawOffset(payload, 16))
-    local count = rawSize(rawOffset(payload, 24))
-    local bytes = rawSize(rawOffset(payload, 32))
+    const input = rawPointer(payload)
+    const indexes = rawPointer(rawOffset(payload, 8))
+    const output = rawPointer(rawOffset(payload, 16))
+    const count = rawSize(rawOffset(payload, 24))
+    const bytes = rawSize(rawOffset(payload, 32))
     for offset in (0usize, count):
-        local index = rawSize(rawOffset(indexes, offset * 8))
-        local mutable sourceOffset = index
-        local mutable destinationOffset = offset
+        const index = rawSize(rawOffset(indexes, offset * 8))
+        sourceOffset = index
+        destinationOffset = offset
         if scatter:
             sourceOffset = offset
             destinationOffset = index
-        local copied = memcpy(rawOffset(output, destinationOffset * bytes), rawOffset(input, sourceOffset * bytes), bytes)
+        const copied = memcpy(rawOffset(output, destinationOffset * bytes), rawOffset(input, sourceOffset * bytes), bytes)
 
 def parGatherJob(payload: pointer):
     parIndexedJob(payload, false)
@@ -1247,22 +1247,22 @@ def parScatterJob(payload: pointer):
     parIndexedJob(payload, true)
 
 export def dahl_native_par_indexed(poolValue: pointer, input: pointer, inputLength: usize, indexes: pointer, count: usize, output: pointer, outputLength: usize, bytes: usize, grain: usize, scatter: bool):
-    local chunks = parChunks(poolValue, count, grain, 40)
+    const chunks = parChunks(poolValue, count, grain, 40)
     if chunks == 0 or bytes == 0:
         return
     parRequireSpan(inputLength, bytes)
     parRequireSpan(outputLength, bytes)
     parRequireSpan(count, 8)
-    local group = rawStack(16)
-    local payload = rawStack(40)
-    local mutable callback = rawFunction(parGatherJob)
+    const group = rawStack(16)
+    const payload = rawStack(40)
+    callback = rawFunction(parGatherJob)
     if scatter:
         callback = rawFunction(parScatterJob)
     rawStore(rawOffset(payload, 32), bytes)
-    local mutable offset = 0usize
+    offset = 0usize
     dahl_native_jobs_open(poolValue, chunks, group)
     for chunk in (0usize, chunks):
-        local amount = parAmount(count, chunks, chunk)
+        const amount = parAmount(count, chunks, chunk)
         if scatter:
             rawStore(payload, rawOffset(input, offset * bytes))
             rawStore(rawOffset(payload, 16), output)
@@ -1276,22 +1276,22 @@ export def dahl_native_par_indexed(poolValue: pointer, input: pointer, inputLeng
     dahl_native_jobs_close(group)
 
 def parMap(poolValue: pointer, input: pointer, second: pointer, output: pointer, length: usize, inputBytes: usize, secondBytes: usize, outputBytes: usize, grain: usize, callback: pointer):
-    local mutable jobBytes = 24usize
+    jobBytes = 24usize
     if secondBytes != 0:
         jobBytes = 32
-    local chunks = parChunks(poolValue, length, grain, jobBytes)
+    const chunks = parChunks(poolValue, length, grain, jobBytes)
     if chunks == 0:
         return
     parRequireSpan(length, inputBytes)
     parRequireSpan(length, outputBytes)
     if secondBytes != 0:
         parRequireSpan(length, secondBytes)
-    local group = rawStack(16)
-    local payload = rawStack(32)
-    local mutable position = 0usize
+    const group = rawStack(16)
+    const payload = rawStack(32)
+    position = 0usize
     dahl_native_jobs_open(poolValue, chunks, group)
     for chunk in (0usize, chunks):
-        local amount = parAmount(length, chunks, chunk)
+        const amount = parAmount(length, chunks, chunk)
         rawStore(payload, rawOffset(input, position * inputBytes))
         rawStore(rawOffset(payload, 8), rawOffset(output, position * outputBytes))
         rawStore(rawOffset(payload, 16), amount)
@@ -1308,29 +1308,29 @@ export def dahl_native_par_zip(poolValue: pointer, input: pointer, second: point
     parMap(poolValue, input, second, output, length, inputBytes, secondBytes, outputBytes, grain, callback)
 
 def parFilterWrite(payload: pointer):
-    local input = rawPointer(payload)
-    local mask = rawPointer(rawOffset(payload, 8))
-    local length = rawSize(rawOffset(payload, 16))
-    local bytes = rawSize(rawOffset(payload, 32))
-    local mutable output = rawPointer(rawOffset(payload, 24))
+    const input = rawPointer(payload)
+    const mask = rawPointer(rawOffset(payload, 8))
+    const length = rawSize(rawOffset(payload, 16))
+    const bytes = rawSize(rawOffset(payload, 32))
+    output = rawPointer(rawOffset(payload, 24))
     for item in (0usize, length):
         if rawByte(rawOffset(mask, item)) != 0u8:
-            local copied = memcpy(output, rawOffset(input, item * bytes), bytes)
+            const copied = memcpy(output, rawOffset(input, item * bytes), bytes)
             output = rawOffset(output, bytes)
 
 export def dahl_native_par_filter(poolValue: pointer, input: pointer, output: pointer, length: usize, bytes: usize, grain: usize, mask: pointer, maskLength: usize, counts: pointer, countLength: usize, selectJob: pointer) returns usize:
-    local chunks = parChunks(poolValue, length, grain, 40)
+    const chunks = parChunks(poolValue, length, grain, 40)
     if chunks == 0:
         return 0
     parRequireSpan(length, bytes)
     if maskLength < length or countLength < chunks:
         rawTrap()
-    local group = rawStack(16)
-    local payload = rawStack(40)
-    local mutable position = 0usize
+    const group = rawStack(16)
+    const payload = rawStack(40)
+    position = 0usize
     dahl_native_jobs_open(poolValue, chunks, group)
     for chunk in (0usize, chunks):
-        local amount = parAmount(length, chunks, chunk)
+        const amount = parAmount(length, chunks, chunk)
         rawStore(payload, rawOffset(input, position * bytes))
         rawStore(rawOffset(payload, 8), rawOffset(mask, position))
         rawStore(rawOffset(payload, 16), amount)
@@ -1338,11 +1338,11 @@ export def dahl_native_par_filter(poolValue: pointer, input: pointer, output: po
         dahl_native_jobs_submit(group, selectJob, payload, 32)
         position = position + amount
     dahl_native_jobs_close(group)
-    local mutable selected = 0usize
+    selected = 0usize
     position = 0
     dahl_native_jobs_open(poolValue, chunks, group)
     for chunk in (0usize, chunks):
-        local amount = parAmount(length, chunks, chunk)
+        const amount = parAmount(length, chunks, chunk)
         rawStore(payload, rawOffset(input, position * bytes))
         rawStore(rawOffset(payload, 8), rawOffset(mask, position))
         rawStore(rawOffset(payload, 16), amount)
@@ -1376,12 +1376,12 @@ def parCombine(operation: usize, mask: usize, left: usize, right: usize) returns
     if operation == 4:
         return rawAnd(left, right)
     if operation == 7:
-        local a = rawU32(left)
-        local b = rawU32(rawShiftRight(left, 32))
-        local c = rawU32(right)
-        local d = rawU32(rawShiftRight(right, 32))
-        local scale = wrappingMul(c, a)
-        local offset = wrappingAdd(wrappingMul(c, b), d)
+        const a = rawU32(left)
+        const b = rawU32(rawShiftRight(left, 32))
+        const c = rawU32(right)
+        const d = rawU32(rawShiftRight(right, 32))
+        const scale = wrappingMul(c, a)
+        const offset = wrappingAdd(wrappingMul(c, b), d)
         return rawUsize(scale) + rawShiftLeft(rawUsize(offset), 32)
     if (operation == 5 and left < right) or (operation == 6 and left > right):
         return left
@@ -1408,48 +1408,48 @@ def parWriteWord(address: pointer, bytes: usize, operation: usize, value: usize)
         rawStore(address, value)
 
 def parFoldChunk(payload: pointer):
-    local input = rawPointer(payload)
-    local output = rawPointer(rawOffset(payload, 8))
-    local length = rawSize(rawOffset(payload, 16))
-    local bytes = rawSize(rawOffset(payload, 24))
-    local operation = rawSize(rawOffset(payload, 32))
-    local scratch = rawPointer(rawOffset(payload, 40))
-    local mask = parWordMask(bytes)
-    local mutable total = parIdentity(operation, bytes)
+    const input = rawPointer(payload)
+    const output = rawPointer(rawOffset(payload, 8))
+    const length = rawSize(rawOffset(payload, 16))
+    const bytes = rawSize(rawOffset(payload, 24))
+    const operation = rawSize(rawOffset(payload, 32))
+    const scratch = rawPointer(rawOffset(payload, 40))
+    const mask = parWordMask(bytes)
+    total = parIdentity(operation, bytes)
     for index in (0usize, length):
-        local offset = index * bytes
+        const offset = index * bytes
         total = parCombine(operation, mask, total, parReadWord(rawOffset(input, offset), bytes, operation))
         if output != nil():
             parWriteWord(rawOffset(output, offset), bytes, operation, total)
     rawStore(scratch, total)
 
 def parApplyPrefix(payload: pointer):
-    local output = rawPointer(rawOffset(payload, 8))
-    local length = rawSize(rawOffset(payload, 16))
-    local bytes = rawSize(rawOffset(payload, 24))
-    local operation = rawSize(rawOffset(payload, 32))
-    local prefix = rawSize(rawOffset(payload, 40))
-    local mask = parWordMask(bytes)
+    const output = rawPointer(rawOffset(payload, 8))
+    const length = rawSize(rawOffset(payload, 16))
+    const bytes = rawSize(rawOffset(payload, 24))
+    const operation = rawSize(rawOffset(payload, 32))
+    const prefix = rawSize(rawOffset(payload, 40))
+    const mask = parWordMask(bytes)
     for index in (0usize, length):
-        local target = rawOffset(output, index * bytes)
+        const target = rawOffset(output, index * bytes)
         parWriteWord(target, bytes, operation, parCombine(operation, mask, prefix, parReadWord(target, bytes, operation)))
 
 export def dahl_native_par_fold(poolValue: pointer, input: pointer, output: pointer, length: usize, bytes: usize, operation: usize, grain: usize, scratch: pointer, scratchLength: usize) returns usize:
-    local chunks = parChunks(poolValue, length, grain, 48)
-    local mutable total = parIdentity(operation, bytes)
+    const chunks = parChunks(poolValue, length, grain, 48)
+    total = parIdentity(operation, bytes)
     if chunks == 0:
         return total
     parRequireSpan(length, bytes)
     if scratchLength < chunks:
         rawTrap()
-    local group = rawStack(16)
-    local payload = rawStack(48)
+    const group = rawStack(16)
+    const payload = rawStack(48)
     rawStore(rawOffset(payload, 24), bytes)
     rawStore(rawOffset(payload, 32), operation)
-    local mutable position = 0usize
+    position = 0usize
     dahl_native_jobs_open(poolValue, chunks, group)
     for chunk in (0usize, chunks):
-        local amount = parAmount(length, chunks, chunk)
+        const amount = parAmount(length, chunks, chunk)
         rawStore(payload, rawOffset(input, position * bytes))
         if output == nil():
             rawStore(rawOffset(payload, 8), nil())
@@ -1460,13 +1460,13 @@ export def dahl_native_par_fold(poolValue: pointer, input: pointer, output: poin
         dahl_native_jobs_submit(group, rawFunction(parFoldChunk), payload, 48)
         position = position + amount
     dahl_native_jobs_close(group)
-    local mask = parWordMask(bytes)
+    const mask = parWordMask(bytes)
     if output != nil() and chunks > 1:
         position = parAmount(length, chunks, 0)
         total = rawSize(scratch)
         dahl_native_jobs_open(poolValue, chunks - 1, group)
         for chunk in (1usize, chunks):
-            local amount = parAmount(length, chunks, chunk)
+            const amount = parAmount(length, chunks, chunk)
             rawStore(rawOffset(payload, 8), rawOffset(output, position * bytes))
             rawStore(rawOffset(payload, 16), amount)
             rawStore(rawOffset(payload, 40), total)
@@ -1480,10 +1480,10 @@ export def dahl_native_par_fold(poolValue: pointer, input: pointer, output: poin
     return total
 
 def parSegmentAt(offsets: pointer, count: usize, index: usize) returns usize:
-    local mutable first = 0usize
-    local mutable stop = count - 1
+    first = 0usize
+    stop = count - 1
     while stop - first > 1:
-        local midpoint = first + (stop - first) / 2
+        const midpoint = first + (stop - first) / 2
         if rawSize(atWordOffset(offsets, midpoint)) <= index:
             first = midpoint
         else:
@@ -1494,51 +1494,51 @@ def atWordOffset(data: pointer, index: usize) returns pointer:
     return rawOffset(data, index * 8)
 
 def parSegmentChunk(payload: pointer):
-    local input = rawPointer(payload)
-    local output = rawPointer(rawOffset(payload, 8))
-    local first = rawSize(rawOffset(payload, 16))
-    local stop = rawSize(rawOffset(payload, 24))
-    local offsets = rawPointer(rawOffset(payload, 32))
-    local offsetCount = rawSize(rawOffset(payload, 40))
-    local bytes = rawSize(rawOffset(payload, 48))
-    local operation = rawSize(rawOffset(payload, 56))
-    local subtotal = rawPointer(rawOffset(payload, 64))
-    local identity = parIdentity(operation, bytes)
-    local mask = parWordMask(bytes)
-    local mutable segment = parSegmentAt(offsets, offsetCount, first)
-    local mutable boundary = rawSize(atWordOffset(offsets, segment + 1))
-    local mutable accum = identity
+    const input = rawPointer(payload)
+    const output = rawPointer(rawOffset(payload, 8))
+    const first = rawSize(rawOffset(payload, 16))
+    const stop = rawSize(rawOffset(payload, 24))
+    const offsets = rawPointer(rawOffset(payload, 32))
+    const offsetCount = rawSize(rawOffset(payload, 40))
+    const bytes = rawSize(rawOffset(payload, 48))
+    const operation = rawSize(rawOffset(payload, 56))
+    const subtotal = rawPointer(rawOffset(payload, 64))
+    const identity = parIdentity(operation, bytes)
+    const mask = parWordMask(bytes)
+    segment = parSegmentAt(offsets, offsetCount, first)
+    boundary = rawSize(atWordOffset(offsets, segment + 1))
+    accum = identity
     for index in (first, stop):
         if index == boundary:
             while boundary <= index:
                 segment = segment + 1
                 boundary = rawSize(atWordOffset(offsets, segment + 1))
             accum = identity
-        local offset = index * bytes
+        const offset = index * bytes
         accum = parCombine(operation, mask, accum, parReadWord(rawOffset(input, offset), bytes, operation))
         parWriteWord(rawOffset(output, offset), bytes, operation, accum)
     rawStore(subtotal, accum)
 
 export def dahl_native_par_segmented(poolValue: pointer, input: pointer, output: pointer, offsets: pointer, length: usize, offsetCount: usize, bytes: usize, operation: usize, grain: usize, scratch: pointer, scratchLength: usize):
-    local chunks = parChunks(poolValue, length, grain, 72)
+    const chunks = parChunks(poolValue, length, grain, 72)
     if chunks == 0:
         return
     parRequireSpan(length, bytes)
     parRequireSpan(offsetCount, 8)
     if scratchLength < chunks:
         rawTrap()
-    local group = rawStack(16)
-    local payload = rawStack(72)
+    const group = rawStack(16)
+    const payload = rawStack(72)
     rawStore(payload, input)
     rawStore(rawOffset(payload, 8), output)
     rawStore(rawOffset(payload, 32), offsets)
     rawStore(rawOffset(payload, 40), offsetCount)
     rawStore(rawOffset(payload, 48), bytes)
     rawStore(rawOffset(payload, 56), operation)
-    local mutable first = 0usize
+    first = 0usize
     dahl_native_jobs_open(poolValue, chunks, group)
     for chunk in (0usize, chunks):
-        local stop = first + parAmount(length, chunks, chunk)
+        const stop = first + parAmount(length, chunks, chunk)
         rawStore(rawOffset(payload, 16), first)
         rawStore(rawOffset(payload, 24), stop)
         rawStore(rawOffset(payload, 64), atWordOffset(scratch, chunk))
@@ -1547,20 +1547,20 @@ export def dahl_native_par_segmented(poolValue: pointer, input: pointer, output:
     dahl_native_jobs_close(group)
     if chunks == 1:
         return
-    local mask = parWordMask(bytes)
-    local mutable carry = parIdentity(operation, bytes)
-    local mutable previousSegment = offsetCount
+    const mask = parWordMask(bytes)
+    carry = parIdentity(operation, bytes)
+    previousSegment = offsetCount
     first = 0
     rawStore(rawOffset(payload, 24), bytes)
     rawStore(rawOffset(payload, 32), operation)
     dahl_native_jobs_open(poolValue, chunks - 1, group)
     for chunk in (0usize, chunks):
-        local stop = first + parAmount(length, chunks, chunk)
-        local firstSegment = parSegmentAt(offsets, offsetCount, first)
-        local lastSegment = parSegmentAt(offsets, offsetCount, stop - 1)
-        local subtotal = rawSize(atWordOffset(scratch, chunk))
+        const stop = first + parAmount(length, chunks, chunk)
+        const firstSegment = parSegmentAt(offsets, offsetCount, first)
+        const lastSegment = parSegmentAt(offsets, offsetCount, stop - 1)
+        const subtotal = rawSize(atWordOffset(scratch, chunk))
         if firstSegment == previousSegment:
-            local mutable endOfPrefix = rawSize(atWordOffset(offsets, firstSegment + 1))
+            endOfPrefix = rawSize(atWordOffset(offsets, firstSegment + 1))
             if endOfPrefix > stop:
                 endOfPrefix = stop
             rawStore(rawOffset(payload, 8), rawOffset(output, first * bytes))
@@ -1581,16 +1581,16 @@ export def dahl_native_par_tree(poolValue: pointer, input: pointer, length: usiz
     if length <= 1:
         return input
     parRequireSpan(length, bytes)
-    local mutable source = input
-    local mutable output = primary
-    local mutable other = secondary
-    local mutable count = length
+    source = input
+    output = primary
+    other = secondary
+    count = length
     while count > 1:
-        local pairs = count / 2
+        const pairs = count / 2
         parMap(poolValue, source, nil(), output, pairs, bytes * 2, 0, bytes, grain, worker)
-        local even = pairs * 2
+        const even = pairs * 2
         if even != count:
-            local copied = memcpy(rawOffset(output, pairs * bytes), rawOffset(source, even * bytes), bytes)
+            const copied = memcpy(rawOffset(output, pairs * bytes), rawOffset(source, even * bytes), bytes)
             count = pairs + 1
         else:
             count = pairs
@@ -1618,22 +1618,22 @@ def taskEntry(task: pointer):
     rawTrap()
 
 def initTask(scheduler: pointer, task: pointer, payload: pointer, runCallback: pointer, discard: pointer):
-    local list = rawOffset(scheduler, 8)
-    local cleared = memset(task, 0, 80)
+    const list = rawOffset(scheduler, 8)
+    const cleared = memset(task, 0, 80)
     rawStore(task, rawPointer(list))
     rawStore(rawOffset(task, taskLoop), scheduler)
     rawStore(rawOffset(task, taskPayload), payload)
     rawStore(rawOffset(task, taskRun), runCallback)
     rawStore(rawOffset(task, taskDiscard), discard)
-    local fiber = CreateFiberEx(0, 0, fiberFloatSwitch, rawFunction(taskEntry), task)
+    const fiber = CreateFiberEx(0, 0, fiberFloatSwitch, rawFunction(taskEntry), task)
     if fiber == nil():
         rawTrap()
     rawStore(rawOffset(task, taskFiber), fiber)
     rawStore(list, task)
 
 export def dahl_native_task_start(group: pointer, payload: pointer, runCallback: pointer, discardCallback: pointer) returns pointer:
-    local task = dahl_native_require(80)
-    local current = rawFiberData()
+    const task = dahl_native_require(80)
+    const current = rawFiberData()
     initTask(rawPointer(rawOffset(current, taskLoop)), task, payload, runCallback, discardCallback)
     rawStore(rawOffset(task, taskSibling), rawPointer(group))
     rawStore(group, task)
@@ -1641,8 +1641,8 @@ export def dahl_native_task_start(group: pointer, payload: pointer, runCallback:
 
 def waitTask(task: pointer):
     if rawByte(rawOffset(task, taskDone)) == 0:
-        local current = rawFiberData()
-        local waiting = rawOffset(current, taskWaiting)
+        const current = rawFiberData()
+        const waiting = rawOffset(current, taskWaiting)
         rawStore(waiting, task)
         SwitchToFiber(rawPointer(rawPointer(rawOffset(current, taskLoop))))
         rawStore(waiting, nil())
@@ -1653,20 +1653,20 @@ export def dahl_native_task_take(task: pointer) returns pointer:
     return rawPointer(rawOffset(task, taskPayload))
 
 export def dahl_native_tasks_close(group: pointer):
-    local mutable task = rawPointer(group)
+    task = rawPointer(group)
     while task != nil():
         waitTask(task)
         task = rawPointer(rawOffset(task, taskSibling))
-    local scheduler = rawPointer(rawOffset(rawFiberData(), taskLoop))
+    const scheduler = rawPointer(rawOffset(rawFiberData(), taskLoop))
     task = rawPointer(group)
     rawStore(group, nil())
     while task != nil():
-        local next = rawPointer(rawOffset(task, taskSibling))
-        local mutable link = rawOffset(scheduler, 8)
+        const next = rawPointer(rawOffset(task, taskSibling))
+        link = rawOffset(scheduler, 8)
         while rawPointer(link) != task:
             link = rawPointer(link)
         rawStore(link, rawPointer(task))
-        local payload = rawPointer(rawOffset(task, taskPayload))
+        const payload = rawPointer(rawOffset(task, taskPayload))
         if rawByte(rawOffset(task, taskTaken)) == 0:
             rawCallback(rawPointer(rawOffset(task, taskDiscard)), payload)
         DeleteFiber(rawPointer(rawOffset(task, taskFiber)))
@@ -1675,36 +1675,36 @@ export def dahl_native_tasks_close(group: pointer):
         task = next
 
 export def dahl_native_sleep(delay: u32) returns u8:
-    local current = rawFiberData()
+    const current = rawFiberData()
     rawStore(rawOffset(current, taskDeadline), GetTickCount64() + rawUsize(delay))
     if auditMode != 0:
-        local pending = rawCounterAdd(countAt(countTimers), 1) + 1
-        local peak = rawCounterMax(countAt(countPeakTimers), pending)
+        const pending = rawCounterAdd(countAt(countTimers), 1) + 1
+        const peak = rawCounterMax(countAt(countPeakTimers), pending)
     SwitchToFiber(rawPointer(rawPointer(rawOffset(current, taskLoop))))
     if auditMode != 0:
-        local previous = rawCounterAdd(countAt(countTimers), largest)
+        const previous = rawCounterAdd(countAt(countTimers), largest)
     return 0
 
 export def dahl_native_run(payload: pointer, runCallback: pointer):
-    local scheduler = rawStack(16)
-    local entry = rawStack(80)
-    local fiber = ConvertThreadToFiberEx(nil(), fiberFloatSwitch)
+    const scheduler = rawStack(16)
+    const entry = rawStack(80)
+    const fiber = ConvertThreadToFiberEx(nil(), fiberFloatSwitch)
     if fiber == nil():
         rawTrap()
     rawStore(scheduler, fiber)
-    local head = rawOffset(scheduler, 8)
+    const head = rawOffset(scheduler, 8)
     rawStore(head, nil())
     initTask(scheduler, entry, payload, runCallback, nil())
     while rawByte(rawOffset(entry, taskDone)) == 0:
-        local now = GetTickCount64()
-        local mutable earliest = largest
-        local mutable ready = nil()
-        local mutable link = head
+        const now = GetTickCount64()
+        earliest = largest
+        ready = nil()
+        link = head
         while rawPointer(link) != nil():
-            local task = rawPointer(link)
-            local dependency = rawPointer(rawOffset(task, taskWaiting))
+            const task = rawPointer(link)
+            const dependency = rawPointer(rawOffset(task, taskWaiting))
             if rawByte(rawOffset(task, taskDone)) == 0 and (dependency == nil() or rawByte(rawOffset(dependency, taskDone)) != 0):
-                local deadline = rawSize(rawOffset(task, taskDeadline))
+                const deadline = rawSize(rawOffset(task, taskDeadline))
                 if deadline <= now:
                     ready = task
                     break
@@ -1712,10 +1712,10 @@ export def dahl_native_run(payload: pointer, runCallback: pointer):
                     earliest = deadline
             link = task
         if ready != nil():
-            local next = rawPointer(ready)
+            const next = rawPointer(ready)
             if next != nil():
                 rawStore(link, next)
-                local mutable tail = link
+                tail = link
                 while rawPointer(tail) != nil():
                     tail = rawPointer(tail)
                 rawStore(tail, ready)
@@ -1725,7 +1725,7 @@ export def dahl_native_run(payload: pointer, runCallback: pointer):
         else:
             if earliest == largest:
                 rawTrap()
-            local mutable delay = earliest - now
+            delay = earliest - now
             if delay >= 4294967295usize:
                 delay = 4294967294
             Sleep(rawU32(delay))

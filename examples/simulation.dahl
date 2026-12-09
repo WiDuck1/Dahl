@@ -3,8 +3,8 @@ export record vec2:
     export y: f32
 
 export pure def advance(positions: array<vec2>, wind: vec2, dt: f32) returns array<vec2>:
-    local dx = wind.x * dt
-    local dy = wind.y * dt
+    const dx = wind.x * dt
+    const dy = wind.y * dt
     return array.mapInPlace(
         move positions,
         lambda position: vec2 { x = position.x + dx, y = position.y + dy }
@@ -20,7 +20,7 @@ export def creditDestination(tiles: ref mutable array<u32>, destination: usize, 
     with tiles.indexed() as grid:
         match grid.validate(destination):
             case option.some(target):
-                local mutable remaining = ticks
+                remaining = ticks
                 while remaining > 0:
                     grid[target] = grid[target] + 1
                     remaining = remaining - 1
@@ -28,7 +28,7 @@ export def creditDestination(tiles: ref mutable array<u32>, destination: usize, 
                 return
 
 export def addDistance(positions: mutableSlice<f32>, dx: f32) uses mutation:
-    local mutable index: usize = 0
+    index: usize = 0
     while index < positions.len():
         positions[index] = positions[index] + dx
         index = index + 1
@@ -56,15 +56,15 @@ def moveParticles(positions: array<f32>, distance: f32) returns array<f32>:
 
 export def updateOnWorker(positions: array<f32>, distance: f32) returns array<f32> uses threads, heap:
     with threads as workers:
-        local job = workers.start(moveParticles, move positions, distance)
+        const job = workers.start(moveParticles, move positions, distance)
         return workers.join(move job)
 
 export def updateTwoChunks(input: array<f32>, midpoint: usize, dx: f32) returns array<f32> uses threads, heap, mutation:
-    local mutable positions = move input
+    positions = move input
     with positions.splitAt(midpoint) as left, right:
         with threads as workers:
-            local first = workers.start(addDistance, move left, dx)
-            local second = workers.start(addDistance, move right, dx)
+            const first = workers.start(addDistance, move left, dx)
+            const second = workers.start(addDistance, move right, dx)
     return move positions
 
 export def firstAllocation(storage: ref mutable arena) returns u32 uses scratch, mutation:
@@ -84,11 +84,11 @@ def recordCompletion(sharedStats: ref mutex<stats>) uses sync, mutation:
         state.completed = state.completed + 1
 
 export def countCompletions() returns u32 uses heap, threads, sync, mutation:
-    local shared = mutex.new(heap, stats { completed = 0 })
-    local handle = borrow shared
+    const shared = mutex.new(heap, stats { completed = 0 })
+    const handle = borrow shared
     with threads as workers:
-        local first = workers.start(recordCompletion, handle)
-        local second = workers.start(recordCompletion, handle)
+        const first = workers.start(recordCompletion, handle)
+        const second = workers.start(recordCompletion, handle)
     with lock handle as value:
         return value.completed
 
@@ -111,13 +111,13 @@ def consume(items: array<u32>) uses heap:
     pass
 
 export def replaceOwner(input: array<u32>, take: bool) uses heap:
-    local mutable items = move input
+    items = move input
     if take:
         consume(move items)
     items = makeArray()
 
 export def breakFromMatch() returns i32:
-    local mutable resultValue = 0
+    resultValue = 0
     while true:
         match option.some(3):
             case option.some(value):
@@ -130,7 +130,7 @@ export def breakFromMatch() returns i32:
 
 export def abandonWorkerResult() uses heap, threads:
     with threads as workers:
-        local job = workers.start(makeArray)
+        const job = workers.start(makeArray)
         return
 
 async def delayedValue(value: i32, delay: u32) returns i32 uses schedule, heap, io:
@@ -139,10 +139,10 @@ async def delayedValue(value: i32, delay: u32) returns i32 uses schedule, heap, 
 
 async def combinedValue() returns i32 uses schedule, heap, io:
     with tasks as group:
-        local first = group.start(delayedValue(10, 130))
-        local second = group.start(delayedValue(20, 100))
-        local a = await move first
-        local b = await move second
+        const first = group.start(delayedValue(10, 130))
+        const second = group.start(delayedValue(20, 100))
+        const a = await move first
+        const b = await move second
         return a + b
 
 async def delayedArray() returns array<u32> uses schedule, heap, io:
@@ -151,7 +151,7 @@ async def delayedArray() returns array<u32> uses schedule, heap, io:
 
 async def abandonTaskResult() uses schedule, heap, io:
     with tasks as group:
-        local child = group.start(delayedArray())
+        const child = group.start(delayedArray())
         return
 
 export def runTasks() returns i32 uses schedule, heap, io, blocking:

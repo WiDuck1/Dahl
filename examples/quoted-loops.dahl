@@ -1,10 +1,10 @@
 comptime def makeSum() returns meta.Declarations:
-    local skipNext = meta.code.continueLoop()
+    const skipNext = meta.code.continueLoop()
     return quote def quotedSum(stop: i32) returns i32:
         sum = 0
-        local mutable remaining = stop
+        remaining = stop
         while not (remaining <= 0):
-            local mutable addend = remaining
+            addend = remaining
             remaining = remaining - 1
             if addend == 2:
                 splice(skipNext)
@@ -25,7 +25,7 @@ comptime def makeLimits() returns meta.Declarations:
         for index in (-2147483647, -2147483648, -5):
             visits = visits + 1
         for index in (0, 3):
-            local visits = -index
+            const visits = -index
             if visits == -2:
                 continue
         for index in (1, 1):
@@ -37,21 +37,21 @@ pure def lessThanFive(value: i32) returns bool:
     return value < 5
 
 comptime def makeBuilderSum() returns meta.Declarations:
-    local total = meta.code.mutableLocal(meta.code.literal(0))
-    local index = meta.code.local(meta.code.literal(1))
-    local read = meta.code.read(total)
-    local add = meta.code.wrappingAdd(read, meta.code.read(index))
-    local write = meta.code.assign(total, add)
-    local skipAfterWrite = meta.code.sequence(write, meta.code.continueLoop())
-    local stop = meta.code.parameter(0, meta.type<i32>())
-    local range = meta.code.range(index, stop, meta.code.literal(2), skipAfterWrite)
-    local addOne = meta.code.assign(total, meta.code.wrappingAdd(read, meta.code.literal(1)))
-    local condition = meta.code.call(meta.function<lessThanFive>(), read)
-    local atFive = meta.code.equal(read, meta.code.literal(5))
-    local stopAtFive = meta.code.branch(atFive, meta.code.breakLoop(), meta.code.empty())
-    local limited = meta.code.whileLoop(condition, meta.code.sequence(addOne, stopAtFive))
-    local body = meta.code.sequence(range, meta.code.sequence(limited, meta.code.returnValue(read)))
-    local scoped = meta.code.withLocal(total, body)
+    const total = meta.code.mutableLocal(meta.code.literal(0))
+    const index = meta.code.local(meta.code.literal(1))
+    const read = meta.code.read(total)
+    const add = meta.code.wrappingAdd(read, meta.code.read(index))
+    const write = meta.code.assign(total, add)
+    const skipAfterWrite = meta.code.sequence(write, meta.code.continueLoop())
+    const stop = meta.code.parameter(0, meta.type<i32>())
+    const range = meta.code.range(index, stop, meta.code.literal(2), skipAfterWrite)
+    const addOne = meta.code.assign(total, meta.code.wrappingAdd(read, meta.code.literal(1)))
+    const condition = meta.code.call(meta.function<lessThanFive>(), read)
+    const atFive = meta.code.equal(read, meta.code.literal(5))
+    const stopAtFive = meta.code.branch(atFive, meta.code.breakLoop(), meta.code.empty())
+    const limited = meta.code.whileLoop(condition, meta.code.sequence(addOne, stopAtFive))
+    const body = meta.code.sequence(range, meta.code.sequence(limited, meta.code.returnValue(read)))
+    const scoped = meta.code.withLocal(total, body)
     return quote def builderSum(stop: i32) returns i32:
         splice(scoped)
 

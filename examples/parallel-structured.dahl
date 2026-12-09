@@ -2,18 +2,18 @@ pure def difference(left: u32, right: u32) returns u32:
     return wrappingSub(left, right)
 
 def treeChecks(workerCount: usize) returns result<bool, allocError>:
-    local mutable workers = pool.new(heap, workerCount, workerCount, 72)
-    local mutable input = array.tryFilled(heap, 5, 1u32)?
-    local mutable first = array.tryFilled(heap, 3, 0u32)?
-    local mutable second = array.tryFilled(heap, 2, 0u32)?
-    local empty = array.tryFilled(heap, 0, 0u32)?
-    local single = array.tryFilled(heap, 1, 17u32)?
+    workers = pool.new(heap, workerCount, workerCount, 72)
+    input = array.tryFilled(heap, 5, 1u32)?
+    first = array.tryFilled(heap, 3, 0u32)?
+    second = array.tryFilled(heap, 2, 0u32)?
+    const empty = array.tryFilled(heap, 0, 0u32)?
+    const single = array.tryFilled(heap, 1, 17u32)?
     input[1] = 2
     input[2] = 3
     input[3] = 4
     input[4] = 5
     for grain in (1usize, 9usize):
-        local resultValue = par.treeReduceOn(borrow mutable workers, input.asSlice(), 0u32, difference, grain, first.asMutableSlice(), second.asMutableSlice())
+        const resultValue = par.treeReduceOn(borrow mutable workers, input.asSlice(), 0u32, difference, grain, first.asMutableSlice(), second.asMutableSlice())
         if resultValue != 4294967291u32:
             return result.ok(false)
         if par.treeReduceOn(borrow mutable workers, empty.asSlice(), 123u32, difference, grain, first.asMutableSlice(), second.asMutableSlice()) != 123:
@@ -23,16 +23,16 @@ def treeChecks(workerCount: usize) returns result<bool, allocError>:
     return result.ok(true)
 
 def segmentedChecks(workerCount: usize) returns result<bool, allocError>:
-    local mutable workers = pool.new(heap, workerCount, workerCount, 72)
-    local mutable input = array.tryFilled(heap, 17, 0u32)?
-    local mutable offsets = array.tryFilled(heap, 7, 0usize)?
-    local mutable output = array.tryFilled(heap, 17, 0u32)?
-    local mutable reference = array.tryFilled(heap, 17, 0u32)?
-    local mutable scratch = array.tryFilled(heap, workerCount, 0usize)?
-    local mutable affineInput = array.tryFilled(heap, 17, (2u32, 1u32))?
-    local mutable affineOutput = array.tryFilled(heap, 17, (0u32, 0u32))?
-    local mutable affineReference = array.tryFilled(heap, 17, (0u32, 0u32))?
-    local mutable value = 1u32
+    workers = pool.new(heap, workerCount, workerCount, 72)
+    input = array.tryFilled(heap, 17, 0u32)?
+    offsets = array.tryFilled(heap, 7, 0usize)?
+    output = array.tryFilled(heap, 17, 0u32)?
+    reference = array.tryFilled(heap, 17, 0u32)?
+    scratch = array.tryFilled(heap, workerCount, 0usize)?
+    affineInput = array.tryFilled(heap, 17, (2u32, 1u32))?
+    affineOutput = array.tryFilled(heap, 17, (0u32, 0u32))?
+    affineReference = array.tryFilled(heap, 17, (0u32, 0u32))?
+    value = 1u32
     for i in (0usize, 17usize):
         input[i] = value
         affineInput[i] = (value, value + 1)
@@ -50,8 +50,8 @@ def segmentedChecks(workerCount: usize) returns result<bool, allocError>:
         for index in (0usize, 17usize):
             if reference[index] != output[index]:
                 return result.ok(false)
-            local (expectedScale, expectedOffset) = affineReference[index]
-            local (actualScale, actualOffset) = affineOutput[index]
+            const (expectedScale, expectedOffset) = affineReference[index]
+            const (actualScale, actualOffset) = affineOutput[index]
             if expectedScale != actualScale or expectedOffset != actualOffset:
                 return result.ok(false)
     return result.ok(output[12] == 85 and output[16] == 62)
@@ -59,13 +59,13 @@ def segmentedChecks(workerCount: usize) returns result<bool, allocError>:
 pure def scratchSizeIsCorrect() returns bool:
     match par.scratchNeeded(segmentedScan, 17, 4, 5):
         case result.ok(layout):
-            local (bytes, alignment) = layout
+            const (bytes, alignment) = layout
             return bytes == 24 and alignment == 8
         case result.err(error):
             return false
 
 def check(workerCount: usize) returns result<bool, allocError>:
-    local tree = treeChecks(workerCount)?
+    const tree = treeChecks(workerCount)?
     return result.ok(tree and segmentedChecks(workerCount)?)
 
 def main():

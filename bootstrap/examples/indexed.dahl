@@ -1,19 +1,19 @@
 pure def noMutation(value: array<u32>) returns array<u32>:
-    local mutable tiles = move value
+    tiles = move value
     with tiles.indexed() as grid:
         match grid.validate(0):
             case option.some(target):
-                local checked = grid[target]
+                const checked = grid[target]
             case option.none:
                 pass
     return move tiles
 
 export def creditDestination(value: array<u32>, destination: usize, ticks: usize) returns array<u32> uses mutation:
-    local mutable tiles = move value
+    tiles = move value
     with tiles.indexed() as grid:
         match grid.validate(destination):
             case option.some(target):
-                local mutable remaining = ticks
+                remaining = ticks
                 while remaining > 0:
                     grid[target] = grid[target] + 1
                     remaining = remaining - 1
@@ -24,9 +24,9 @@ export def creditDestination(value: array<u32>, destination: usize, ticks: usize
 def main() returns i32:
     match array.tryFilled(heap, 3, 0u32):
         case result.ok(input):
-            local copy = noMutation(move input)
-            local shifted = creditDestination(move copy, 2, 11)
-            local final = creditDestination(move shifted, 3, 13)
+            const copy = noMutation(move input)
+            const shifted = creditDestination(move copy, 2, 11)
+            const final = creditDestination(move shifted, 3, 13)
             if final.len() == 3 and final[0] == 0 and final[1] == 0 and final[2] == 11:
                 return 0
             return 2

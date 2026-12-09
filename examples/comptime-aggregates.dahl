@@ -9,7 +9,7 @@ comptime def initialActor(id: u32) returns Actor:
     return Actor { status = (true, 17), id = id }
 
 comptime def points(actor: Actor) returns (u32, (bool, u8)):
-    local (active, rank) = actor.status
+    const (active, rank) = actor.status
     return (wrappingMul(actor.id, 2), (active, rank))
 
 comptime def boxed(value: Actor) returns Box<Actor>:
@@ -27,7 +27,7 @@ pure def actorStatus(active: bool) returns (bool, u8):
     return (active, 17)
 
 comptime def verifyBody():
-    local body = meta.function<actorStatus>().body()
+    const body = meta.function<actorStatus>().body()
     meta.require(body.nodeCount() == 6, "the snapshot must contain the tuple construction")
     meta.require(body.nodeTypeAt(4) == meta.type<(bool, u8)>(), "the construction instruction must carry the tuple type")
 
@@ -35,7 +35,7 @@ comptime build:
     build.check(verifyBody)
 
 def main():
-    local box = loadActor()
-    local (score, flags) = StartingPoints
+    const box = loadActor()
+    const (score, flags) = StartingPoints
     if score != 42 or not flags.0 or box.value.id != 21 or box.value.status.1 != 17:
         return 1

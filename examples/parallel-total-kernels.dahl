@@ -15,7 +15,7 @@ pure def adjust(value: u32) returns u32:
     return result
 
 pure def reducePair(left: u32, right: u32) returns u32:
-    local larger = left >= right
+    const larger = left >= right
     if larger:
         return wrappingSub(left, right)
     return wrappingAdd(right, left)
@@ -26,7 +26,7 @@ pure def reciprocal(value: f32) returns f32:
 pure def strictFloat(value: f32) returns f32:
     if value == 0.0:
         return reciprocal(value)
-    local rounded = value * 0.5f32
+    const rounded = value * 0.5f32
     return rounded + 0.25f32
 
 pure def divide64(left: f64, right: f64) returns f64:
@@ -42,19 +42,19 @@ comptime build:
     build.check(installReplacement)
 
 def verify() returns result<bool, allocError>:
-    local mutable workers = pool.new(heap, 3, 3, 24)
-    local mutable input = array.tryFilled(heap, 35, 0u32)?
-    local mutable fused = array.tryFilled(heap, 35, 0u32)?
-    local mutable pooled = array.tryFilled(heap, 35, 0u32)?
-    local mutable first = array.tryFilled(heap, 18, 0u32)?
-    local mutable second = array.tryFilled(heap, 9, 0u32)?
+    workers = pool.new(heap, 3, 3, 24)
+    input = array.tryFilled(heap, 35, 0u32)?
+    fused = array.tryFilled(heap, 35, 0u32)?
+    pooled = array.tryFilled(heap, 35, 0u32)?
+    first = array.tryFilled(heap, 18, 0u32)?
+    second = array.tryFilled(heap, 9, 0u32)?
     value = 0u32
     for index in (0usize, input.len()):
         input[index] = value
         value = wrappingAdd(value, 1)
 
     par.writeInto(par.map(par.input(input.asSlice()), adjust), fused.asMutableSlice())
-    local baseline = par.treeReduce(input.asSlice(), 0, reducePair, first.asMutableSlice())
+    const baseline = par.treeReduce(input.asSlice(), 0, reducePair, first.asMutableSlice())
     if par.treeReduce(input.asSlice(), 0, reducePair) != baseline:
         return result.ok(false)
     for grain in (1usize, 41usize):
@@ -67,18 +67,18 @@ def verify() returns result<bool, allocError>:
     return result.ok(fused[5] == 15)
 
 def verifyFloats() returns result<bool, allocError>:
-    local mutable workers = pool.new(heap, 3, 3, 32)
-    local mutable input = array.tryFilled(heap, 3, 2.0f32)?
-    local mutable output = array.tryFilled(heap, 3, 0.0f32)?
+    workers = pool.new(heap, 3, 3, 32)
+    input = array.tryFilled(heap, 3, 2.0f32)?
+    output = array.tryFilled(heap, 3, 0.0f32)?
     input[0] = -0.0f32
     input[1] = 0.0f32
     par.mapIntoOn(borrow mutable workers, input.asSlice(), output.asMutableSlice(), strictFloat, 1)
     if not (output[0] < 0.0 and output[1] > 0.0) or output[2] != 1.25f32:
         return result.ok(false)
-    local zeros = array.tryFilled(heap, 3, 0.0f64)?
-    local mutable flags = array.tryFilled(heap, 3, false)?
-    local source = par.input(zeros.asSlice())
-    local quotients = par.zipMap(source, source, divide64)
+    const zeros = array.tryFilled(heap, 3, 0.0f64)?
+    flags = array.tryFilled(heap, 3, false)?
+    const source = par.input(zeros.asSlice())
+    const quotients = par.zipMap(source, source, divide64)
     par.writeInto(par.map(quotients, isNan64), flags.asMutableSlice())
     return result.ok(flags[0] and flags[1] and flags[2])
 

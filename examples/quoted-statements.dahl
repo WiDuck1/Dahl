@@ -1,13 +1,13 @@
 comptime def makeScale(factor: f32) returns meta.Declarations:
     return quote def scale(value: f32, enabled: bool) returns f32:
-        local factor = splice<f32>(factor)
+        const factor = splice<f32>(factor)
         if enabled:
-            local value = value * factor
+            const value = value * factor
             if value > 0.0:
                 return value
             return 0.0
         else:
-            local value = value - factor
+            const value = value - factor
             if value < 0.0:
                 return value
         return value
@@ -18,7 +18,7 @@ comptime def makeDivision() returns meta.Declarations:
             return -1
         elseif divisor < 0:
             return -2
-        local quotient: i32 = 42 / divisor
+        const quotient: i32 = 42 / divisor
         return quotient
 
 emit meta.code.exported(makeScale(6.0f32))

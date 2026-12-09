@@ -86,15 +86,15 @@ pure def putHalf(p: pointer, offset: usize, value: usize):
     rawStore(at(p, offset + 1), rawU8(rawShiftRight(value, 8)))
 
 export def dahl_link_error(message: text):
-    local written = rawStack(4)
-    local error = GetStdHandle(4294967284u32)
-    local prefix = WriteFile(error, rawTextPointer("dahl linker: "), 13u32, written, nil())
-    local body = WriteFile(error, rawTextPointer(message), rawU32(message.byteLen()), written, nil())
-    local end = WriteFile(error, rawTextPointer("\n"), 1u32, written, nil())
+    const written = rawStack(4)
+    const error = GetStdHandle(4294967284u32)
+    const prefix = WriteFile(error, rawTextPointer("dahl linker: "), 13u32, written, nil())
+    const body = WriteFile(error, rawTextPointer(message), rawU32(message.byteLen()), written, nil())
+    const end = WriteFile(error, rawTextPointer("\n"), 1u32, written, nil())
     dahl_link_abort()
 
 def alloc(size: usize) returns pointer:
-    local result = HeapAlloc(GetProcessHeap(), 8u32, size)
+    const result = HeapAlloc(GetProcessHeap(), 8u32, size)
     if result == nil():
         dahl_link_error("out of memory")
     return result
@@ -103,7 +103,7 @@ pure def aligned(value: usize, alignment: usize) returns usize:
     return rawAnd(value + alignment - 1, wrappingSub(0usize, alignment))
 
 pure def length(name: pointer) returns usize:
-    local mutable size: usize = 0
+    size: usize = 0
     while rawByte(at(name, size)) != 0u8:
         size = size + 1
     return size
@@ -119,15 +119,15 @@ pure def group(ctx: pointer, index: usize) returns pointer:
     return at(refAt(ctx, linkGroups), index * groupStride)
 
 def groupFor(section: pointer) returns usize:
-    local flags = word(section, 36)
+    const flags = word(section, 36)
     if rawAnd(flags, 2048usize) != 0:
         return groupCount
     if rawAnd(flags, 32usize) != 0:
         return textGroup
     if rawAnd(flags, 2147483648usize) != 0:
         return dataGroup
-    local name = rawStack(9)
-    local copied = memcpy(name, section, 8)
+    const name = rawStack(9)
+    const copied = memcpy(name, section, 8)
     rawStore(at(name, 8), 0u8)
     if nameEquals(name, ".pdata"):
         return exceptionGroup
@@ -138,24 +138,24 @@ def groupFor(section: pointer) returns usize:
     return groupCount
 
 def addObject(ctx: pointer, data: pointer, size: usize):
-    local count = read(ctx, linkCount)
+    const count = read(ctx, linkCount)
     if count == maxInputs:
         dahl_link_error("too many COFF input objects")
     requireRange(size, 0, 20)
     if half(data, 0) != 34404 or half(data, 16) != 0:
         dahl_link_error("expected a Windows x64 COFF object")
-    local sections = half(data, 2)
-    local symbols = word(data, 8)
-    local symbolCount = word(data, 12)
-    local stringTable = symbols + symbolCount * 18
+    const sections = half(data, 2)
+    const symbols = word(data, 8)
+    const symbolCount = word(data, 12)
+    const stringTable = symbols + symbolCount * 18
     requireRange(size, 20, sections * 40)
     requireRange(size, symbols, symbolCount * 18 + 4)
-    local stringSize = word(data, stringTable)
+    const stringSize = word(data, stringTable)
     if stringSize < 4:
         dahl_link_error("invalid COFF string table")
     requireRange(size, stringTable, stringSize)
 
-    local input = at(refAt(ctx, linkInputs), count * inputStride)
+    const input = at(refAt(ctx, linkInputs), count * inputStride)
     put(ctx, linkCount, count + 1)
     setRef(input, inputBytes, data)
     put(input, inputSize, size)
@@ -164,48 +164,48 @@ def addObject(ctx: pointer, data: pointer, size: usize):
     setRef(input, inputSymbols, at(data, symbols))
     put(input, inputSymbolCount, symbolCount)
     setRef(input, inputStrings, at(data, stringTable))
-    local names = alloc((symbolCount + 1) * 16)
+    const names = alloc((symbolCount + 1) * 16)
     setRef(input, inputNames, names)
     for index in (0usize, symbolCount):
-        local symbol = at(data, symbols + index * 18)
-        local entry = at(names, index * 16)
+        const symbol = at(data, symbols + index * 18)
+        const entry = at(names, index * 16)
         if word(symbol, 0) == 0 and word(symbol, 4) >= 4 and word(symbol, 4) < stringSize:
-            local pointerName = at(data, stringTable + word(symbol, 4))
+            const pointerName = at(data, stringTable + word(symbol, 4))
             # The full string table is bounded and ends in a NUL.
             if rawByte(at(data, stringTable + stringSize - 1)) != 0u8:
                 dahl_link_error("invalid COFF symbol name")
             setRef(entry, 0, pointerName)
         else:
-            local copied = memcpy(at(entry, 8), symbol, 8)
+            const copied = memcpy(at(entry, 8), symbol, 8)
             # Short names that fill eight bytes use a copied NUL terminator.
             if rawByte(at(entry, 15)) != 0u8:
-                local longer = alloc(9)
-                local full = memcpy(longer, symbol, 8)
+                const longer = alloc(9)
+                const full = memcpy(longer, symbol, 8)
                 setRef(entry, 0, longer)
             else:
                 setRef(entry, 0, at(entry, 8))
     for index in (1usize, sections + 1):
-        local section = at(data, 20 + (index - 1) * 40)
-        local chunk = at(refAt(input, inputSections), index * chunkStride)
-        local flags = word(section, 36)
-        local groupId = groupFor(section)
+        const section = at(data, 20 + (index - 1) * 40)
+        const chunk = at(refAt(input, inputSections), index * chunkStride)
+        const flags = word(section, 36)
+        const groupId = groupFor(section)
         put(chunk, 0, groupId)
         if groupId == groupCount:
             continue
-        local sectionSize = word(section, 16)
+        const sectionSize = word(section, 16)
         if rawAnd(flags, 16777216usize) != 0:
             dahl_link_error("extended COFF relocation counts are unsupported")
-        local raw = word(section, 20)
+        const raw = word(section, 20)
         if raw != 0:
             requireRange(size, raw, sectionSize)
-        local relocations = half(section, 32)
+        const relocations = half(section, 32)
         requireRange(size, word(section, 24), relocations * 10)
         put(ctx, linkRelocCapacity, read(ctx, linkRelocCapacity) + relocations)
         put(input, inputRelocs, read(input, inputRelocs) + relocations)
-        local output = group(ctx, groupId)
-        local alignCode = rawAnd(rawShiftRight(flags, 20), 15usize)
-        local alignment = rawShiftRight(rawShiftLeft(1usize, alignCode), 1)
-        local mutable offset = read(output, 0)
+        const output = group(ctx, groupId)
+        const alignCode = rawAnd(rawShiftRight(flags, 20), 15usize)
+        const alignment = rawShiftRight(rawShiftLeft(1usize, alignCode), 1)
+        offset = read(output, 0)
         if alignment != 0:
             offset = aligned(offset, alignment)
         put(chunk, 8, offset)
@@ -213,9 +213,9 @@ def addObject(ctx: pointer, data: pointer, size: usize):
         put(output, 0, offset + sectionSize)
 
 def decimal(p: pointer, digits: usize) returns usize:
-    local mutable value: usize = 0
+    value: usize = 0
     for i in (0usize, digits):
-        local digit = rawUsize(rawByte(at(p, i)))
+        const digit = rawUsize(rawByte(at(p, i)))
         if digit == 32:
             break
         if digit < 48 or digit > 57:
@@ -227,17 +227,17 @@ def addInput(ctx: pointer, bytes: pointer, size: usize):
     if size < 8 or memcmp(bytes, rawTextPointer("!<arch>\n"), 8) != 0:
         addObject(ctx, bytes, size)
         return
-    local mutable pos: usize = 8
+    pos: usize = 8
     while pos < size:
         requireRange(size, pos, 60)
-        local header = at(bytes, pos)
+        const header = at(bytes, pos)
         if half(header, 58) != 2656:
             dahl_link_error("invalid archive member header")
-        local memberSize = decimal(at(header, 48), 10)
+        const memberSize = decimal(at(header, 48), 10)
         requireRange(size, pos + 60, memberSize)
         # GNU and COFF symbol tables, and the long-name table, start with slash.
-        local first = rawByte(header)
-        local second = rawByte(at(header, 1))
+        const first = rawByte(header)
+        const second = rawByte(at(header, 1))
         if first != 47u8 or (second >= 48u8 and second <= 57u8):
             addObject(ctx, at(header, 60), memberSize)
         pos = aligned(pos + 60 + memberSize, 2)
@@ -252,34 +252,34 @@ pure def nameAt(input: pointer, index: usize) returns pointer:
     return refAt(refAt(input, inputNames), index * 16)
 
 def hashSlot(ctx: pointer, name: pointer) returns pointer:
-    local size = length(name)
-    local mutable hash: usize = 2166136261
+    const size = length(name)
+    hash: usize = 2166136261
     for index in (0usize, size):
         hash = wrappingMul(wrappingAdd(hash, rawUsize(rawByte(at(name, index)))), 16777619usize)
     for step in (0usize, maxSymbols):
-        local slot = at(refAt(ctx, linkSymbols), rawAnd(wrappingAdd(hash, step), maxSymbols - 1) * hashStride)
-        local stored = refAt(slot, 0)
+        const slot = at(refAt(ctx, linkSymbols), rawAnd(wrappingAdd(hash, step), maxSymbols - 1) * hashStride)
+        const stored = refAt(slot, 0)
         if stored == nil() or (size == length(stored) and memcmp(stored, name, size) == 0):
             return slot
     dahl_link_error("too many linker symbols")
     return nil()
 
 def visitDefinitions(ctx: pointer, input: pointer):
-    local mutable index: usize = 0
+    index: usize = 0
     while index < read(input, inputSymbolCount):
-        local symbol = symbolAt(input, index)
-        local section = half(symbol, 12)
+        const symbol = symbolAt(input, index)
+        const section = half(symbol, 12)
         if rawByte(at(symbol, 16)) == 2u8 and section > 0 and section <= read(input, inputCount):
-            local chunk = sectionAt(input, section)
+            const chunk = sectionAt(input, section)
             if read(chunk, 0) < groupCount:
-                local name = nameAt(input, index)
-                local slot = hashSlot(ctx, name)
+                const name = nameAt(input, index)
+                const slot = hashSlot(ctx, name)
                 if refAt(slot, 0) == nil():
                     setRef(slot, 0, name)
                     setRef(slot, 8, input)
                     put(slot, 16, index)
                 else:
-                    local flags = word(refAt(input, inputBytes), 20 + (section - 1) * 40 + 36)
+                    const flags = word(refAt(input, inputBytes), 20 + (section - 1) * 40 + 36)
                     if rawAnd(flags, 4096usize) == 0:
                         dahl_link_error("duplicate external COFF symbol")
         index = index + 1 + rawUsize(rawByte(at(symbol, 17)))
@@ -290,11 +290,11 @@ def importDll(name: pointer) returns usize:
     if nameEquals(name, "CommandLineToArgvW"):
         return 1
     # These names constitute the Windows services used by the Dahl runtime and driver.
-    local definitions = rawTextPointer("AcquireSRWLockExclusive CloseHandle ConvertFiberToThread ConvertThreadToFiberEx CreateFiberEx CreateThread DeleteFiber GetProcessHeap GetStdHandle GetTickCount64 HeapAlloc HeapFree ReleaseSRWLockExclusive Sleep SleepConditionVariableSRW SwitchToFiber WaitForSingleObject WakeAllConditionVariable WakeConditionVariable WriteFile ExitProcess CreateFileA ReadFile GetFileSizeEx GetFullPathNameA GetFinalPathNameByHandleA GetModuleFileNameA GetFileAttributesA GetFileAttributesExA GetTempFileNameA DeleteFileA MoveFileExA GetEnvironmentVariableA HeapReAlloc GetCommandLineW WideCharToMultiByte LocalFree LoadLibraryExA GetProcAddress GetLastError CopyFileA SetFileAttributesA MultiByteToWideChar CompareStringOrdinal")
-    local size = length(name)
-    local mutable cursor: usize = 0
+    const definitions = rawTextPointer("AcquireSRWLockExclusive CloseHandle ConvertFiberToThread ConvertThreadToFiberEx CreateFiberEx CreateThread DeleteFiber GetProcessHeap GetStdHandle GetTickCount64 HeapAlloc HeapFree ReleaseSRWLockExclusive Sleep SleepConditionVariableSRW SwitchToFiber WaitForSingleObject WakeAllConditionVariable WakeConditionVariable WriteFile ExitProcess CreateFileA ReadFile GetFileSizeEx GetFullPathNameA GetFinalPathNameByHandleA GetModuleFileNameA GetFileAttributesA GetFileAttributesExA GetTempFileNameA DeleteFileA MoveFileExA GetEnvironmentVariableA HeapReAlloc GetCommandLineW WideCharToMultiByte LocalFree LoadLibraryExA GetProcAddress GetLastError CopyFileA SetFileAttributesA MultiByteToWideChar CompareStringOrdinal")
+    const size = length(name)
+    cursor: usize = 0
     while rawByte(at(definitions, cursor)) != 0u8:
-        local start = cursor
+        const start = cursor
         while rawByte(at(definitions, cursor)) > 32u8:
             cursor = cursor + 1
         if cursor - start == size and memcmp(at(definitions, start), name, size) == 0:
@@ -309,21 +309,21 @@ def importName(name: pointer) returns pointer:
     return name
 
 def needsImport(ctx: pointer, name: pointer):
-    local slot = hashSlot(ctx, name)
+    const slot = hashSlot(ctx, name)
     if refAt(slot, 0) != nil():
         return
-    local mutable plain = importName(name)
-    local dll = importDll(plain)
+    plain = importName(name)
+    const dll = importDll(plain)
     if dll == 3:
-        local written = rawStack(4)
-        local printed = WriteFile(GetStdHandle(4294967284u32), name, rawU32(length(name)), written, nil())
+        const written = rawStack(4)
+        const printed = WriteFile(GetStdHandle(4294967284u32), name, rawU32(length(name)), written, nil())
         dahl_link_error(" unresolved external symbol")
     if nameEquals(plain, "___chkstk_ms"):
         plain = rawTextPointer("__chkstk")
-    local mutable index: usize = 0
-    local imports = refAt(ctx, linkImports)
+    index: usize = 0
+    const imports = refAt(ctx, linkImports)
     while index < read(ctx, linkImportCount):
-        local old = refAt(imports, index * 32)
+        const old = refAt(imports, index * 32)
         if length(old) == length(plain) and memcmp(old, plain, length(plain)) == 0:
             break
         index = index + 1
@@ -337,59 +337,59 @@ def needsImport(ctx: pointer, name: pointer):
     put(slot, 16, index * 2 + rawUsize(name != importName(name)))
 
 def visitReferences(ctx: pointer, input: pointer):
-    local mutable index: usize = 0
+    index: usize = 0
     while index < read(input, inputSymbolCount):
-        local symbol = symbolAt(input, index)
+        const symbol = symbolAt(input, index)
         if rawByte(at(symbol, 16)) == 2u8 and half(symbol, 12) == 0:
             needsImport(ctx, nameAt(input, index))
         index = index + 1 + rawUsize(rawByte(at(symbol, 17)))
 
 def makeImports(ctx: pointer):
-    local imports = refAt(ctx, linkImports)
-    local count = read(ctx, linkImportCount)
+    const imports = refAt(ctx, linkImports)
+    const count = read(ctx, linkImportCount)
     if count == 0:
         return
-    local directory = rawStack(96)
+    const directory = rawStack(96)
     for i in (0usize, 12usize):
         put(directory, i * 8, 0)
-    local mutable dllCount: usize = 0
+    dllCount: usize = 0
     for dll in (0usize, 3usize):
-        local mutable total: usize = 0
+        total: usize = 0
         for i in (0usize, count):
             if read(imports, i * 32 + 8) == dll:
                 total = total + 1
         put(directory, dll * 32, total)
         if total != 0:
             dllCount = dllCount + 1
-    local descriptionSize = (dllCount + 1) * 20
-    local mutable cursor = aligned(descriptionSize, 8)
-    local iatOffset = cursor
+    const descriptionSize = (dllCount + 1) * 20
+    cursor = aligned(descriptionSize, 8)
+    const iatOffset = cursor
     for dll in (0usize, 3usize):
-        local total = read(directory, dll * 32)
+        const total = read(directory, dll * 32)
         if total != 0:
             put(directory, dll * 32 + 8, cursor)
             cursor = cursor + (total + 1) * 8
     put(ctx, linkIatSize, cursor - iatOffset)
-    local iatEnd = cursor
+    const iatEnd = cursor
     for dll in (0usize, 3usize):
-        local total = read(directory, dll * 32)
+        const total = read(directory, dll * 32)
         if total != 0:
             put(directory, dll * 32 + 16, cursor)
             cursor = cursor + (total + 1) * 8
     for i in (0usize, count):
-        local entry = at(imports, i * 32)
+        const entry = at(imports, i * 32)
         put(entry, 24, i * 8)
     # The import section is sized before assigning image addresses.
-    local maxBytes = cursor + 48 + count * 2
-    local mutable bytes = maxBytes
+    const maxBytes = cursor + 48 + count * 2
+    bytes = maxBytes
     for i in (0usize, count):
         bytes = bytes + length(refAt(imports, i * 32)) + 2
     put(group(ctx, importGroup), 0, bytes)
     put(ctx, linkImportDirectory, descriptionSize)
     put(ctx, linkIat, iatOffset)
     # Preserve the prepared descriptor positions for emission after layout.
-    local mapped = alloc(112)
-    local copied = memcpy(mapped, directory, 96)
+    const mapped = alloc(112)
+    const copied = memcpy(mapped, directory, 96)
     put(mapped, 96, cursor)
     put(mapped, 104, iatEnd)
     setRef(ctx, linkSections, mapped)
@@ -404,40 +404,40 @@ pure def dllName(dll: usize) returns text:
 def emitImports(ctx: pointer):
     if read(ctx, linkImportCount) == 0:
         return
-    local image = refAt(ctx, linkImage)
-    local section = group(ctx, importGroup)
-    local base = read(section, 8)
-    local output = at(image, read(section, 16))
-    local text = group(ctx, textGroup)
-    local imports = refAt(ctx, linkImports)
-    local directory = refAt(ctx, linkSections)
-    local mutable cursor = read(directory, 96)
-    local mutable descriptor: usize = 0
+    const image = refAt(ctx, linkImage)
+    const section = group(ctx, importGroup)
+    const base = read(section, 8)
+    const output = at(image, read(section, 16))
+    const text = group(ctx, textGroup)
+    const imports = refAt(ctx, linkImports)
+    const directory = refAt(ctx, linkSections)
+    cursor = read(directory, 96)
+    descriptor: usize = 0
     for dll in (0usize, 3usize):
         if read(directory, dll * 32) == 0:
             continue
-        local name = dllName(dll)
+        const name = dllName(dll)
         putWord(output, descriptor + 12, base + cursor)
-        local copied = memcpy(at(output, cursor), rawTextPointer(name), name.byteLen())
+        const copied = memcpy(at(output, cursor), rawTextPointer(name), name.byteLen())
         cursor = cursor + name.byteLen() + 1
-        local mutable iat = read(directory, dll * 32 + 8)
-        local mutable ilt = read(directory, dll * 32 + 16)
+        iat = read(directory, dll * 32 + 8)
+        ilt = read(directory, dll * 32 + 16)
         putWord(output, descriptor, base + ilt)
         putWord(output, descriptor + 16, base + iat)
         descriptor = descriptor + 20
         for i in (0usize, read(ctx, linkImportCount)):
-            local entry = at(imports, i * 32)
+            const entry = at(imports, i * 32)
             if read(entry, 8) != dll:
                 continue
-            local functionName = refAt(entry, 0)
-            local size = length(functionName)
+            const functionName = refAt(entry, 0)
+            const size = length(functionName)
             cursor = aligned(cursor, 2)
             put(output, iat, base + cursor)
             put(output, ilt, base + cursor)
-            local hintName = memcpy(at(output, cursor + 2), functionName, size)
+            const hintName = memcpy(at(output, cursor + 2), functionName, size)
             put(entry, 16, base + iat)
-            local thunk = read(entry, 24)
-            local code = at(image, read(text, 16) + thunk)
+            const thunk = read(entry, 24)
+            const code = at(image, read(text, 16) + thunk)
             putHalf(code, 0, 9727)
             putWord(code, 2, wrappingSub(base + iat, read(text, 8) + thunk + 6))
             iat = iat + 8
@@ -448,60 +448,60 @@ def emitImports(ctx: pointer):
 def symbolRva(ctx: pointer, input: pointer, index: usize) returns usize:
     if index >= read(input, inputSymbolCount):
         dahl_link_error("COFF relocation has an invalid symbol index")
-    local symbol = symbolAt(input, index)
-    local section = half(symbol, 12)
+    const symbol = symbolAt(input, index)
+    const section = half(symbol, 12)
     if section > 0 and section <= read(input, inputCount):
-        local chunk = sectionAt(input, section)
-        local groupId = read(chunk, 0)
+        const chunk = sectionAt(input, section)
+        const groupId = read(chunk, 0)
         if groupId >= groupCount:
             dahl_link_error("relocation references a discarded COFF section")
         return read(group(ctx, groupId), 8) + read(chunk, 8) + word(symbol, 8)
     if section == 65535:
         return word(symbol, 8)
-    local slot = hashSlot(ctx, nameAt(input, index))
+    const slot = hashSlot(ctx, nameAt(input, index))
     if refAt(slot, 0) == nil():
         dahl_link_error("unresolved COFF relocation")
-    local owner = refAt(slot, 8)
+    const owner = refAt(slot, 8)
     if owner != nil():
         return symbolRva(ctx, owner, read(slot, 16))
-    local value = read(slot, 16)
-    local entry = at(refAt(ctx, linkImports), (value / 2) * 32)
+    const value = read(slot, 16)
+    const entry = at(refAt(ctx, linkImports), (value / 2) * 32)
     if rawAnd(value, 1usize) != 0:
         return read(entry, 16)
     return read(group(ctx, textGroup), 8) + read(entry, 24)
 
 def applyInput(ctx: pointer, input: pointer):
-    local data = refAt(input, inputBytes)
-    local image = refAt(ctx, linkImage)
+    const data = refAt(input, inputBytes)
+    const image = refAt(ctx, linkImage)
     for index in (1usize, read(input, inputCount) + 1):
-        local section = at(data, 20 + (index - 1) * 40)
-        local chunk = sectionAt(input, index)
-        local groupId = read(chunk, 0)
+        const section = at(data, 20 + (index - 1) * 40)
+        const chunk = sectionAt(input, index)
+        const groupId = read(chunk, 0)
         if groupId >= groupCount:
             continue
-        local offset = read(chunk, 8)
-        local size = read(chunk, 16)
-        local output = group(ctx, groupId)
-        local dest = at(image, read(output, 16) + offset)
-        local rva = read(output, 8) + offset
-        local from = word(section, 20)
+        const offset = read(chunk, 8)
+        const size = read(chunk, 16)
+        const output = group(ctx, groupId)
+        const dest = at(image, read(output, 16) + offset)
+        const rva = read(output, 8) + offset
+        const from = word(section, 20)
         if size != 0 and from != 0:
-            local copied = memcpy(dest, at(data, from), size)
-        local table = word(section, 24)
+            const copied = memcpy(dest, at(data, from), size)
+        const table = word(section, 24)
         for i in (0usize, half(section, 32)):
-            local fix = at(data, table + i * 10)
-            local kind = half(fix, 8)
+            const fix = at(data, table + i * 10)
+            const kind = half(fix, 8)
             if kind == 0:
                 continue
-            local change = word(fix, 0)
-            local mutable width: usize = 4
+            const change = word(fix, 0)
+            width: usize = 4
             if kind == 1:
                 width = 8
             requireRange(size, change, width)
-            local target = symbolRva(ctx, input, word(fix, 4))
+            const target = symbolRva(ctx, input, word(fix, 4))
             if kind == 1:
                 put(dest, change, wrappingAdd(read(dest, change), imageBase + target))
-                local n = read(ctx, linkRelocCount)
+                const n = read(ctx, linkRelocCount)
                 put(refAt(ctx, linkRelocs), n * 8, rva + change)
                 put(ctx, linkRelocCount, n + 1)
             elseif kind == 2:
@@ -514,22 +514,22 @@ def applyInput(ctx: pointer, input: pointer):
                 dahl_link_error("unsupported Windows x64 COFF relocation")
 
 def emitBaseRelocations(ctx: pointer) returns usize:
-    local fixes = refAt(ctx, linkRelocs)
-    local count = read(ctx, linkRelocCount)
-    local output = at(refAt(ctx, linkImage), read(group(ctx, relocGroup), 16))
+    const fixes = refAt(ctx, linkRelocs)
+    const count = read(ctx, linkRelocCount)
+    const output = at(refAt(ctx, linkImage), read(group(ctx, relocGroup), 16))
     # Insertion sort is small for Dahl's mostly PC-relative object code.
     for i in (1usize, count):
-        local value = read(fixes, i * 8)
-        local mutable j = i
+        const value = read(fixes, i * 8)
+        j = i
         while j > 0 and read(fixes, (j - 1) * 8) > value:
             put(fixes, j * 8, read(fixes, (j - 1) * 8))
             j = j - 1
         put(fixes, j * 8, value)
-    local mutable cursor: usize = 0
-    local mutable i: usize = 0
+    cursor: usize = 0
+    i: usize = 0
     while i < count:
-        local page = rawAnd(read(fixes, i * 8), wrappingSub(0usize, pageSize))
-        local head = cursor
+        const page = rawAnd(read(fixes, i * 8), wrappingSub(0usize, pageSize))
+        const head = cursor
         putWord(output, head, page)
         cursor = cursor + 8
         while i < count and read(fixes, i * 8) - page < pageSize:
@@ -567,14 +567,14 @@ pure def sectionOrder(index: usize) returns usize:
     return index - 1
 
 def peHeaders(ctx: pointer, entry: usize, relocSize: usize):
-    local image = refAt(ctx, linkImage)
+    const image = refAt(ctx, linkImage)
     putHalf(image, 0, 23117)
     putWord(image, 60, 128)
     putWord(image, 128, 17744)
     putHalf(image, 132, 34404)
     putHalf(image, 148, 240)
     putHalf(image, 150, 34)
-    local header = at(image, 152)
+    const header = at(image, 152)
     putHalf(header, 0, 523)
     putWord(header, 4, read(group(ctx, textGroup), 24))
     putWord(header, 16, entry)
@@ -603,19 +603,19 @@ def peHeaders(ctx: pointer, entry: usize, relocSize: usize):
         putWord(header, 140, read(group(ctx, exceptionGroup), 0))
     putWord(header, 152, read(group(ctx, relocGroup), 8))
     putWord(header, 156, relocSize)
-    local mutable sections: usize = 0
-    local mutable dataSize: usize = 0
+    sections: usize = 0
+    dataSize: usize = 0
     for order in (0usize, groupCount):
-        local i = sectionOrder(order)
-        local current = group(ctx, i)
+        const i = sectionOrder(order)
+        const current = group(ctx, i)
         if read(current, 0) == 0:
             continue
-        local row = at(image, 392 + sections * 40)
+        const row = at(image, 392 + sections * 40)
         sections = sections + 1
-        local name = sectionName(i)
-        local copied = memcpy(row, rawTextPointer(name), name.byteLen())
-        local mutable used = read(current, 0)
-        local mutable flags: usize = 1073741888
+        const name = sectionName(i)
+        const copied = memcpy(row, rawTextPointer(name), name.byteLen())
+        used = read(current, 0)
+        flags: usize = 1073741888
         if i == textGroup:
             flags = 1610612768
         else:
@@ -634,7 +634,7 @@ def peHeaders(ctx: pointer, entry: usize, relocSize: usize):
     putWord(header, 8, dataSize)
 
 export def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryName: pointer, previous: pointer, previousSize: usize, cache: bool, report: pointer) returns pointer:
-    local ctx = alloc(120)
+    const ctx = alloc(120)
     setRef(ctx, linkInputs, alloc(maxInputs * inputStride))
     setRef(ctx, linkGroups, alloc(groupCount * groupStride))
     setRef(ctx, linkSymbols, alloc(maxSymbols * hashStride))
@@ -643,21 +643,21 @@ export def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryN
     put(group(ctx, textGroup), 0, 256 * 8)
     for i in (0usize, count):
         addInput(ctx, refAt(inputs, i * 8), read(sizes, i * 8))
-    local objects = refAt(ctx, linkInputs)
+    const objects = refAt(ctx, linkInputs)
     for i in (0usize, read(ctx, linkCount)):
         visitDefinitions(ctx, at(objects, i * inputStride))
     for i in (0usize, read(ctx, linkCount)):
         visitReferences(ctx, at(objects, i * inputStride))
     makeImports(ctx)
-    local fixCount = read(ctx, linkRelocCapacity)
+    const fixCount = read(ctx, linkRelocCapacity)
     setRef(ctx, linkRelocs, alloc(fixCount * 8 + 8))
     put(group(ctx, relocGroup), 0, fixCount * 12 + 8)
-    local mutable rva = pageSize
-    local mutable raw = headerSize
+    rva = pageSize
+    raw = headerSize
     for order in (0usize, groupCount):
-        local i = sectionOrder(order)
-        local current = group(ctx, i)
-        local size = read(current, 0)
+        const i = sectionOrder(order)
+        const current = group(ctx, i)
+        const size = read(current, 0)
         put(current, 8, rva)
         put(current, 16, raw)
         put(current, 24, aligned(size, fileAlignment))
@@ -676,13 +676,13 @@ export def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryN
         for i in (0usize, read(ctx, linkCount)):
             applyInput(ctx, at(objects, i * inputStride))
     sortExceptions(ctx)
-    local slot = hashSlot(ctx, entryName)
-    local entryInput = refAt(slot, 8)
+    const slot = hashSlot(ctx, entryName)
+    const entryInput = refAt(slot, 8)
     if entryInput == nil():
         dahl_link_error("missing executable entry point")
-    local entry = symbolRva(ctx, entryInput, read(slot, 16))
-    local relocSize = emitBaseRelocations(ctx)
-    local reloc = group(ctx, relocGroup)
+    const entry = symbolRva(ctx, entryInput, read(slot, 16))
+    const relocSize = emitBaseRelocations(ctx)
+    const reloc = group(ctx, relocGroup)
     put(reloc, 24, aligned(relocSize, fileAlignment))
     put(ctx, linkImageSize, read(reloc, 8) + aligned(relocSize, pageSize))
     peHeaders(ctx, entry, relocSize)
@@ -690,16 +690,16 @@ export def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryN
     return refAt(ctx, linkImage)
 
 def sortExceptions(ctx: pointer):
-    local section = group(ctx, exceptionGroup)
-    local bytes = read(section, 0)
+    const section = group(ctx, exceptionGroup)
+    const bytes = read(section, 0)
     if rawAnd(bytes, 3usize) != 0 or bytes - (bytes / 12) * 12 != 0:
         dahl_link_error("invalid Windows unwind table")
-    local data = at(refAt(ctx, linkImage), read(section, 16))
+    const data = at(refAt(ctx, linkImage), read(section, 16))
     for i in (12usize, bytes, 12usize):
-        local begin = word(data, i)
-        local end = word(data, i + 4)
-        local unwind = word(data, i + 8)
-        local mutable j = i
+        const begin = word(data, i)
+        const end = word(data, i + 4)
+        const unwind = word(data, i + 8)
+        j = i
         while j > 0 and word(data, j - 12) > begin:
             putWord(data, j, word(data, j - 12))
             putWord(data, j + 4, word(data, j - 8))
@@ -710,16 +710,16 @@ def sortExceptions(ctx: pointer):
         putWord(data, j + 8, unwind)
 
 def cacheKey(ctx: pointer, input: pointer, key: pointer) returns usize:
-    local mutable size: usize = 0
+    size: usize = 0
     for index in (1usize, read(input, inputCount) + 1):
-        local section = sectionAt(input, index)
-        local groupId = read(section, 0)
+        const section = sectionAt(input, index)
+        const groupId = read(section, 0)
         if groupId < groupCount:
             put(key, size, read(group(ctx, groupId), 8) + read(section, 8))
             size = size + 8
-    local mutable index: usize = 0
+    index: usize = 0
     while index < read(input, inputSymbolCount):
-        local symbol = symbolAt(input, index)
+        const symbol = symbolAt(input, index)
         if rawByte(at(symbol, 16)) == 2u8 and half(symbol, 12) == 0:
             put(key, size, symbolRva(ctx, input, index))
             size = size + 8
@@ -727,50 +727,50 @@ def cacheKey(ctx: pointer, input: pointer, key: pointer) returns usize:
     return size
 
 pure def chunkBytes(input: pointer) returns usize:
-    local mutable bytes: usize = 0
+    bytes: usize = 0
     for index in (1usize, read(input, inputCount) + 1):
         bytes = bytes + read(sectionAt(input, index), 16)
     return bytes
 
 def transferChunks(ctx: pointer, input: pointer, buffer: pointer, restore: bool):
-    local mutable cursor: usize = 0
+    cursor: usize = 0
     for index in (1usize, read(input, inputCount) + 1):
-        local chunk = sectionAt(input, index)
-        local groupId = read(chunk, 0)
-        local size = read(chunk, 16)
+        const chunk = sectionAt(input, index)
+        const groupId = read(chunk, 0)
+        const size = read(chunk, 16)
         if size == 0:
             continue
-        local image = at(refAt(ctx, linkImage), read(group(ctx, groupId), 16) + read(chunk, 8))
+        const image = at(refAt(ctx, linkImage), read(group(ctx, groupId), 16) + read(chunk, 8))
         if restore:
-            local copied = memcpy(image, at(buffer, cursor), size)
+            const copied = memcpy(image, at(buffer, cursor), size)
         else:
-            local copied = memcpy(at(buffer, cursor), image, size)
+            const copied = memcpy(at(buffer, cursor), image, size)
         cursor = cursor + size
 
 pure def cacheDigest(bytes: pointer, size: usize) returns usize:
-    local mutable sum: usize = 14695981039346656037
+    sum: usize = 14695981039346656037
     for i in (0usize, size):
         sum = wrappingMul(wrappingAdd(sum, rawUsize(rawByte(at(bytes, i)))), 1099511628211usize)
     return sum
 
 def recordMatches(recordValue: pointer, size: usize, input: pointer, key: pointer, keySize: usize, payloadSize: usize) returns bool:
-    local objectSize = read(input, inputSize)
+    const objectSize = read(input, inputSize)
     if read(recordValue, 8) != objectSize or read(recordValue, 16) != keySize or read(recordValue, 24) != payloadSize:
         return false
-    local fixes = read(recordValue, 32)
+    const fixes = read(recordValue, 32)
     if fixes > read(input, inputRelocs) or size != cacheRecord + keySize + objectSize + payloadSize + fixes * 8:
         return false
-    local body = at(recordValue, cacheRecord)
+    const body = at(recordValue, cacheRecord)
     return memcmp(body, key, keySize) == 0 and memcmp(at(body, keySize), refAt(input, inputBytes), objectSize) == 0 and read(recordValue, 40) == cacheDigest(at(body, keySize + objectSize), payloadSize + fixes * 8)
 
 def linkObjects(ctx: pointer, previous: pointer, previousSize: usize, report: pointer):
-    local objects = refAt(ctx, linkInputs)
-    local count = read(ctx, linkCount)
-    local mutable capacity = cacheHeader
-    local mutable maxKey: usize = 0
+    const objects = refAt(ctx, linkInputs)
+    const count = read(ctx, linkCount)
+    capacity = cacheHeader
+    maxKey: usize = 0
     for i in (0usize, count):
-        local input = at(objects, i * inputStride)
-        local keySize = (read(input, inputCount) + read(input, inputSymbolCount)) * 8
+        const input = at(objects, i * inputStride)
+        const keySize = (read(input, inputCount) + read(input, inputSymbolCount)) * 8
         if keySize > maxKey:
             maxKey = keySize
         capacity = capacity + cacheRecord + keySize + read(input, inputSize) + chunkBytes(input) + read(input, inputRelocs) * 8
@@ -779,37 +779,37 @@ def linkObjects(ctx: pointer, previous: pointer, previousSize: usize, report: po
         for i in (0usize, count):
             applyInput(ctx, at(objects, i * inputStride))
         return
-    local key = alloc(maxKey + 8)
-    local next = alloc(capacity)
+    const key = alloc(maxKey + 8)
+    const next = alloc(capacity)
     put(next, 0, cacheSignature)
     put(next, 8, count)
-    local mutable oldOffset = cacheHeader
-    local mutable offset = cacheHeader
-    local mutable reused: usize = 0
-    local mutable valid = previous != nil() and previousSize >= cacheHeader and read(previous, 0) == cacheSignature
-    local baseRelocations = refAt(ctx, linkRelocs)
+    oldOffset = cacheHeader
+    offset = cacheHeader
+    reused: usize = 0
+    valid = previous != nil() and previousSize >= cacheHeader and read(previous, 0) == cacheSignature
+    const baseRelocations = refAt(ctx, linkRelocs)
     for i in (0usize, count):
-        local input = at(objects, i * inputStride)
-        local objSize = read(input, inputSize)
-        local keySize = cacheKey(ctx, input, key)
-        local dataSize = chunkBytes(input)
-        local recordValue = at(next, offset)
-        local body = at(recordValue, cacheRecord)
-        local copiedKey = memcpy(body, key, keySize)
-        local copiedObject = memcpy(at(body, keySize), refAt(input, inputBytes), objSize)
-        local relocated = at(body, keySize + objSize)
-        local oldCount = read(ctx, linkRelocCount)
-        local mutable hit = false
+        const input = at(objects, i * inputStride)
+        const objSize = read(input, inputSize)
+        const keySize = cacheKey(ctx, input, key)
+        const dataSize = chunkBytes(input)
+        const recordValue = at(next, offset)
+        const body = at(recordValue, cacheRecord)
+        const copiedKey = memcpy(body, key, keySize)
+        const copiedObject = memcpy(at(body, keySize), refAt(input, inputBytes), objSize)
+        const relocated = at(body, keySize + objSize)
+        const oldCount = read(ctx, linkRelocCount)
+        hit = false
         if valid and i < read(previous, 8) and previousSize - oldOffset >= cacheRecord:
-            local older = at(previous, oldOffset)
-            local lengthValue = read(older, 0)
+            const older = at(previous, oldOffset)
+            const lengthValue = read(older, 0)
             if lengthValue >= cacheRecord and lengthValue <= previousSize - oldOffset:
                 oldOffset = oldOffset + lengthValue
                 if recordMatches(older, lengthValue, input, key, keySize, dataSize):
-                    local fixCount = read(older, 32)
-                    local bytes = at(older, cacheRecord + keySize + objSize)
+                    const fixCount = read(older, 32)
+                    const bytes = at(older, cacheRecord + keySize + objSize)
                     transferChunks(ctx, input, bytes, true)
-                    local fixed = memcpy(at(baseRelocations, oldCount * 8), at(bytes, dataSize), fixCount * 8)
+                    const fixed = memcpy(at(baseRelocations, oldCount * 8), at(bytes, dataSize), fixCount * 8)
                     put(ctx, linkRelocCount, oldCount + fixCount)
                     hit = true
                     reused = reused + 1
@@ -818,9 +818,9 @@ def linkObjects(ctx: pointer, previous: pointer, previousSize: usize, report: po
         if not hit:
             applyInput(ctx, input)
         transferChunks(ctx, input, relocated, false)
-        local fixes = read(ctx, linkRelocCount) - oldCount
-        local fixed = memcpy(at(relocated, dataSize), at(baseRelocations, oldCount * 8), fixes * 8)
-        local recordSize = cacheRecord + keySize + objSize + dataSize + fixes * 8
+        const fixes = read(ctx, linkRelocCount) - oldCount
+        const fixed = memcpy(at(relocated, dataSize), at(baseRelocations, oldCount * 8), fixes * 8)
+        const recordSize = cacheRecord + keySize + objSize + dataSize + fixes * 8
         put(recordValue, 0, recordSize)
         put(recordValue, 8, objSize)
         put(recordValue, 16, keySize)
@@ -837,9 +837,9 @@ def putBigWord(dest: pointer, index: usize, value: usize):
         rawStore(at(dest, index + byte), rawU8(rawShiftRight(value, (3 - byte) * 8)))
 
 def putDecimal(dest: pointer, value: usize) returns usize:
-    local digits = rawStack(20)
-    local mutable count: usize = 0
-    local mutable remaining = value
+    const digits = rawStack(20)
+    count: usize = 0
+    remaining = value
     while true:
         rawStore(at(digits, count), rawU8(48 + remaining - (remaining / 10) * 10))
         count = count + 1
@@ -856,63 +856,63 @@ def archiveHeader(dest: pointer, memberSize: usize):
     rawStore(at(dest, 16), 48u8)
     rawStore(at(dest, 28), 48u8)
     rawStore(at(dest, 34), 48u8)
-    local mode = memcpy(at(dest, 40), rawTextPointer("644"), 3)
-    local digits = putDecimal(at(dest, 48), memberSize)
+    const mode = memcpy(at(dest, 40), rawTextPointer("644"), 3)
+    const digits = putDecimal(at(dest, 48), memberSize)
     putHalf(dest, 58, 2656)
 
 def exportedSymbol(input: pointer, index: usize) returns bool:
-    local symbol = symbolAt(input, index)
-    local section = half(symbol, 12)
+    const symbol = symbolAt(input, index)
+    const section = half(symbol, 12)
     return rawByte(at(symbol, 16)) == 2u8 and section > 0 and section <= read(input, inputCount)
 
 export def dahl_link_archive(inputs: pointer, sizes: pointer, count: usize, report: pointer) returns pointer:
-    local ctx = alloc(120)
+    const ctx = alloc(120)
     setRef(ctx, linkInputs, alloc(maxInputs * inputStride))
     setRef(ctx, linkGroups, alloc(groupCount * groupStride))
-    local objects = refAt(ctx, linkInputs)
-    local mutable symbols: usize = 0
-    local mutable names: usize = 0
-    local mutable memberBytes: usize = 0
+    const objects = refAt(ctx, linkInputs)
+    symbols: usize = 0
+    names: usize = 0
+    memberBytes: usize = 0
     for n in (0usize, count):
-        local size = read(sizes, n * 8)
+        const size = read(sizes, n * 8)
         addObject(ctx, refAt(inputs, n * 8), size)
-        local input = at(objects, n * inputStride)
-        local mutable i: usize = 0
+        const input = at(objects, n * inputStride)
+        i: usize = 0
         while i < read(input, inputSymbolCount):
             if exportedSymbol(input, i):
                 symbols = symbols + 1
                 names = names + length(nameAt(input, i)) + 1
             i = i + 1 + rawUsize(rawByte(at(symbolAt(input, i), 17)))
         memberBytes = memberBytes + 60 + aligned(size, 2)
-    local indexSize = aligned(4 + symbols * 4 + names, 2)
-    local total = 128 + indexSize + memberBytes - 60
-    local result = alloc(total)
-    local magic = memcpy(result, rawTextPointer("!<arch>\n"), 8)
+    const indexSize = aligned(4 + symbols * 4 + names, 2)
+    const total = 128 + indexSize + memberBytes - 60
+    const result = alloc(total)
+    const magic = memcpy(result, rawTextPointer("!<arch>\n"), 8)
     archiveHeader(at(result, 8), indexSize)
     rawStore(at(result, 8), 47u8)
     putBigWord(result, 68, symbols)
-    local mutable member = 68 + indexSize
-    local mutable number: usize = 0
-    local mutable cursor = 72 + symbols * 4
+    member = 68 + indexSize
+    number: usize = 0
+    cursor = 72 + symbols * 4
     for n in (0usize, count):
-        local input = at(objects, n * inputStride)
-        local bytes = read(sizes, n * 8)
-        local dest = at(result, member)
+        const input = at(objects, n * inputStride)
+        const bytes = read(sizes, n * 8)
+        const dest = at(result, member)
         archiveHeader(dest, bytes)
-        local prefix = memcpy(dest, rawTextPointer("dahl"), 4)
-        local digits = putDecimal(at(dest, 4), n)
-        local suffix = memcpy(at(dest, 4 + digits), rawTextPointer(".obj/"), 5)
-        local contents = memcpy(at(dest, 60), refAt(inputs, n * 8), bytes)
+        const prefix = memcpy(dest, rawTextPointer("dahl"), 4)
+        const digits = putDecimal(at(dest, 4), n)
+        const suffix = memcpy(at(dest, 4 + digits), rawTextPointer(".obj/"), 5)
+        const contents = memcpy(at(dest, 60), refAt(inputs, n * 8), bytes)
         if rawAnd(bytes, 1usize) != 0:
             rawStore(at(dest, 60 + bytes), 10u8)
-        local mutable i: usize = 0
+        i: usize = 0
         while i < read(input, inputSymbolCount):
             if exportedSymbol(input, i):
-                local name = nameAt(input, i)
-                local size = length(name) + 1
+                const name = nameAt(input, i)
+                const size = length(name) + 1
                 putBigWord(result, 72 + number * 4, member)
                 number = number + 1
-                local copied = memcpy(at(result, cursor), name, size)
+                const copied = memcpy(at(result, cursor), name, size)
                 cursor = cursor + size
             i = i + 1 + rawUsize(rawByte(at(symbolAt(input, i), 17)))
         member = member + 60 + aligned(bytes, 2)

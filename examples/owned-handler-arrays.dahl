@@ -28,7 +28,7 @@ def discardPending() returns array<u32> uses heap:
             return move values
 
 def main():
-    local values = exchange()
-    local afterCancel = discardPending()
+    const values = exchange()
+    const afterCancel = discardPending()
     if values[0] + values[1] + afterCancel[2] != 42:
         return 1

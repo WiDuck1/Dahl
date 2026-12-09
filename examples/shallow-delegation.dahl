@@ -19,7 +19,7 @@ def deep() returns i32 uses {Reader, Audit}:
         case return(value):
             return wrappingAdd(value, perform Audit.code())
         case ask(rest):
-            local forwarded = perform Reader.ask()
+            const forwarded = perform Reader.ask()
             return resume(move rest, forwarded)
 
 def withReader() returns i32 uses {Audit}:
@@ -30,12 +30,12 @@ def withReader() returns i32 uses {Audit}:
             return value
 
 pure def check() returns bool:
-    local shallowAnswer = handle local Reader in shallow():
+    const shallowAnswer = handle local Reader in shallow():
         case ask(rest):
             return resume(move rest, 31)
         case return(value):
             return value
-    local deepAnswer = handle local Audit in withReader():
+    const deepAnswer = handle local Audit in withReader():
         case code(rest):
             return resume(move rest, 10)
         case return(value):

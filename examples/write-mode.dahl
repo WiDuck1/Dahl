@@ -31,40 +31,40 @@ pure def throughTwo<mode First: multiplicity, mode Second: multiplicity>(
     left: (def(u32) returns u32) @ First,
     right: (def(u32) returns u32) @ Second
 ) returns (def(u32) returns u32) @ Second:
-    local checked = left(1)
+    const checked = left(1)
     return move right
 
 pure def checkMultiplicity() returns bool:
-    local many = forwardCallable(twice)
-    local one: (def(u32) returns u32) @ once = twice
-    local forwarded = forwardCallable(move one)
+    const many = forwardCallable(twice)
+    const one: (def(u32) returns u32) @ once = twice
+    const forwarded = forwardCallable(move one)
     if many(21) != 42 or many(1) != 2 or forwarded(21) != 42:
         return false
-    local first: (def(u32) returns u32) @ once = twice
-    local second = throughTwo(move first, twice)
+    const first: (def(u32) returns u32) @ once = twice
+    const second = throughTwo(move first, twice)
     return second(21) == 42 and second(1) == 2
 
 def check() returns result<bool, allocError>:
-    local mutable storage = array.tryFilled(heap, 3, 0u32)?
+    storage = array.tryFilled(heap, 3, 0u32)?
     scope:
-        local output: mutableSlice<u32> @ write = storage.asMutableSlice()
+        const output: mutableSlice<u32> @ write = storage.asMutableSlice()
         fill(move output)
     scope:
-        local output: mutableSlice<u32> @ write = storage.asMutableSlice()
-        local sameAccess = writeFirst(move output)
+        const output: mutableSlice<u32> @ write = storage.asMutableSlice()
+        const sameAccess = writeFirst(move output)
         sameAccess[1] = 27
     scope:
-        local readable = writeFirst(storage.asMutableSlice())
+        const readable = writeFirst(storage.asMutableSlice())
         if readable[0] != 27:
             return result.ok(false)
     scope:
-        local once: (def(u32) returns u32) @ once = twice
-        local readable = writeTransformed(storage.asMutableSlice(), move once)
+        const once: (def(u32) returns u32) @ once = twice
+        const readable = writeTransformed(storage.asMutableSlice(), move once)
         if readable[0] != 26:
             return result.ok(false)
         readable[0] = 27
-    local title = string.tryCopy(heap, "Dahl")?
-    local view = forwardText(title.asText())
+    const title = string.tryCopy(heap, "Dahl")?
+    const view = forwardText(title.asText())
     return result.ok(storage[0] == 27 and storage[1] == 27 and storage[2] == 27 and view == globalText())
 
 def main():

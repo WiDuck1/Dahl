@@ -19,11 +19,11 @@ def makeBatch(workers: ref mutable pool, data: ref mutable array<u32>, split: us
             group.start(writeFirst, move right, 20u32)
 
 def countAsync() returns u32 uses threads, sync, heap, mutation:
-    local shared = mutex.new(heap, stats { completed = 0 })
-    local access = borrow shared
+    const shared = mutex.new(heap, stats { completed = 0 })
+    const access = borrow shared
     with threads as group:
-        local first = group.start(count, access)
-        local second = group.start(count, access)
+        const first = group.start(count, access)
+        const second = group.start(count, access)
         group.join(move first)
     with lock access as value:
         return value.completed
@@ -33,15 +33,15 @@ def main() returns i32:
         return 1
     match array.tryFilled(heap, 3, 7u32):
         case result.ok(values):
-            local mutable data = move values
-            local mutable poolValue = pool.new(heap, 2, 2, 64)
+            data = move values
+            poolValue = pool.new(heap, 2, 2, 64)
             makeBatch(borrow mutable poolValue, borrow mutable data, 1)
             makeBatch(borrow mutable poolValue, borrow mutable data, 0)
             if data[0] != 20 or data[1] != 20 or data[2] != 7:
                 return 2
             with threads as group:
-                local job = group.start(takeOwned, move data)
-                local output = group.join(move job)
+                const job = group.start(takeOwned, move data)
+                const output = group.join(move job)
                 if output[2] != 7:
                     return 3
         case result.err(error):

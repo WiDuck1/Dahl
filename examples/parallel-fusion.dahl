@@ -5,9 +5,9 @@ pure def increment(value: u32) returns u32:
     return wrappingAdd(value, 1)
 
 export def fused(input: slice<u32>, output: mutableSlice<u32>) uses mutation:
-    local source = par.input(input)
-    local doubled = par.zipMap(source, source, add)
-    local result = par.map(doubled, increment)
+    const source = par.input(input)
+    const doubled = par.zipMap(source, source, add)
+    const result = par.map(doubled, increment)
     par.writeInto(result, move output)
 
 pure def fusedTotal(input: slice<u32>) returns u32:
@@ -17,14 +17,14 @@ pure def fusedTotal(input: slice<u32>) returns u32:
     )
 
 pure def sharedPlan(input: slice<u32>) returns u32:
-    local source = par.input(input)
-    local plusOne = par.map(source, increment)
-    local pair = par.zipMap(plusOne, plusOne, add)
+    const source = par.input(input)
+    const plusOne = par.map(source, increment)
+    const pair = par.zipMap(plusOne, plusOne, add)
     return wrappingAdd(par.reducePlan(pair, par.wrappingSum<u32>()), par.reducePlan(plusOne, par.wrappingSum<u32>()))
 
 def check() returns result<bool, allocError>:
-    local input = array.tryFilled(heap, 9, 7u32)?
-    local mutable output = array.tryFilled(heap, 9, 0u32)?
+    const input = array.tryFilled(heap, 9, 7u32)?
+    output = array.tryFilled(heap, 9, 0u32)?
     fused(input.asSlice(), output.asMutableSlice())
     for value in output.asSlice():
         if value != 15:

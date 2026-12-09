@@ -20,7 +20,7 @@ def checkBuffers(
     par.zipMapInto(input.asSlice(), input.asSlice(), output.asMutableSlice(), add)
     if output[0] != 2 or output[1] != 4 or output[2] != 6:
         return false
-    local retained = par.filterInto(input.asSlice(), output.asMutableSlice(), keep)
+    const retained = par.filterInto(input.asSlice(), output.asMutableSlice(), keep)
     if retained != 2 or output[0] != 1 or output[1] != 3 or output[2] != 6:
         return false
     par.gatherInto(input.asSlice(), indexes, output.asMutableSlice())
@@ -39,9 +39,9 @@ def checkBuffers(
     return output[0] == 1 and output[1] == 3 and output[2] == 6
 
 def sample() returns result<bool, allocError>:
-    local mutable input = array.tryFilled(heap, 3, 1u32)?
-    local mutable output = array.tryFilled(heap, 3, 0u32)?
-    local mutable indexes = array.tryFilled(heap, 3, 2usize)?
+    input = array.tryFilled(heap, 3, 1u32)?
+    output = array.tryFilled(heap, 3, 0u32)?
+    indexes = array.tryFilled(heap, 3, 2usize)?
     input[1] = 2
     input[2] = 3
     indexes[1] = 0

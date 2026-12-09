@@ -4,8 +4,8 @@ comptime def guard(input: meta.Expression, fallback: i32) returns meta.Statement
             return splice(fallback)
 
 comptime def makeDivision() returns meta.Declarations:
-    local input = meta.code.parameter(0, meta.type<i32>())
-    local fragment = guard(input, -1)
+    const input = meta.code.parameter(0, meta.type<i32>())
+    const fragment = guard(input, -1)
     return quote def divide(divisor: i32) returns i32:
         splice(fragment)
         return 42 / divisor
@@ -14,21 +14,21 @@ pure def increment(value: i32) returns i32:
     return wrappingAdd(value, 8)
 
 comptime def makeOffset() returns meta.Declarations:
-    local input = meta.code.parameter(0, meta.type<i32>())
-    local offset = meta.code.local(meta.code.call(meta.function<increment>(), input))
-    local read = meta.code.read(offset)
-    local isZero = meta.code.equal(read, meta.code.literal(0))
-    local yes = meta.code.returnValue(meta.code.literal(42))
-    local no = meta.code.returnValue(read)
-    local body = meta.code.sequence(meta.code.evaluate(read), meta.code.branch(isZero, yes, no))
-    local scoped = meta.code.withLocal(offset, body)
-    local fragment = meta.code.sequence(meta.code.empty(), meta.code.sequence(scoped, meta.code.empty()))
+    const input = meta.code.parameter(0, meta.type<i32>())
+    const offset = meta.code.local(meta.code.call(meta.function<increment>(), input))
+    const read = meta.code.read(offset)
+    const isZero = meta.code.equal(read, meta.code.literal(0))
+    const yes = meta.code.returnValue(meta.code.literal(42))
+    const no = meta.code.returnValue(read)
+    const body = meta.code.sequence(meta.code.evaluate(read), meta.code.branch(isZero, yes, no))
+    const scoped = meta.code.withLocal(offset, body)
+    const fragment = meta.code.sequence(meta.code.empty(), meta.code.sequence(scoped, meta.code.empty()))
     return quote def addOffset(value: i32) returns i32:
         splice(fragment)
 
 comptime def wrap(inner: meta.Statements, choice: i32) returns meta.Statements:
-    local fragment: meta.Statements = quote:
-        local choice = splice(choice)
+    const fragment: meta.Statements = quote:
+        const choice = splice(choice)
         splice(inner)
         if choice < 0:
             return -21

@@ -14,13 +14,13 @@ pure def keepNone(value: u32) returns bool:
     return value == 65535
 
 def checkPool() returns result<bool, allocError>:
-    local mutable workers = pool.new(heap, 3, 3, 24)
-    local input = array.tryFilled(heap, 35, 7u32)?
-    local mutable output = array.tryFilled(heap, 35, 0u32)?
-    local emptyInput = array.tryFilled(heap, 0, 0u32)?
-    local mutable emptyOutput = array.tryFilled(heap, 0, 0u32)?
+    workers = pool.new(heap, 3, 3, 24)
+    const input = array.tryFilled(heap, 35, 7u32)?
+    output = array.tryFilled(heap, 35, 0u32)?
+    const emptyInput = array.tryFilled(heap, 0, 0u32)?
+    emptyOutput = array.tryFilled(heap, 0, 0u32)?
     par.mapIntoOn(borrow mutable workers, emptyInput.asSlice(), emptyOutput.asMutableSlice(), triple, 1)
-    local mutable grain = 1usize
+    grain = 1usize
     for turn in (0usize, 5000usize):
         par.mapIntoOn(borrow mutable workers, input.asSlice(), output.asMutableSlice(), triple, grain)
         par.mapInPlaceOn(borrow mutable workers, output.asMutableSlice(), increase, grain)
@@ -34,14 +34,14 @@ def checkPool() returns result<bool, allocError>:
     return result.ok(true)
 
 def checkCompaction() returns result<bool, allocError>:
-    local mutable workers = pool.new(heap, 3, 3, 40)
-    local mutable input = array.tryFilled(heap, 35, 0u32)?
-    local right = array.tryFilled(heap, 35, 2u32)?
-    local mutable output = array.tryFilled(heap, 35, 0u32)?
-    local mutable mask = array.tryFilled(heap, 35, 0u8)?
-    local mutable counts = array.tryFilled(heap, 3, 0usize)?
-    local empty = array.tryFilled(heap, 0, 0u32)?
-    local mutable next = 0u32
+    workers = pool.new(heap, 3, 3, 40)
+    input = array.tryFilled(heap, 35, 0u32)?
+    const right = array.tryFilled(heap, 35, 2u32)?
+    output = array.tryFilled(heap, 35, 0u32)?
+    mask = array.tryFilled(heap, 35, 0u8)?
+    counts = array.tryFilled(heap, 3, 0usize)?
+    const empty = array.tryFilled(heap, 0, 0u32)?
+    next = 0u32
     for i in (0usize, 35usize):
         input[i] = next
         next = next + 1
@@ -52,10 +52,10 @@ def checkCompaction() returns result<bool, allocError>:
         for i in (0usize, 35usize):
             if output[i] != wrappingSub(input[i], 2u32):
                 return result.ok(false)
-        local selected = par.filterIntoOn(borrow mutable workers, input.asSlice(), output.asMutableSlice(), between, grain, mask.asMutableSlice(), counts.asMutableSlice())
+        const selected = par.filterIntoOn(borrow mutable workers, input.asSlice(), output.asMutableSlice(), between, grain, mask.asMutableSlice(), counts.asMutableSlice())
         if selected != 19:
             return result.ok(false)
-        local mutable index = 0usize
+        index = 0usize
         for value in input.asSlice():
             if between(value):
                 if output[index] != value:

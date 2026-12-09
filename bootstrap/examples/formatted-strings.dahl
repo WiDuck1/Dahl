@@ -6,7 +6,7 @@ def next(counter: ref mutable sequence) returns u32 uses mutation:
     return counter.count
 
 pure def total(first: u32, stop: u32) returns u32:
-    local mutable sum = 0: u32
+    sum = 0: u32
     for index in (first, stop):
         sum = sum + index
     return sum
@@ -15,9 +15,9 @@ def message(number: f64) returns string uses heap:
     return f"Value: {number:.2f}"
 
 def main():
-    local number = 3.14159: f64
-    local ratio = 0.5: f32
-    local label = message(number)
+    const number = 3.14159: f64
+    const ratio = 0.5: f32
+    const label = message(number)
     if label != "Value: 3.14" or f"Doubled: {number * 2:.2f}" != "Doubled: 6.28":
         return 1
     if f"{{{number:.2f}}}" != "{3.14}" or f"{(10: u32)}/{total(1: u32, 5:u32)}" != "10/10":
@@ -26,17 +26,17 @@ def main():
         return 3
     if f"{9.999:.2f}/{0.125:.2f}/{0.375:.2f}/{-0.0:.2f}" != "10.00/0.12/0.38/-0.00":
         return 4
-    local mutable counter = sequence { count = 0 }
+    counter = sequence { count = 0 }
     if f"{next(borrow mutable counter)}{next(borrow mutable counter)}" != "12" or counter.count != 2:
         return 5
     if f"{label}|{f"{ratio}"}|{"{literal braces}"}|{true}|\u{2603}" != "Value: 3.14|0.5|{literal braces}|true|\u{2603}":
         return 6
     if f"{(-128: i8)}/{127i8}" != "-128/127" or -128: i8 != -128i8:
         return 7
-    local padded = f"{ratio:.128f}"
+    const padded = f"{ratio:.128f}"
     if padded.byteLen() != 130 or f"" != "":
         return 8
-    local mutable count = 0: u32
+    count = 0: u32
     for index in (0: u32, 10: u32):
         count = count + 1: u32
     if count == 10: u32:

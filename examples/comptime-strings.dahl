@@ -2,7 +2,7 @@ record LabelView:
     title: text
 
 comptime def copyLabel(title: text) returns result<string, allocError> uses heap:
-    local owned = string.tryCopy(heap, title)?
+    const owned = string.tryCopy(heap, title)?
     return result.ok(move owned)
 
 pure def suffix(view: text) returns option<text>:
@@ -17,22 +17,22 @@ comptime def count(value: string) returns usize uses heap:
 comptime def measure() returns result<usize, allocError> uses heap:
     label = copyLabel("åDahl\0")?
     scope:
-        local view = LabelView { title = label.asText() }
+        const view = LabelView { title = label.asText() }
         match suffix(view.title):
             case option.some(tail):
-                local (bytes, size) = (tail.bytes(), tail.byteLen())
+                const (bytes, size) = (tail.bytes(), tail.byteLen())
                 meta.require(bytes.len() == 5 and size == 5 and bytes[4] == 0, "derived text and bytes share the string storage")
             case option.none:
                 meta.require(false, "the suffix starts on a UTF-8 boundary")
-        local other = string.tryConcat(heap, "å", "Dahl\0")?
+        const other = string.tryConcat(heap, "å", "Dahl\0")?
         meta.require(other == label and "åDahl\0" == other, "named string comparison borrows its operands")
-    local original = count(move label)
+    const original = count(move label)
     label = string.tryCopy(heap, "🙂")?
     label = forward(move label)
     return result.ok(original + label.scalarLen())
 
 comptime def decode(bytes: slice<u8>) returns result<usize, textError> uses heap:
-    local value = string.tryFromUtf8(heap, bytes)?
+    const value = string.tryFromUtf8(heap, bytes)?
     return result.ok(value.scalarLen())
 
 comptime def fromBytes() returns result<bool, allocError> uses heap:

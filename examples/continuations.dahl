@@ -15,7 +15,7 @@ pure def double(value: i32) returns i32:
 pure def deep(base: i32) returns i32:
     return handle local Reader in wrappingAdd(base, perform Reader.ask()):
         case ask(rest):
-            local value = resume(move rest, 20)
+            const value = resume(move rest, 20)
             return double(value)
         case return(value):
             return value + 3
@@ -37,7 +37,7 @@ pure def shallowWithoutRequest() returns i32:
             return 2
 
 def readScaled(scale: i32, addend: i32) returns i32 uses Reader:
-    local read = perform Reader.ask()
+    const read = perform Reader.ask()
     return read * scale + addend
 
 def twoReads(scale: i32) returns i32 uses Reader:
@@ -46,7 +46,7 @@ def twoReads(scale: i32) returns i32 uses Reader:
 pure def throughCalls() returns i32:
     return handle local Reader in twoReads(3):
         case ask(rest):
-            local value = resume(move rest, 4)
+            const value = resume(move rest, 4)
             return value + 1
         case return(value):
             return value * 2
@@ -59,7 +59,7 @@ pure def shallowCall() returns bool:
             return value == 0
 
 def getScore(base: i32) returns i32 uses Scoring:
-    local score = perform Scoring.value(base + 1, true)
+    const score = perform Scoring.value(base + 1, true)
     perform Scoring.finish()
     return score + 1
 
@@ -68,7 +68,7 @@ pure def payloads() returns i32:
         case return(score):
             return score * 2
         case value(base, bonus, rest):
-            local mutable amount = base
+            amount = base
             if bonus:
                 amount = amount + 10
             return resume(move rest, amount) + 1
@@ -80,7 +80,7 @@ def repeated() returns i32 uses heap:
         case return(answer):
             return answer * 2
         case ask(rest):
-            local answer = resume(move rest, 4)
+            const answer = resume(move rest, 4)
             return answer + 1
 
 pure def declined() returns i32:

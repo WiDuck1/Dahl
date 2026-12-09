@@ -15,10 +15,10 @@ enum Decision:
     case ready(count: i32, active: bool)
 
 comptime def verifyMembers():
-    local fields = meta.type<Actor>()
-    local decision = meta.type<Decision>()
-    local pair = meta.type<Pair<u32>>()
-    local tuple = meta.type<(u32, bool)>()
+    const fields = meta.type<Actor>()
+    const decision = meta.type<Decision>()
+    const pair = meta.type<Pair<u32>>()
+    const tuple = meta.type<(u32, bool)>()
     meta.require(fields.fields().typeAt(0) == meta.type<u32>(), "Actor.id must be u32")
     meta.require(fields.fields().typeAt(1) != fields.fields().typeAt(0), "Actor fields have distinct types")
     meta.require(decision.cases().arityAt(0) == 0, "waiting has no payload")
@@ -50,6 +50,6 @@ def main():
         return 2
     if UnsignedConstant != 18446744073709551615usize:
         return 3
-    local player = Player { visible = true, health = 84 }
+    const player = Player { visible = true, health = 84 }
     if getHealth(borrow player) != 84:
         return 4

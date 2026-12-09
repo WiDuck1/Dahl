@@ -11,13 +11,13 @@ async def makeOwned() returns array<u8> uses schedule, heap, io:
             return await makeOwned()
 
 async def sum() returns i32 uses schedule, heap, io:
-    local staticView = "ready"
+    const staticView = "ready"
     with tasks as group:
-        local first = group.start(delayed(10, 20))
-        local second = group.start(delayed(20, 10))
-        local unused = group.start(makeOwned())
-        local a = await move first
-        local b = await move second
+        const first = group.start(delayed(10, 20))
+        const second = group.start(delayed(20, 10))
+        const unused = group.start(makeOwned())
+        const a = await move first
+        const b = await move second
         if staticView.byteLen() == 5:
             return a + b
     return 0

@@ -9,11 +9,42 @@ pure def nested():
     if true:
         score = score + 2
         scope:
-            local mutable score = 27
-            score = score + 3
+            const score = 27
+            innerScore = score
+            innerScore = innerScore + 3
+            if innerScore != 30:
+                return 0
         temporary = 30
         score = score + temporary
     return score
+
+pure def typedAndTuple(start):
+    count: i32 = start
+    (first, second) = (2, 3)
+    first = first + 1
+    const (left, right) = (first, second)
+    count = count + left + right
+    return count
+
+comptime def foldedBinding(start: i32) returns i32:
+    count: i32 = start
+    (first, second) = (2, 3)
+    if count < first:
+        const first = count + second
+        count = first
+    return count
+
+comptime(meta.require(foldedBinding(1) == 4, "compile-time locals must support assignment and const shadowing"))
+
+comptime def quotedBinding() returns meta.Declarations:
+    return quote def countWithLimit(start: i32) returns i32:
+        count: i32 = start
+        if count < 10:
+            const limit = count + 1
+            count = limit
+        return count
+
+emit quotedBinding()
 
 def replaceOwners() returns result<bool, allocError>:
     message = string.tryCopy(heap, "first")?
@@ -23,7 +54,7 @@ def replaceOwners() returns result<bool, allocError>:
     return result.ok(original.asText() == "first" and message.asText() == "third")
 
 def main():
-    if total(1, 5) != 10 or nested() != 42:
+    if total(1, 5) != 10 or nested() != 42 or typedAndTuple(10) != 16 or countWithLimit(3) != 4:
         return 1
     match replaceOwners():
         case result.ok(valid):

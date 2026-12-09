@@ -33,28 +33,28 @@ comptime def verifyTypes():
 comptime(verifyTypes())
 
 def verify() returns result<bool, allocError>:
-    local named = bytesOf
-    local fromGeneric = applyBytes(named)
+    const named = bytesOf
+    const fromGeneric = applyBytes(named)
     if fromGeneric[0] != 68:
         return result.ok(false)
 
-    local reader = Reader { read = makeReader() }
-    local fromRecord: slice<u8> @ global = reader.read("Dahl")
-    local once: (def(text @ global) returns slice<u8> @ global) @ once = bytesOf
-    local forwarded = keepReader(move once)
+    const reader = Reader { read = makeReader() }
+    const fromRecord: slice<u8> @ global = reader.read("Dahl")
+    const once: (def(text @ global) returns slice<u8> @ global) @ once = bytesOf
+    const forwarded = keepReader(move once)
     if forwarded("Dahl").len() != 4 or fromRecord.len() != 4:
         return result.ok(false)
 
-    local wider = length
-    local globalOnly: def(text @ global) returns usize = wider
-    local ordinary: def(text) returns text = stable
+    const wider = length
+    const globalOnly: def(text @ global) returns usize = wider
+    const ordinary: def(text) returns text = stable
     if globalOnly("Dahl") != 4 or ordinary("other") != "Dahl":
         return result.ok(false)
 
-    local mutable first = string.tryCopy(heap, "short")?
-    local mutable second = string.tryCopy(heap, "much longer")?
-    local select = staticLabel
-    local selected: text @ global = select(first.asText(), second.asText())
+    first = string.tryCopy(heap, "short")?
+    second = string.tryCopy(heap, "much longer")?
+    const select = staticLabel
+    const selected: text @ global = select(first.asText(), second.asText())
     first = string.tryCopy(heap, "replacement")?
     second = string.tryCopy(heap, "replacement")?
     return result.ok(selected == "second")

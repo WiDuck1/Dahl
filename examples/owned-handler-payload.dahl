@@ -13,11 +13,11 @@ def consume(textValue: string) returns i32 uses heap:
     return 1
 
 def request() returns i32 uses {Log, heap}:
-    local kept = make(7)
+    const kept = make(7)
     scope:
-        local discarded = make(9)
-    local outgoing = make(42)
-    local receipt = perform Log.send(move outgoing)
+        const discarded = make(9)
+    const outgoing = make(42)
+    const receipt = perform Log.send(move outgoing)
     return receipt + consume(move kept)
 
 def run(choice: i32) returns i32 uses heap:
@@ -33,8 +33,8 @@ def run(choice: i32) returns i32 uses heap:
             return resume(move rest, consume(move payload))
 
 def roundTrip() returns i32 uses {Exchange, heap}:
-    local original = make(42)
-    local replacement = perform Exchange.swap(move original)
+    const original = make(42)
+    const replacement = perform Exchange.swap(move original)
     return consume(move replacement)
 
 def exchange() returns i32 uses heap:
@@ -45,9 +45,9 @@ def exchange() returns i32 uses heap:
             return result + 20
 
 def descend(count: i32) returns i32 uses {Log, heap}:
-    local retained = make(count)
+    const retained = make(count)
     if count == 0:
-        local outgoing = make(42)
+        const outgoing = make(42)
         return perform Log.send(move outgoing) + consume(move retained)
     return descend(count - 1) + consume(move retained)
 

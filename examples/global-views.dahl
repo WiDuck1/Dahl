@@ -33,19 +33,19 @@ comptime build:
     build.check(installLabel)
 
 def verify() returns result<bool, allocError>:
-    local mutable input = string.tryCopy(heap, "temporary")?
-    local mutable other = string.tryCopy(heap, "another temporary")?
-    local mutable stable: text @ global = choose(input.asText(), other.asText(), "Dahl")
+    input = string.tryCopy(heap, "temporary")?
+    other = string.tryCopy(heap, "another temporary")?
+    stable: text @ global = choose(input.asText(), other.asText(), "Dahl")
     input = string.tryCopy(heap, "new value")?
     other = string.tryCopy(heap, "other value")?
     if stable != "Dahl":
         return result.ok(false)
     stable = keepGlobal(4, labelFor("replacement argument"))
-    local bytes: slice<u8> @ global = bytesOf(stable)
+    const bytes: slice<u8> @ global = bytesOf(stable)
     if bytes[0] != 68 or bytes.len() != 4 or mixed(stable, input.asText()) != "new value":
         return result.ok(false)
     with threads as group:
-        local worker = group.start(countBytes, stable)
+        const worker = group.start(countBytes, stable)
         if group.join(move worker) != 4:
             return result.ok(false)
     return result.ok(true)

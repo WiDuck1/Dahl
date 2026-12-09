@@ -17,14 +17,14 @@ pure def status(value: result<unit, parError>) returns i32:
                     return 4
 
 def checks() returns result<i32, allocError>:
-    local mutable input = array.tryFilled(heap, 5, 0u32)?
-    local mutable output = array.tryFilled(heap, 5, 99u32)?
-    local mutable indexes = array.tryFilled(heap, 5, 0usize)?
-    local mutable flags = array.tryFilled(heap, 5, 0u8)?
-    local mutable shortFlags = array.tryFilled(heap, 4, 0u8)?
-    local mutable levels = array.tryFilled(heap, 3, 0u32)?
-    local mutable offsets = array.tryFilled(heap, 4, 2usize)?
-    local mutable element = 1u32
+    input = array.tryFilled(heap, 5, 0u32)?
+    output = array.tryFilled(heap, 5, 99u32)?
+    indexes = array.tryFilled(heap, 5, 0usize)?
+    flags = array.tryFilled(heap, 5, 0u8)?
+    shortFlags = array.tryFilled(heap, 4, 0u8)?
+    levels = array.tryFilled(heap, 3, 0u32)?
+    offsets = array.tryFilled(heap, 4, 2usize)?
+    element = 1u32
     for i in (0usize, 5usize):
         input[i] = element
         element = element + 1

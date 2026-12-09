@@ -12,7 +12,7 @@ pure def plus(left: i32, right: i32) returns i32:
     return wrappingAdd(left, right)
 
 comptime def makeLinked(helper: meta.Function) returns meta.Declarations:
-    local extra = meta.code.wrappingAdd(meta.code.literal(18), meta.code.literal(3))
+    const extra = meta.code.wrappingAdd(meta.code.literal(18), meta.code.literal(3))
     return quote def linked(value: i32) returns i32:
         return splice<i32>(helper)(value, splice<i32>(extra))
 

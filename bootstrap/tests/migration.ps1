@@ -705,8 +705,8 @@ Write-Output 'Verified aggregate reification and mixed mode erasure in LLVM IR'
 $entryCases = [ordered]@{
     'explicit-zero' = @{ Source = "def main():`n    return 0"; Status = 0 }
     'explicit-one' = @{ Source = "def main() returns i32:`n    return 1"; Status = 1 }
-    'conditional-fallthrough' = @{ Source = "def main() returns i32:`n    local status = 0`n    if status != 0:`n        return 1"; Status = 0 }
-    'conditional-return' = @{ Source = "def main():`n    local status = 1`n    if status != 0:`n        return 1"; Status = 1 }
+    'conditional-fallthrough' = @{ Source = "def main() returns i32:`n    const status = 0`n    if status != 0:`n        return 1"; Status = 0 }
+    'conditional-return' = @{ Source = "def main():`n    const status = 1`n    if status != 0:`n        return 1"; Status = 1 }
 }
 foreach ($name in $entryCases.Keys) {
     $case = $entryCases[$name]
@@ -768,12 +768,12 @@ Set-Content $cavernSource $privateField -Encoding ascii
 & $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch 'record field is private or internal') { throw (Get-Content -Raw $errorFile) }
 Write-Output 'Rejected a private field read in a foreign quotation'
-$localName = $cavernCode.Replace('local name: text @ global = displayName("Cavern")', 'local owner = f"Cavern{1}"' + "`n    local name = displayName(owner.asText())")
+$localName = $cavernCode.Replace('const name: text @ global = displayName("Cavern")', 'const owner = f"Cavern{1}"' + "`n    const name = displayName(owner.asText())")
 Set-Content $cavernSource $localName -Encoding ascii
 & $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch "mode 'global' requires program-lifetime backing") { throw (Get-Content -Raw $errorFile) }
 Write-Output 'Rejected an imported global call with a locally backed view'
-$erasedGlobal = $cavernCode.Replace('local callback = displayName', 'local callback: def(text) returns text = displayName')
+$erasedGlobal = $cavernCode.Replace('const callback = displayName', 'const callback: def(text) returns text = displayName')
 Set-Content $cavernSource $erasedGlobal -Encoding ascii
 & $compilerPath build $cavern --emit llvm -o (Join-Path $build 'bad-bundle.ll') 2> $errorFile
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $errorFile) -notmatch 'a callable cannot add a global requirement to a parameter') { throw (Get-Content -Raw $errorFile) }
@@ -840,8 +840,8 @@ def run(a: array<u32>) returns array<u32>:
 
 Reject 'other-indexed-view' @'
 def run(a: array<u32>, b: array<u32>) returns u32:
-    local mutable left = move a
-    local mutable right = move b
+    left = move a
+    right = move b
     with left.indexed() as first:
         with right.indexed() as second:
             match first.validate(0):
@@ -853,14 +853,14 @@ def run(a: array<u32>, b: array<u32>) returns u32:
 
 Reject 'locked-owner' @'
 def run(a: array<u32>) returns usize:
-    local mutable values = move a
+    values = move a
     with values.indexed() as grid:
         return values.len()
 '@ 'exclusively borrowed'
 
 Reject 'escaping-validated-index' @'
 def run(a: array<u32>):
-    local mutable values = move a
+    values = move a
     with values.indexed() as grid:
         match grid.validate(0):
             case option.some(index):
