@@ -6,7 +6,7 @@ comptime def verifyGame():
 
 comptime build:
     build.check(verifyGame)
-    build.workspace("preview-check", "preview")
+    build.workspace("preview-check", "preview", 0)
     build.workspace("review-check", "review")
 
 def main():

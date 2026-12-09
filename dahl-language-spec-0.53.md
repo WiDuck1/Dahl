@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.52**
+**Draft specification 0.53**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.52 draft
+## 11. Advanced language features in the 0.53 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -985,7 +985,9 @@ In a validator, `meta.function<name>()` resolves a visible concrete runtime decl
 
 Inside the selected root module's `comptime build` block, `build.workspace("preview-check", "preview")` registers an isolated check of another executable declared in the same explicit `bundle.toml`. Both arguments are literals. After the parent validators pass, the compiler checks each child in registration order with a fresh module graph, symbol table, and compile-time state. Children can register further checks. The compiler rejects an attempt to select any active ancestor target. Each workspace can register up to 16 children with unique names and targets. One root build can run at most 64 child checks and nest up to eight levels below the root. Diagnostics include the slash-separated workspace path.
 
-`build --workspace preview-check/inspect-check -o FILE` selects a child artifact by its case-sensitive path of registered labels. The compiler runs the full root and child validation tree before publishing the selected output. The usual `--emit` and `--opt` flags apply to that artifact. Without the flag, the output belongs to the root target. A missing workspace or any validator error preserves the prior output. Each invocation publishes one explicitly selected artifact. Multi-output builds and workspace-specific backend settings remain outside this draft.
+`build.workspace("preview-check", "preview", 0)` sets the child's optimization level. The optional third argument is a compile-time `i32` expression from `0` through `3`. It applies in the child and is inherited by descendants that omit an override. Each sibling inherits its own parent's effective level. The command-line `--opt` sets the root level and defaults to `2`. `build.optimization()` returns the active workspace's effective level as an `i32` during registration and registered validation, including in helpers called by either phase.
+
+`build --workspace preview-check/inspect-check -o FILE` selects a child artifact by its case-sensitive path of registered labels. The compiler runs the full root and child validation tree before publishing the selected output. `--emit` chooses the output format. Optimized LLVM IR, assembly, objects, and native output use the selected workspace's effective level. `--emit llvm` writes raw LLVM IR. Without `--workspace`, the output belongs to the root target. A missing workspace or any validator error preserves the prior output. Each invocation publishes one explicitly selected artifact. Multi-output builds and additional workspace-specific backend settings remain outside this draft.
 
 ### Mode annotations
 

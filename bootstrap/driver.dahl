@@ -71,7 +71,9 @@ constant workspaceBudget: usize = 176
 constant workspaceSelector: usize = 184
 constant selectedWorkspaceIR: usize = 192
 constant selectedWorkspaceSize: usize = 200
-constant stateSize: usize = 208
+constant workspaceOptimization: usize = 208
+constant selectedWorkspaceOptimization: usize = 216
+constant stateSize: usize = 224
 constant workspaceDepthLimit: usize = 8
 constant workspaceCheckLimit: usize = 64
 constant objectCacheMagic: usize = 3696136833669847364
@@ -699,6 +701,8 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         if b == 0:
             return line
         return column
+    if operation == 27:
+        return rawI32(number(context, workspaceOptimization))
     fatal("unknown filesystem primitive")
     return -1
 
@@ -721,9 +725,12 @@ def workspaceEligibility(source: pointer) returns i32:
         return 3
     return 0
 
-def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
+def checkWorkspace(sourceId: i32, nameStart: i32, options: i32) returns i32:
     local parent = state()
-    if not validSpan(nameStart, nameLength) or nameLength < 1 or nameLength > 63:
+    # The upper bits encode an optional optimization level plus one.
+    local override = options / 64
+    local nameLength = options - override * 64
+    if not validSpan(nameStart, nameLength) or nameLength < 1 or nameLength > 63 or override < 0 or override > 4:
         fatal("invalid child workspace request")
     local source = path(sourceId)
     local eligible = workspaceEligibility(source)
@@ -741,6 +748,10 @@ def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
     setPtr(child, workspaceName, label)
     setPtr(child, workspaceParent, parent)
     setPtr(child, sourceName, source)
+    local mutable level = number(parent, workspaceOptimization)
+    if override != 0:
+        level = rawUsize(override - 1)
+    setNumber(child, workspaceOptimization, level)
     local selection = workspaceSelectionTail(ptr(parent, workspaceSelector), label, rawUsize(nameLength))
     setPtr(child, workspaceSelector, selection)
     setPtr(child, outputMemory, allocate(initialIRBytes))
@@ -753,6 +764,7 @@ def checkWorkspace(sourceId: i32, nameStart: i32, nameLength: i32) returns i32:
     if result == 0 and selection != nil() and rawByte(selection) == 0u8:
         setPtr(outer, selectedWorkspaceIR, ptr(child, outputMemory))
         setNumber(outer, selectedWorkspaceSize, number(child, outputPending))
+        setNumber(outer, selectedWorkspaceOptimization, level)
         setPtr(child, outputMemory, nil())
     release(ptr(child, sourcePtr))
     release(ptr(child, scratchPtr))
@@ -802,6 +814,7 @@ def selectWorkspaceArtifact(context: pointer):
     release(ptr(context, outputMemory))
     setPtr(context, outputMemory, artifact)
     setNumber(context, outputPending, number(context, selectedWorkspaceSize))
+    setNumber(context, workspaceOptimization, number(context, selectedWorkspaceOptimization))
     setPtr(context, selectedWorkspaceIR, nil())
     setNumber(context, libraryTarget, 0)
     setPtr(context, workspaceName, selection)
@@ -900,14 +913,14 @@ def closeBackend():
         setPtr(context, backendSession, nil())
         dahl_llvm_close(report)
 
-def generate(backend: pointer, report: pointer, mode: i32, optimization: u8):
+def generate(backend: pointer, report: pointer, mode: i32, optimization: i32):
     local context = state()
     local zeroed = memset(report, 0, 64)
     setPtr(context, backendSession, report)
     local trace = rawStack(8)
     if GetEnvironmentVariableA(z("DAHL_LLVM_TRACE"), trace, 8u32) == 1u32 and rawByte(trace) == 49u8:
         message(GetStdHandle(4294967284u32), "dahl LLVM: in-process code generation\n")
-    dahl_llvm_compile(backend, ptr(context, outputMemory), number(context, outputPending), rawI32(optimization) - 48, mode, report)
+    dahl_llvm_compile(backend, ptr(context, outputMemory), number(context, outputPending), optimization, mode, report)
 
 def loadRequired(name: pointer, size: pointer) returns pointer:
     local bytes = load(name, size)
@@ -1026,7 +1039,7 @@ def backendIdentity(backend: pointer, digest: pointer) returns bool:
     local closed = CloseHandle(file)
     return received
 
-def emitNative(destination: pointer, optimization: u8):
+def emitNative(destination: pointer, optimization: i32):
     local inputs = rawStack(16)
     local sizes = rawStack(16)
     local cacheInfo = rawStack(36)
@@ -1052,7 +1065,7 @@ def emitNative(destination: pointer, optimization: u8):
             cache = cachePath(destination, ".dahl-object")
             key = allocate(headerSize)
             rawStore(key, objectCacheMagic)
-            setNumber(key, 8, rawUsize(optimization))
+            setNumber(key, 8, rawUsize(optimization + 48))
             setNumber(key, 16, number(cacheInfo, 20))
             setNumber(key, 24, number(cacheInfo, 28))
             setNumber(key, 32, toolSize)
@@ -1138,7 +1151,7 @@ def build(argc: usize, args: pointer) returns i32:
         fatal("expected a .dahl source file, bundle directory, or bundle.toml")
     local mutable destination = nil()
     local mutable mode = z("native")
-    local mutable optimization = 50u8
+    local mutable optimization = 2
     local mutable i: usize = 3
     while i < argc:
         local argument = ptr(args, i * 8)
@@ -1166,8 +1179,8 @@ def build(argc: usize, args: pointer) returns i32:
         elseif equals(argument, "--opt") and i + 1 < argc:
             i = i + 1
             local flag = ptr(args, i * 8)
-            optimization = rawByte(flag)
-            if length(flag) != 1 or optimization < 48u8 or optimization > 51u8:
+            optimization = rawI32(rawByte(flag)) - 48
+            if length(flag) != 1 or optimization < 0 or optimization > 3:
                 fatal("expected an optimization level from 0 to 3")
         else:
             usage(GetStdHandle(4294967284u32))
@@ -1202,14 +1215,16 @@ def build(argc: usize, args: pointer) returns i32:
             if owner != 0:
                 root = owner
     setNumber(context, inputRoot, rawUsize(root))
+    setNumber(context, workspaceOptimization, rawUsize(optimization))
     local status = dahl_m0_bootstrapCompile()
     if status != 0:
         return 1
     selectWorkspaceArtifact(context)
+    local effectiveOptimization = rawI32(number(context, workspaceOptimization))
     if direct:
         writeArtifact(destination, ptr(context, outputMemory), number(context, outputPending))
     elseif native:
-        emitNative(destination, optimization)
+        emitNative(destination, effectiveOptimization)
     else:
         local backend = rawStack(260)
         local managed = backendPath(backend)
@@ -1219,7 +1234,7 @@ def build(argc: usize, args: pointer) returns i32:
             kind = llvmAssembly
         elseif equals(mode, "optimized-llvm"):
             kind = llvmOptimizedIR
-        generate(backend, report, kind, optimization)
+        generate(backend, report, kind, effectiveOptimization)
         writeArtifact(destination, ptr(report, 0), number(report, 8))
         closeBackend()
     return 0

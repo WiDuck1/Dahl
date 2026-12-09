@@ -945,6 +945,26 @@
     "diagnostic": "calleeAt requires a call node"
   },
   {
+    "name": "workspace_optimization_out_of_range",
+    "source": "comptime build:\n    build.workspace(\"example\", \"child\", 4)\ndef main():\n    pass\n",
+    "diagnostic": "workspace optimization must be an integer from 0 to 3"
+  },
+  {
+    "name": "workspace_optimization_cannot_wrap_negative",
+    "source": "comptime build:\n    build.workspace(\"example\", \"child\", -1)\ndef main():\n    pass\n",
+    "diagnostic": "workspace optimization must be an integer from 0 to 3"
+  },
+  {
+    "name": "workspace_optimization_must_be_i32",
+    "source": "comptime build:\n    build.workspace(\"example\", \"child\", true)\ndef main():\n    pass\n",
+    "diagnostic": "compile-time type mismatch: expected i32, found bool"
+  },
+  {
+    "name": "build_optimization_requires_build_phase",
+    "source": "constant Level: i32 = comptime(build.optimization())\ndef main():\n    pass\n",
+    "diagnostic": "build.optimization requires a build block or registered validator"
+  },
+  {
     "name": "workspace_without_bundle",
     "source": "comptime build:\n    build.workspace(\"example\", \"child\")\ndef main():\n    pass\n",
     "diagnostic": "build.workspace requires an explicit bundle.toml"

@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.53 optimization settings for build workspaces
+
+The Windows x64 migration suite passed 216 native example runs, 296 specification rejection fixtures, 14 additional rejection checks, and 40 allocation and concurrency audits. All 46 marked book snippets compiled, and all 16 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.53 specification](../dahl-language-spec-0.53.md) · [Regression driver](tests/migration.ps1)
+
+Workspace tests cover computed overrides, inheritance through a nested workspace, sibling isolation, phase-limited access to `build.optimization()`, and preserved artifacts after validation errors. A nested override produced byte-identical assembly, object code, and optimized LLVM IR to the direct build at the same level. Native selection reused its cached object at the same level and regenerated it after the effective level changed. [Workspace example](../examples/build-workspaces/game.dahl) · [Rejection cases](tests/rejections.json)
+
+The global-callables, parallel-bounded-kernels, and effect-rows examples produced byte-identical `-O2` objects and optimized IR in 0.52 and 0.53. Separate three-generation bootstraps reproduced the compiler and runtime archive byte-for-byte. The portable ZIP built and ran the selected workspace with its bundled LLVM DLL and passed the simulated updater checks.
+
 ## Dahl 0.52 global view contracts on callables
 
-The Windows x64 migration suite passed 216 native example runs, 292 specification rejection fixtures, 14 additional rejection checks, and 40 allocation and concurrency audits. The global-callable example ran at `-O0` through `-O3`. All 45 marked book snippets compiled, and the 15 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.52 specification](../dahl-language-spec-0.52.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 216 native example runs, 292 specification rejection fixtures, 14 additional rejection checks, and 40 allocation and concurrency audits. The global-callable example ran at `-O0` through `-O3`. All 45 marked book snippets compiled, and the 15 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.52 specification](https://github.com/WiDuck1/Dahl/blob/e75423d71e9ba49a2ddf530552584b1e70084d32/dahl-language-spec-0.52.md) · [Regression driver](tests/migration.ps1)
 
 The example verifies callable type identity, inferred and explicit contracts, generic slice types, effect rows, record storage, once-only forwarding, and a global result that outlives two local argument owners. The bundle fixture accepts a qualified callable and rejects a conversion that would erase its input requirement. Negative tests also cover weakening a promised result, nested callable substitution during inference, and preserving an ordinary result's input loan. [Global callables](../examples/global-callables.dahl) · [Rejection cases](tests/rejections.json)
 

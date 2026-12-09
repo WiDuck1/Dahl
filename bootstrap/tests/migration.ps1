@@ -207,6 +207,37 @@ $null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'inspect
 if ((Get-FileHash -LiteralPath $selectedIR).Hash -ne (Get-FileHash -LiteralPath $directIR).Hash) {
     throw 'Workspace selection produced different IR from building the same target directly'
 }
+$optimizedChild = Join-Path $build 'workspace-child-optimized.ll'
+$directO0 = Join-Path $build 'workspace-direct-O0.ll'
+$directO3 = Join-Path $build 'workspace-direct-O3.ll'
+$null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'game', '--workspace', $childTarget, '--opt', '3', '--emit', 'optimized-llvm', '-o', $optimizedChild)
+$null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'inspect', '--opt', '0', '--emit', 'optimized-llvm', '-o', $directO0)
+$null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'inspect', '--opt', '3', '--emit', 'optimized-llvm', '-o', $directO3)
+$inheritedHash = (Get-FileHash -LiteralPath $optimizedChild).Hash
+if ($inheritedHash -cne (Get-FileHash -LiteralPath $directO0).Hash -or $inheritedHash -ceq (Get-FileHash -LiteralPath $directO3).Hash) {
+    throw 'The nested artifact must use its nearest optimization override'
+}
+
+$sources = @{}
+$levels = [ordered]@{ game = 3; preview = 0; inspect = 0; review = 3 }
+try {
+    foreach ($target in $levels.Keys) {
+        $source = Join-Path $workspace "$target.dahl"
+        $code = Get-Content -Raw -LiteralPath $source
+        $sources[$source] = $code
+        if ($target -eq 'game') {
+            $code = $code.Replace('"preview", 0)', '"preview", build.optimization() - 3)')
+        }
+        $check = "comptime def verifyLevel():`n    meta.require(build.optimization() == $($levels[$target]), `"unexpected optimization in $target`")`n`ncomptime build:`n    build.check(verifyLevel)"
+        [IO.File]::WriteAllText($source, $code.Replace('comptime build:', $check))
+    }
+    $null = Invoke-Checked $compilerPath @('build', $workspace, '--target', 'game', '--workspace', $childTarget, '--opt', '3', '--emit', 'optimized-llvm', '-o', $optimizedChild)
+} finally {
+    foreach ($source in $sources.Keys) {
+        [IO.File]::WriteAllText($source, $sources[$source])
+    }
+}
+Write-Output 'Verified workspace optimization inheritance, computed overrides, isolated validators, and selected LLVM settings'
 $previewFile = Join-Path $workspace 'preview.dahl'
 $previewSource = Get-Content -Raw -LiteralPath $previewFile
 $workspaceDiagnostic = Join-Path $build 'workspace.stderr'

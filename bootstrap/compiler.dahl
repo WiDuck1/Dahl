@@ -383,7 +383,8 @@ constant fnGlobalResultLane: i32 = 331
 constant globalLocalNameLane: i32 = 332
 constant callableGlobalParameterLane: i32 = 333
 constant callableGlobalResultLane: i32 = 334
-constant tableStride: i32 = 335
+constant workspaceOptimizationLane: i32 = 335
+constant tableStride: i32 = 336
 constant callableTypePosition: i32 = -2
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
@@ -651,6 +652,8 @@ constant ctQuoteRange: i32 = 78
 constant ctQuoteAssignment: i32 = 79
 constant ctQuoteUnary: i32 = 80
 constant ctQuoteField: i32 = 81
+constant ctBuildConfiguredWorkspace: i32 = 82
+constant ctBuildOptimization: i32 = 83
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
@@ -9148,7 +9151,7 @@ def ctPrefix(hint: i32) returns i32:
         local typ = ctExpression(1, hint)
         expect(41, "expected end of nested comptime")
         return typ
-    if word("build") and cell(position() + 1, kindLane) == 46 and (atWord(position() + 2, "check") or atWord(position() + 2, "replace") or atWord(position() + 2, "workspace") or atWord(position() + 2, "rewrite")):
+    if word("build") and cell(position() + 1, kindLane) == 46 and (atWord(position() + 2, "check") or atWord(position() + 2, "replace") or atWord(position() + 2, "workspace") or atWord(position() + 2, "rewrite") or atWord(position() + 2, "optimization")):
         if state(regionFamilyKey) != 0:
             fail("build hooks are unavailable in resumable handlers")
         if atWord(position() + 2, "replace"):
@@ -9157,6 +9160,14 @@ def ctPrefix(hint: i32) returns i32:
             return ctReadBuildReplacement(site, 1)
         if atWord(position() + 2, "workspace"):
             return readBuildWorkspace(site)
+        if atWord(position() + 2, "optimization"):
+            skip()
+            skip()
+            skip()
+            expect(40, "expected build.optimization()")
+            expect(41, "build.optimization takes no arguments")
+            ctInstructionAt(ctBuildOptimization, 0, 0, site)
+            return tyI32
         return ctReadBuildCheck(site)
     if eat("meta"):
         if state(regionFamilyKey) != 0:
@@ -9829,8 +9840,12 @@ def readBuildWorkspace(site: i32) returns i32:
     local label = workspaceIdentifier()
     expect(44, "expected an executable target for the workspace")
     local target = workspaceIdentifier()
+    local mutable operation = ctBuildWorkspace
+    if accept(44):
+        ctType(ctExpression(1, tyI32), tyI32, site)
+        operation = ctBuildConfiguredWorkspace
     expect(41, "expected end of build.workspace")
-    local row = ctInstruction(ctBuildWorkspace, label, target, site)
+    local row = ctInstruction(operation, label, target, site)
     put(row, ctLiteralTypeLane, state(moduleKey))
     return tyUnit
 
@@ -10109,6 +10124,8 @@ def checkedBodyNodeType(fn: i32, row: i32, opcode: i32) returns i32:
         return cell(cell(row, ctOperandLane), compileTypeLane)
     if opcode == ctNot or opcode == ctBranch:
         return tyBool
+    if opcode == ctBuildOptimization:
+        return tyI32
     if opcode == ctBinary:
         local op = cell(row, ctOperandLane)
         if op == tkEq or op == tkNe or op == 60 or op == 62 or op == tkLe or op == tkGe:
@@ -11675,9 +11692,21 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             stack = stack - 1
             proposeReplacement(ctIndex(memory[stack - 1]), ctIndex(memory[stack]), operand, site, extra != 0)
             memory[stack - 1] = 0
-        elseif op == ctBuildWorkspace:
-            addBuildWorkspace(operand, extra, cell(pc, ctLiteralTypeLane), site)
+        elseif op == ctBuildWorkspace or op == ctBuildConfiguredWorkspace:
+            local mutable optimization = 0
+            if op == ctBuildConfiguredWorkspace:
+                stack = stack - 1
+                local level = memory[stack]
+                if level > 3:
+                    bootFail(cell(site, startLane), "workspace optimization must be an integer from 0 to 3")
+                optimization = ctIndex(level) + 1
+            addBuildWorkspace(operand, extra, cell(pc, ctLiteralTypeLane), site, optimization)
             memory[stack] = 0
+            stack = stack + 1
+        elseif op == ctBuildOptimization:
+            if state(buildPhaseKey) != buildDiscover and state(buildPhaseKey) != buildValidate:
+                bootFail(cell(site, startLane), "build.optimization requires a build block or registered validator")
+            memory[stack] = ctWord(bootFile(27, 0, 0, 0))
             stack = stack + 1
         elseif op == ctQueryFunction:
             local mutable index = 0usize
@@ -12040,7 +12069,7 @@ def validateBuild():
     if edited:
         verifyKernelUses(true)
 
-def addBuildWorkspace(label: i32, target: i32, requester: i32, site: i32):
+def addBuildWorkspace(label: i32, target: i32, requester: i32, site: i32, optimization: i32):
     local source = cell(site, startLane)
     if state(buildPhaseKey) != buildDiscover or requester != state(buildModuleKey):
         bootFail(source, "build.workspace can register only in the selected root module's comptime build")
@@ -12061,6 +12090,7 @@ def addBuildWorkspace(label: i32, target: i32, requester: i32, site: i32):
             bootFail(source, "duplicate child workspace target")
     put(count, workspaceLabelLane, label)
     put(count, workspacePathLane, selected)
+    put(count, workspaceOptimizationLane, optimization)
     set(workspacesKey, count + 1)
 
 def workspaceTarget(bundleId: i32, literal: i32) returns i32:
@@ -12077,7 +12107,9 @@ def workspaceTarget(bundleId: i32, literal: i32) returns i32:
 def verifyBuildWorkspaces():
     for index in (0, state(workspacesKey)):
         local label = cell(index, workspaceLabelLane)
-        local status = bootFile(24, cell(index, workspacePathLane), cell(label, startLane) + 1, cell(label, lengthLane) - 2)
+        # The low six bits carry the label length, and zero in the upper bits means inheritance.
+        local options = cell(label, lengthLane) - 2 + 64 * cell(index, workspaceOptimizationLane)
+        local status = bootFile(24, cell(index, workspacePathLane), cell(label, startLane) + 1, options)
         requireWorkspaceEligibility(status, label)
 
 def requireWorkspaceEligibility(status: i32, site: i32):
