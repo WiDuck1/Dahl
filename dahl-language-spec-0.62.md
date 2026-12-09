@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.61**
+**Draft specification 0.62**
 
 ## 1. Purpose and scope
 
@@ -376,6 +376,8 @@ def showValue():
 ```
 
 ### Numeric behavior
+
+Ordered comparisons use the ASCII operators `<`, `<=`, `>`, and `>=`.
 
 Ordinary integer operators trap on overflow in every build mode. Integer division by zero and ordinary out-of-bounds indexing also trap. Arrays and slices are zero-indexed. Floating-point operations use IEEE 754 binary32 or binary64 with round-to-nearest, ties-to-even. The compiler preserves operation order and cannot implicitly fuse floating-point operations. NaN payload representation is unspecified.
 
@@ -781,7 +783,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.61 draft
+## 11. Advanced language features in the 0.62 draft
 
 The following features are implemented within the scope described in this section.
 
