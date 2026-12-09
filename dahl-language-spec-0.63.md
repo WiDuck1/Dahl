@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.62**
+**Draft specification 0.63**
 
 ## 1. Purpose and scope
 
@@ -212,10 +212,6 @@ export pure def speed() returns f32:
 Every executable root declares a synchronous, non-generic `main` with no parameters. The result type is `i32` whether the function spells it out with `returns i32` or omits the annotation. The return value becomes the process exit status. Reaching the end of the body performs normal cleanup and implicitly returns `0`. Explicit returns such as `return 0` and `return 1` exit immediately after normal cleanup. A bare `return` is a type error in the entry point. The function can infer or specify effects like any other function.
 
 Libraries expose resolved function types and effective effect sets through their exported interface. The build resolves inferred types and effects within the library before checking its callers.
-
-### Migrate from Dahl 0.28
-
-Rename `package.toml` to `bundle.toml` and change `[package]` to `[bundle]`. The library, executable, and dependency tables keep their structure. In a manifest build, adjust filesystem import paths that were relative to the target entry directory so they start at their own bundle root.
 
 ## 4. Types and values
 
@@ -783,7 +779,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.62 draft
+## 11. Advanced language features in the 0.63 draft
 
 The following features are implemented within the scope described in this section.
 
