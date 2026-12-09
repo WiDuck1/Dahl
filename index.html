@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#f8f9f5">
   <title>Dahl Programming Language</title>
   <link rel="icon" type="image/png" href="assets/dahl-avatar-daylight.png">
-  <link rel="stylesheet" href="assets/site-0.61.css">
+  <link rel="stylesheet" href="assets/site-0.62.css">
   <script defer src="assets/site-0.61.js"></script>
 </head>
 <body>
@@ -29,7 +29,7 @@
   <main id="main">
     <section class="shell hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <a class="release-link" href="docs/index.html#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.61 draft <span aria-hidden="true">↗</span></a>
+        <a class="release-link" href="docs/index.html#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.62 draft <span aria-hidden="true">↗</span></a>
         <h1 id="hero-title">Functional at heart</h1>
         <p>Dahl is a general-purpose language for games, simulations, desktop apps, services, and CLI tools. Its functional abstractions are designed to match the performance of equivalent imperative code.</p>
         <div class="actions">
@@ -66,13 +66,13 @@
       <div class="example-panel">
         <div class="example-copy">
           <h3>A small function in Dahl</h3>
-          <p>Types keep damage calculations unsigned. The guard prevents underflow, and <code>pure</code> asks the compiler to enforce an empty effect set.</p>
+          <p>The guard returns zero when damage meets or exceeds health. The compiler checks that the <code>pure</code> function has an empty effect set.</p>
         </div>
         <div class="code-block">
           <div class="code-header"><span>combat.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div>
           <pre><code class="language-dahl" data-verify="combat">pure def healthAfterHit(health, damage):
     if damage &gt;= health:
-        return 0u32
+        return 0
     return health - damage</code></pre>
         </div>
       </div>
