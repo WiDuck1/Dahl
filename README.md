@@ -6,12 +6,14 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.57.md">Dahl 0.57 language specification</a>
+  <a href="dahl-language-spec-0.58.md">Dahl 0.58 language specification</a>
 </p>
 
 # Dahl compiler
 
-Dahl is a statically typed language for game loops and simulations. Its Windows x64 compiler calls the bundled LLVM library directly and passes the resulting object bytes in memory to an incremental linker written in Dahl. The compiler driver, LLVM bindings, program runtime, and startup are also written in Dahl. The portable distribution builds programs without an installed compiler toolchain or Windows SDK.
+Dahl is a statically typed, functional-first language for general-purpose native software, including games, simulations, desktop apps, services, and CLI tools. Its functional abstractions are designed to match the performance of equivalent imperative code.
+
+The Windows x64 compiler calls the bundled LLVM library directly and passes the resulting object bytes in memory to an incremental linker written in Dahl. The compiler driver, LLVM bindings, program runtime, and startup are also written in Dahl. The portable distribution builds programs without an installed compiler toolchain or Windows SDK.
 
 ## Install on Windows x64
 
@@ -31,8 +33,6 @@ Run the updater from the installation folder.
 ```
 
 The updater downloads the latest release with SHA-256 verification and reuses the installed LLVM toolchain whenever the release uses the same toolchain version. Your installation path and projects stay in place. For script setup and release packaging, see the [Windows release guide](release/README.md).
-
-Upgrading from Dahl 0.30 requires a one-time migration from the new portable ZIP. [Migration steps](release/README.md#migrate-from-dahl-030)
 
 ## Build programs from the source checkout
 
@@ -55,9 +55,9 @@ New-Item -ItemType Directory -Force build
 
 `main` returns exit status `0` when it reaches the end of its body. Use an explicit return such as `return 1` to exit with a different status.
 
-Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.57.md#error-handling)
+Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.58.md#error-handling)
 
-Dahl 0.57 lets build scripts declare bundle-relative files with `build.input`. Build blocks and validators can read a declared snapshot as bytes or UTF-8 text and query its SHA-256 digest. [Runnable bundle](examples/build-inputs) · [Declared inputs](dahl-language-spec-0.57.md#declare-workspace-inputs)
+Build scripts can declare bundle-relative files with `build.input`. Build blocks and validators can read a declared snapshot as bytes or UTF-8 text and query its SHA-256 digest. [Runnable bundle](examples/build-inputs) · [Declared inputs](dahl-language-spec-0.58.md#declare-workspace-inputs)
 
 Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Value: {number:.2f}"` to build a formatted string and `10: u32` to type a numeric literal.
 
@@ -66,8 +66,6 @@ Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Val
 Native builds cache LLVM objects and relocated sections beside the requested output. Set `$env:DAHL_LINK_TRACE = '1'` to see how many input objects a build reused, or set `$env:DAHL_CACHE = '0'` to compare against a clean build.
 
 A bundle can use `main.dahl` or `lib.dahl` at its root. Add `bundle.toml` for metadata, custom targets, or local dependencies. Use `import ui.menu as menu` to load `ui/menu.dahl` from the importing bundle's root. Each dependency resolves its own local imports from its own root. [Simple bundle](examples/bundles/main.dahl) · [Bundle with a dependency](examples/shared-bundles/cavern/bundle.toml)
-
-Rename `package.toml` to `bundle.toml` and change `[package]` to `[bundle]` when moving a project from 0.28. Adjust filesystem imports that previously started from a target's entry directory to start from its bundle root. [Migration rules](dahl-language-spec-0.57.md#migrate-from-dahl-028)
 
 Dahl supports inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
 

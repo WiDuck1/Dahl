@@ -1,10 +1,10 @@
 # Dahl Language Specification
 
-**Draft specification 0.57**
+**Draft specification 0.58**
 
 ## 1. Purpose and scope
 
-Dahl is a statically typed language for native games and simulations. It combines pure functions with explicit ownership and memory allocation. An update can consume an owned array, change its elements in place, and return the same buffer to the caller.
+Dahl is a statically typed, functional-first language for general-purpose native software, including games, simulations, desktop applications, services, and command-line tools. A design goal is for functional abstractions to match the runtime performance of equivalent imperative code. Dahl combines pure functions with explicit ownership, effects, and memory allocation. An update can consume an owned array, change its elements in place, and return the same buffer to the caller.
 
 The source uses indentation to group code. A colon opens a block, and returning to the previous indentation level closes it. This function declares its parameter and result types. The compiler infers that its effect set is empty.
 
@@ -15,7 +15,7 @@ def healthAfterHit(health: u32, damage: u32) returns u32:
     return health - damage
 ```
 
-The initial target is a native desktop game loop. This draft covers local bundles, compile-time scalar evaluation and reflection, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry and a concrete foreign-function interface are future design topics.
+The current native compiler targets Windows x64. This draft covers local bundles, compile-time evaluation and reflection, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry and a concrete foreign-function interface are future design topics.
 
 ## 2. Source syntax and evaluation
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.57 draft
+## 11. Advanced language features in the 0.58 draft
 
 This section specifies the implemented advanced features in this draft.
 
