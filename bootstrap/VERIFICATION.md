@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.55 declared workspace outputs
+
+The [declared-outputs bundle](../examples/declared-outputs) emitted artifacts from the root, child, and grandchild in a single build. All five declared formats matched explicit requests for the same workspaces byte-for-byte. The nested executable returned `Report ready`, including when built using the documented command in an extracted portable ZIP. The portable updater and cache recovery checks passed. [Draft 0.55 specification](../dahl-language-spec-0.55.md#declare-workspace-outputs)
+
+The [regression driver](tests/migration.ps1) checks missing output grants, invalid and absolute paths, missing parent directories, case-insensitive and mixed CLI/declaration conflicts, and declaration attempts during validation. It verifies that a late validation error and a locked destination preserve prior outputs and that a publication failure removes temporary files. This verification environment denied junction creation. The test driver skips the inside-root alias and outside-root junction cases on that specific host error.
+
+Two three-generation bootstraps, including a rebuild with only Windows system directories on `PATH`, produced identical compiler binaries and runtime archives. Three existing examples produced identical optimized LLVM IR and object files in 0.54 and 0.55. All 45 marked book snippets compiled and all 16 executable snippets ran successfully. The floating-point suite passed 297 cases at each of `-O0` and `-O2`.
+
 ## Dahl 0.54 multi-output workspace builds
 
-The Windows x64 migration suite passed 216 native example runs, 296 specification rejection fixtures, 15 additional rejection checks, and 40 allocation and concurrency audits. All 46 marked book snippets compiled, and all 16 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.54 specification](../dahl-language-spec-0.54.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 216 native example runs, 296 specification rejection fixtures, 15 additional rejection checks, and 40 allocation and concurrency audits. All 46 marked book snippets compiled, and all 16 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.54 specification](https://github.com/WiDuck1/Dahl/blob/f5a8890c37717ee04010e5ca6ca898b14b0a4db7/dahl-language-spec-0.54.md) · [Regression driver](tests/migration.ps1)
 
 Batch tests cover root and nested outputs, duplicate destination aliases, missing workspaces, failed staging, and late validator failures. A locked destination forced a publication failure after two earlier publications. The driver restored the earlier file, removed the newly created file, and removed its staging files. All five output formats matched individual child builds byte-for-byte at the same effective level. [Workspace example](../examples/build-workspaces/game.dahl)
 

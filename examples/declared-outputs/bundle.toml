@@ -1,0 +1,8 @@
+[bundle]
+name = "declaredOutputs"
+version = "0.1.0"
+
+[executables]
+game = "game.dahl"
+preview = "preview.dahl"
+report = "report.dahl"

@@ -81,7 +81,8 @@ constant selectedWorkspaceOptimization: usize = 216
 constant batchRequests: usize = 224
 constant batchCount: usize = 232
 constant activeArtifact: usize = 240
-constant stateSize: usize = 248
+constant artifactRoot: usize = 248
+constant stateSize: usize = 256
 constant artifactSelection: usize = 0
 constant artifactMode: usize = 8
 constant artifactDestination: usize = 16
@@ -93,7 +94,8 @@ constant artifactOwnsIR: usize = 56
 constant artifactTemporary: usize = 64
 constant artifactBackup: usize = 72
 constant artifactPublished: usize = 80
-constant artifactStride: usize = 88
+constant artifactOwnsSelection: usize = 88
+constant artifactStride: usize = 96
 constant artifactLimit: usize = 64
 constant workspaceDepthLimit: usize = 8
 constant workspaceCheckLimit: usize = 64
@@ -187,6 +189,7 @@ def cleanup():
     if name != nil() and rawByte(name) != 0u8:
         local deleted = DeleteFileA(name)
     cleanupBatch(context)
+    release(ptr(context, artifactRoot))
 
 def fatal(reason: text):
     local errors = GetStdHandle(4294967284u32)
@@ -490,10 +493,12 @@ def canonical(name: pointer, buffer: pointer, filename: pointer) returns usize:
         fatal("invalid or overlong path")
     return size
 
-def resolvedPath(name: pointer, buffer: pointer) returns usize:
+def resolvedPath(name: pointer, buffer: pointer, required: bool) returns usize:
     local size = canonical(name, buffer, nil())
     local file = CreateFileA(buffer, 0u32, 7u32, nil(), 3u32, 33554432u32, nil())
     if file == invalidHandle():
+        if required:
+            fatal("could not resolve the build output directory or destination")
         return size
     local finalPath = rawStack(264)
     local finalSize = rawUsize(GetFinalPathNameByHandleA(file, finalPath, 264u32, 0u32))
@@ -501,6 +506,8 @@ def resolvedPath(name: pointer, buffer: pointer) returns usize:
     if finalSize >= 264:
         fatal("resolved source path is too long")
     if finalSize < 4 or memcmp(finalPath, z("\\\\?\\"), 4) != 0:
+        if required:
+            fatal("could not resolve the build output directory or destination")
         return size
     if finalSize >= 8 and memcmp(at(finalPath, 4), z("UNC\\"), 4) == 0:
         rawStore(buffer, 92u8)
@@ -513,7 +520,7 @@ def resolvedPath(name: pointer, buffer: pointer) returns usize:
 def intern(name: pointer) returns i32:
     local context = state()
     local absolute = rawStack(260)
-    local size = resolvedPath(name, absolute)
+    local size = resolvedPath(name, absolute, false)
     local count = number(context, pathCount)
     for id in (1usize, count + 1):
         local existing = path(rawI32(id))
@@ -726,6 +733,8 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         return column
     if operation == 27:
         return rawI32(number(context, workspaceOptimization))
+    if operation == 28:
+        return registerDeclaredOutput(a, b, c)
     fatal("unknown filesystem primitive")
     return -1
 
@@ -886,7 +895,7 @@ def outputAttributes(path: pointer) returns u32:
         fatal("artifact destinations must be regular files")
     return attributes
 
-def artifactPath(name: pointer) returns pointer:
+def artifactPath(name: pointer, requireResolution: bool) returns pointer:
     local absolute = rawStack(260)
     local leafSlot = rawStack(8)
     local size = canonical(name, absolute, leafSlot)
@@ -899,11 +908,11 @@ def artifactPath(name: pointer) returns pointer:
         fatal("invalid artifact filename")
     local destination = allocate(maxPath)
     if outputAttributes(absolute) != 4294967295u32:
-        local resolved = resolvedPath(absolute, destination)
+        local resolved = resolvedPath(absolute, destination, requireResolution)
         return destination
     local first = rawByte(leaf)
     rawStore(leaf, 0u8)
-    local mutable parentSize = resolvedPath(absolute, destination)
+    local mutable parentSize = resolvedPath(absolute, destination, requireResolution)
     rawStore(leaf, first)
     if parentSize + leafSize + 1 >= maxPath:
         fatal("resolved artifact path is too long")
@@ -921,26 +930,99 @@ def sameArtifactPath(first: pointer, second: pointer) returns bool:
     return CompareStringOrdinal(wideFirst, -1, wideSecond, -1, 1) == 2
 
 def addArtifact(context: pointer, path: pointer, mode: pointer, name: pointer):
-    local count = number(context, batchCount)
-    if count >= artifactLimit:
-        fatal("a build may request at most 64 artifacts")
     local root = equals(path, ".")
     if not root and not validWorkspaceSelection(path):
         fatal("expected a workspace path or . for the root artifact")
     if not validArtifactMode(mode):
         fatal("expected an artifact format of llvm, optimized-llvm, asm, object, or native")
-    local destination = artifactPath(name)
+    local row = claimArtifact(context, mode, artifactPath(name, false))
+    if not root:
+        setPtr(row, artifactSelection, path)
+
+def claimArtifact(context: pointer, mode: pointer, destination: pointer) returns pointer:
+    local count = number(context, batchCount)
+    if count >= artifactLimit:
+        fatal("a build may request at most 64 artifacts")
     for index in (0usize, count):
         if sameArtifactPath(ptr(artifactRow(context, index), artifactDestination), destination):
             fatal("duplicate artifact destination")
     if ptr(context, batchRequests) == nil():
         setPtr(context, batchRequests, allocate(artifactLimit * artifactStride))
     local row = artifactRow(context, count)
-    if not root:
-        setPtr(row, artifactSelection, path)
     setPtr(row, artifactMode, mode)
     setPtr(row, artifactDestination, destination)
     setNumber(context, batchCount, count + 1)
+    return row
+
+def outputRootPath(name: pointer) returns pointer:
+    local attributes = GetFileAttributesA(name)
+    if attributes == 4294967295u32 or rawAnd(rawUsize(attributes), 16usize) == 0:
+        fatal("--output-root requires an existing directory")
+    local root = allocate(maxPath)
+    local size = resolvedPath(name, root, true)
+    if rawByte(at(root, size - 1)) != 92u8:
+        if size + 1 >= maxPath:
+            fatal("resolved output root is too long")
+        rawStore(at(root, size), 92u8)
+        rawStore(at(root, size + 1), 0u8)
+    return root
+
+def copyWorkspaceSelection(context: pointer, output: pointer) returns usize:
+    local parent = ptr(context, workspaceParent)
+    if parent == nil():
+        return 0
+    local mutable size = copyWorkspaceSelection(parent, output)
+    if size != 0:
+        rawStore(at(output, size), 47u8)
+        size = size + 1
+    local label = ptr(context, workspaceName)
+    local labelSize = length(label)
+    local copied = memcpy(at(output, size), label, labelSize + 1)
+    return size + labelSize
+
+def declaredOutputMode(format: i32) returns pointer:
+    if format == 1:
+        return z("llvm")
+    if format == 2:
+        return z("optimized-llvm")
+    if format == 3:
+        return z("asm")
+    if format == 4:
+        return z("object")
+    if format == 5:
+        return z("native")
+    fatal("invalid declared build output format")
+    return nil()
+
+def registerDeclaredOutput(start: i32, size: i32, format: i32) returns i32:
+    local current = state()
+    local mutable outer = current
+    while ptr(outer, workspaceParent) != nil():
+        outer = ptr(outer, workspaceParent)
+    local root = ptr(outer, artifactRoot)
+    if root == nil():
+        return 1
+    if not validSpan(start, size) or size < 1:
+        fatal("invalid declared build output path")
+    local rootLength = length(root)
+    if rootLength + rawUsize(size) >= maxPath:
+        fatal("declared build output path is too long")
+    local filename = rawStack(260)
+    local copiedRoot = memcpy(filename, root, rootLength)
+    local copiedName = memcpy(at(filename, rootLength), at(ptr(current, sourcePtr), rawUsize(start)), rawUsize(size))
+    rawStore(at(filename, rootLength + rawUsize(size)), 0u8)
+    local destination = artifactPath(filename, true)
+    if length(destination) <= rootLength or memcmp(destination, root, rootLength) != 0:
+        fatal("declared build output resolves outside --output-root")
+    local row = claimArtifact(outer, declaredOutputMode(format), destination)
+    if current != outer:
+        local selection = rawStack(512)
+        local selectionSize = copyWorkspaceSelection(current, selection)
+        local saved = allocate(selectionSize + 1)
+        local copied = memcpy(saved, selection, selectionSize + 1)
+        setPtr(row, artifactSelection, saved)
+        setNumber(row, artifactOwnsSelection, 1)
+    return 0
 
 def cleanupBatch(context: pointer):
     local count = number(context, batchCount)
@@ -971,6 +1053,8 @@ def cleanupBatch(context: pointer):
             release(temporary)
         if number(row, artifactOwnsIR) != 0:
             release(ptr(row, artifactIR))
+        if number(row, artifactOwnsSelection) != 0:
+            release(ptr(row, artifactSelection))
         release(backup)
         release(destination)
     release(ptr(context, batchRequests))
@@ -1326,6 +1410,7 @@ def emitNative(destination: pointer, optimization: i32):
 def usage(handle: pointer):
     message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--workspace PATH] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
     message(handle, "       dahlc-native build SOURCE.dahl|BUNDLE [--target NAME|--library] [--opt 0|1|2|3] --artifact WORKSPACE|. FORMAT FILE [--artifact ...]\n")
+    message(handle, "       dahlc-native build BUNDLE [--target NAME|--library] [--opt 0|1|2|3] --output-root DIR [--artifact ...]\n")
     message(handle, "       dahlc-native link -o FILE --entry SYMBOL OBJECT|ARCHIVE ...\n")
     message(handle, "       dahlc-native archive -o FILE OBJECT ...\n")
 
@@ -1393,6 +1478,11 @@ def build(argc: usize, args: pointer) returns i32:
         elseif equals(argument, "--artifact") and i + 3 < argc:
             addArtifact(context, ptr(args, (i + 1) * 8), ptr(args, (i + 2) * 8), ptr(args, (i + 3) * 8))
             i = i + 3
+        elseif equals(argument, "--output-root") and i + 1 < argc:
+            if ptr(context, artifactRoot) != nil():
+                fatal("expected one --output-root directory")
+            i = i + 1
+            setPtr(context, artifactRoot, outputRootPath(ptr(args, i * 8)))
         elseif equals(argument, "--opt") and i + 1 < argc:
             i = i + 1
             local flag = ptr(args, i * 8)
@@ -1403,10 +1493,10 @@ def build(argc: usize, args: pointer) returns i32:
             usage(GetStdHandle(4294967284u32))
             return 1
         i = i + 1
-    local batch = number(context, batchCount) != 0
+    local batch = number(context, batchCount) != 0 or ptr(context, artifactRoot) != nil()
     if batch:
         if destination != nil() or mode != nil() or ptr(context, workspaceSelector) != nil():
-            fatal("use --artifact without -o, --emit, or --workspace")
+            fatal("use --artifact and --output-root without -o, --emit, or --workspace")
         if number(context, compilerMode) != 0:
             fatal("artifact batches require an ordinary Dahl build")
     else:
@@ -1444,6 +1534,8 @@ def build(argc: usize, args: pointer) returns i32:
     if status != 0:
         return 1
     if batch:
+        if number(context, batchCount) == 0:
+            fatal("no build outputs were declared or requested")
         emitBatch(context)
         return 0
     selectWorkspaceArtifact(context)

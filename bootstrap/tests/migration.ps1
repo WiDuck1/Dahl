@@ -341,6 +341,89 @@ if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $workspaceDiagnostic)
 }
 Write-Output 'Verified nested workspace failure paths and rejection of ancestor cycles and self-targets'
 
+$declaredTest = (New-Item -ItemType Directory -Path (Join-Path $build ("declared-" + [guid]::NewGuid().ToString('N').Substring(0, 8)))).FullName
+$declaredBundle = Join-Path $declaredTest 'bundle'
+Copy-Item -Recurse (Join-Path $root 'examples/declared-outputs') $declaredBundle
+$declaredRoot = Join-Path $declaredTest 'out'
+$null = New-Item -ItemType Directory -Path (Join-Path $declaredRoot 'tools')
+$declaredArgs = @('build', $declaredBundle, '--target', 'game', '--output-root', $declaredRoot)
+$declaredIR = Join-Path $declaredRoot 'preview.ll'
+$declaredReport = Join-Path $declaredRoot 'tools/report.exe'
+$requestedIR = Join-Path $declaredTest 'preview-requested.ll'
+$null = Invoke-Checked $compilerPath ($declaredArgs + @('--artifact', 'preview', 'optimized-llvm', $requestedIR))
+if ((Invoke-Checked $declaredReport @()) -cne 'Report ready' -or
+    (Get-FileHash -LiteralPath $declaredIR).Hash -ne (Get-FileHash -LiteralPath $requestedIR).Hash) {
+    throw 'Declared outputs must use the selected workspace and its effective optimization.'
+}
+$declaredGame = Join-Path $declaredRoot 'game.ll'
+$declaredGameHash = (Get-FileHash -LiteralPath $declaredGame).Hash
+$declaredReportHash = (Get-FileHash -LiteralPath $declaredReport).Hash
+$declaredGameSource = Join-Path $declaredBundle 'game.dahl'
+$declaredGameCode = [IO.File]::ReadAllText($declaredGameSource)
+$declaredReportSource = Join-Path $declaredBundle 'report.dahl'
+$declaredReportCode = [IO.File]::ReadAllText($declaredReportSource)
+
+function Reject-DeclaredOutput([string[]]$Arguments, [string]$Expected) {
+    & $compilerPath @Arguments 2> $workspaceDiagnostic
+    $actual = Get-Content -Raw -LiteralPath $workspaceDiagnostic
+    if ($LASTEXITCODE -eq 0 -or $actual -notmatch [regex]::Escape($Expected)) {
+        throw "Unexpected build.output result. $actual"
+    }
+}
+
+Reject-DeclaredOutput @('build', $declaredBundle, '--target', 'game', '-o', (Join-Path $declaredTest 'ungranted.exe')) 'build.output requires --output-root DIR'
+Reject-DeclaredOutput ($declaredArgs + @('--artifact', '.', 'llvm', $declaredGame)) 'duplicate artifact destination'
+$outsideRoot = (New-Item -ItemType Directory -Path (Join-Path $declaredTest 'outside')).FullName
+$junctionsAvailable = $true
+try {
+    $null = New-Item -ItemType Junction -Path (Join-Path $declaredRoot 'outside') -Target $outsideRoot
+    $null = New-Item -ItemType Junction -Path (Join-Path $declaredRoot 'inside') -Target (Join-Path $declaredRoot 'tools')
+} catch [UnauthorizedAccessException], [ComponentModel.Win32Exception] {
+    if ($_.Exception -is [ComponentModel.Win32Exception] -and $_.Exception.NativeErrorCode -notin 5, 1314) {
+        throw
+    }
+    $junctionsAvailable = $false
+    Write-Output 'Skipped junction tests because this process cannot create junctions'
+}
+foreach ($case in @(
+    @{ Path = '../escaped.ll'; Error = 'build output paths require relative names' }
+    @{ Path = 'C:/escaped.ll'; Error = 'build output paths require relative names' }
+    @{ Path = 'tools//escaped.ll'; Error = 'build output paths require nonempty components' }
+    @{ Path = 'missing/escaped.ll'; Error = 'could not resolve the build output directory' }
+    @{ Path = 'GAME.LL'; Error = 'duplicate artifact destination' }
+)) {
+    [IO.File]::WriteAllText($declaredReportSource, $declaredReportCode.Replace('tools/report.exe', $case.Path))
+    Reject-DeclaredOutput $declaredArgs $case.Error
+}
+if ($junctionsAvailable) {
+    [IO.File]::WriteAllText($declaredReportSource, $declaredReportCode.Replace('tools/report.exe', 'outside/escaped.ll'))
+    Reject-DeclaredOutput $declaredArgs '[workspace preview/report] dahlc-native: declared build output resolves outside --output-root'
+    [IO.File]::WriteAllText($declaredReportSource, $declaredReportCode.Replace('tools/report.exe', 'inside/report.exe'))
+    Reject-DeclaredOutput ($declaredArgs + @('--artifact', 'preview/report', 'native', $declaredReport)) 'duplicate artifact destination'
+}
+[IO.File]::WriteAllText($declaredReportSource, $declaredReportCode.Replace('build.output("native", "tools/report.exe")', 'pass').Replace('    meta.require', "    build.output(`"native`", `"tools/report.exe`")`n    meta.require"))
+Reject-DeclaredOutput $declaredArgs 'build.output can register only in the selected root module'
+[IO.File]::WriteAllText($declaredReportSource, $declaredReportCode.Replace('"native"', '"archive"'))
+Reject-DeclaredOutput $declaredArgs 'expected a build output format'
+[IO.File]::WriteAllText($declaredReportSource, $declaredReportCode.Replace('== 0', '== 3'))
+Reject-DeclaredOutput $declaredArgs 'report inherits the preview optimization level'
+[IO.File]::WriteAllText($declaredReportSource, $declaredReportCode)
+[IO.File]::WriteAllText($declaredGameSource, $declaredGameCode.Replace('Game ready', 'Game rebuilt'))
+
+$declaredLock = [IO.File]::Open($declaredReport, 'Open', 'Read', 'Read')
+try {
+    Reject-DeclaredOutput $declaredArgs 'could not publish artifact batch'
+} finally {
+    $declaredLock.Dispose()
+}
+if ((Get-FileHash -LiteralPath $declaredGame).Hash -ne $declaredGameHash -or
+    (Get-FileHash -LiteralPath $declaredReport).Hash -ne $declaredReportHash -or
+    (Get-ChildItem -LiteralPath $outsideRoot) -or
+    (Get-ChildItem -LiteralPath $declaredRoot, (Join-Path $declaredRoot 'tools') -Filter 'dhc*.tmp')) {
+    throw 'A failed build modified declared outputs, escaped its output root, or left staging files.'
+}
+Write-Output 'Verified declared workspace outputs, path confinement, conflict checks, and publication rollback'
+
 $treeIR = Join-Path $build 'stack-tree.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-tree']), '--emit', 'llvm', '-o', $treeIR)
 $tree = [regex]::Match((Get-Content -Raw -LiteralPath $treeIR), '(?m)^define internal i32 @dahl\.bulk\.stackTree\.[0-9]+\([^\r\n]*\{[\s\S]*?^\}')

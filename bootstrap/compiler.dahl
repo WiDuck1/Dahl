@@ -654,6 +654,7 @@ constant ctQuoteUnary: i32 = 80
 constant ctQuoteField: i32 = 81
 constant ctBuildConfiguredWorkspace: i32 = 82
 constant ctBuildOptimization: i32 = 83
+constant ctBuildOutput: i32 = 84
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
@@ -9151,7 +9152,7 @@ def ctPrefix(hint: i32) returns i32:
         local typ = ctExpression(1, hint)
         expect(41, "expected end of nested comptime")
         return typ
-    if word("build") and cell(position() + 1, kindLane) == 46 and (atWord(position() + 2, "check") or atWord(position() + 2, "replace") or atWord(position() + 2, "workspace") or atWord(position() + 2, "rewrite") or atWord(position() + 2, "optimization")):
+    if word("build") and cell(position() + 1, kindLane) == 46 and (atWord(position() + 2, "check") or atWord(position() + 2, "replace") or atWord(position() + 2, "workspace") or atWord(position() + 2, "rewrite") or atWord(position() + 2, "optimization") or atWord(position() + 2, "output")):
         if state(regionFamilyKey) != 0:
             fail("build hooks are unavailable in resumable handlers")
         if atWord(position() + 2, "replace"):
@@ -9160,6 +9161,8 @@ def ctPrefix(hint: i32) returns i32:
             return ctReadBuildReplacement(site, 1)
         if atWord(position() + 2, "workspace"):
             return readBuildWorkspace(site)
+        if atWord(position() + 2, "output"):
+            return readBuildOutput(site)
         if atWord(position() + 2, "optimization"):
             skip()
             skip()
@@ -9846,6 +9849,56 @@ def readBuildWorkspace(site: i32) returns i32:
         operation = ctBuildConfiguredWorkspace
     expect(41, "expected end of build.workspace")
     local row = ctInstruction(operation, label, target, site)
+    put(row, ctLiteralTypeLane, state(moduleKey))
+    return tyUnit
+
+def buildOutputFormat(tokenId: i32) returns i32:
+    local start = cell(tokenId, startLane) + 1
+    local size = cell(tokenId, lengthLane) - 2
+    if bootEqual(start, size, "llvm"):
+        return 1
+    if bootEqual(start, size, "optimized-llvm"):
+        return 2
+    if bootEqual(start, size, "asm"):
+        return 3
+    if bootEqual(start, size, "object"):
+        return 4
+    if bootEqual(start, size, "native"):
+        return 5
+    bootFail(start, "expected a build output format of llvm, optimized-llvm, asm, object, or native")
+    return 0
+
+def readBuildOutput(site: i32) returns i32:
+    skip()
+    skip()
+    skip()
+    expect(40, "expected a build output format and relative path")
+    if current() != tkText:
+        fail("build.output requires a quoted format")
+    local format = buildOutputFormat(take())
+    expect(44, "expected a build output path")
+    if current() != tkText:
+        fail("build.output requires a quoted relative path")
+    local path = take()
+    local start = cell(path, startLane) + 1
+    local size = cell(path, lengthLane) - 2
+    if size < 1 or size >= 260:
+        bootFail(start, "build output paths require 1 to 259 characters")
+    local mutable component = 0
+    for index in (start, start + size):
+        local byte = bootByte(index)
+        if byte == 47:
+            if component == 0 or bootByte(index - 1) == 46:
+                bootFail(index, "build output paths require nonempty components without leading or trailing dots")
+            component = 0
+        else:
+            if not letter(byte) and not digit(byte) and byte != 45 and (byte != 46 or component == 0):
+                bootFail(index, "build output paths require relative names with letters, digits, underscores, hyphens, or internal dots")
+            component = component + 1
+    if component == 0 or bootByte(start + size - 1) == 46:
+        bootFail(start + size - 1, "build output paths require a filename without leading or trailing dots")
+    expect(41, "expected end of build.output")
+    local row = ctInstruction(ctBuildOutput, path, format, site)
     put(row, ctLiteralTypeLane, state(moduleKey))
     return tyUnit
 
@@ -11703,6 +11756,10 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             addBuildWorkspace(operand, extra, cell(pc, ctLiteralTypeLane), site, optimization)
             memory[stack] = 0
             stack = stack + 1
+        elseif op == ctBuildOutput:
+            registerBuildOutput(operand, extra, cell(pc, ctLiteralTypeLane), site)
+            memory[stack] = 0
+            stack = stack + 1
         elseif op == ctBuildOptimization:
             if state(buildPhaseKey) != buildDiscover and state(buildPhaseKey) != buildValidate:
                 bootFail(cell(site, startLane), "build.optimization requires a build block or registered validator")
@@ -12092,6 +12149,15 @@ def addBuildWorkspace(label: i32, target: i32, requester: i32, site: i32, optimi
     put(count, workspacePathLane, selected)
     put(count, workspaceOptimizationLane, optimization)
     set(workspacesKey, count + 1)
+
+def registerBuildOutput(path: i32, format: i32, requester: i32, site: i32):
+    local source = cell(site, startLane)
+    if state(buildPhaseKey) != buildDiscover or requester != state(buildModuleKey):
+        bootFail(source, "build.output can register only in the selected root module's comptime build")
+    if cell(state(buildBundleKey), bundleManifestLane) == 0:
+        bootFail(source, "build.output requires an explicit bundle.toml")
+    if bootFile(28, cell(path, startLane) + 1, cell(path, lengthLane) - 2, format) != 0:
+        bootFail(source, "build.output requires --output-root DIR")
 
 def workspaceTarget(bundleId: i32, literal: i32) returns i32:
     local size = cell(literal, lengthLane) - 2

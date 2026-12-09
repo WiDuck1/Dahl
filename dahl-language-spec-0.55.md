@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.54**
+**Draft specification 0.55**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.54 draft
+## 11. Advanced language features in the 0.55 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -998,6 +998,31 @@ dahl build examples/build-workspaces --target game --opt 3 --artifact . native g
 ```
 
 The driver checks the workspace tree once and rejects duplicate destinations using Windows path resolution and filename comparison. Each destination's parent directory must exist. The driver stages each output and backs up existing files before publishing any artifact. A validation or staging failure preserves the previous outputs. If publication fails, the driver restores replaced files and removes new files from that batch. If the filesystem blocks rollback, Dahl reports the affected file and leaves any backup available. Publication is atomic per file. The rollback covers failures handled by the compiler process. Native batch staging operates without the per-file build caches.
+
+#### Declare workspace outputs
+
+In an explicit bundle, the selected root module of each workspace may call `build.output("FORMAT", "relative/path")` during `comptime build`, including through a compile-time helper in that module. The two arguments are plain text literals. The call claims one artifact of the calling workspace in any of the same five formats as `--artifact`. Emission uses that workspace's finalized code and effective optimization level. Registered validators run after declaration. Imports alone cannot declare outputs.
+
+```dahl
+comptime build:
+    build.output("llvm", "game.ll")
+    build.workspace("preview", "preview", 0)
+
+def main():
+    print("Game ready")
+```
+
+Run the [complete bundle example](examples/declared-outputs) with an explicit output root.
+
+```powershell
+New-Item -ItemType Directory -Force out/tools | Out-Null
+dahl build examples/declared-outputs --target game --output-root out
+.\out\tools\report.exe
+```
+
+All declared paths are relative to the same existing directory granted by `--output-root`, including paths declared by children. Use forward slashes and nonempty components containing ASCII letters, digits, underscores, hyphens, or internal dots. A component cannot begin or end with a dot. Parent directories must already exist. The driver resolves existing ancestors and rejects a path that escapes the output root through a junction or symbolic link. An existing destination must be a regular file.
+
+The grandchild in the example declares a native executable at `tools/report.exe`. The root and child declare `game.ll` and `preview.ll`. The compiler rejects a reached declaration without an output root, and a batch must contain at least one declared or requested output. Declared outputs and optional `--artifact` requests share the same destination conflict checks, 64-artifact limit, and staged publication. Explicit command-line artifact paths use the caller's working directory for relative names. Use batch options without `-o`, `--workspace`, or `--emit`.
 
 ### Mode annotations
 
