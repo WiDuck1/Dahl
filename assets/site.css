@@ -72,9 +72,12 @@ code { font-family: var(--mono); font-size: .91em; }
 .section-head { padding-bottom: 23px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
 .feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
 .feature { min-height: 240px; display: flex; flex-direction: column; align-items: start; padding: clamp(23px, 3.2vw, 39px); border: 1px solid transparent; border-radius: var(--radius); }
-.feature-native { background: #e7f0f3; border-color: #dbe8eb; }
-.feature-ownership { background: #eaf0e2; border-color: #e1e9d8; }
-.feature-workers { background: #eeede5; border-color: #e8e7dc; }
+.feature-native, .advanced-features .feature:nth-child(3n + 1) { background: #e7f0f3; border-color: #dbe8eb; }
+.feature-ownership, .advanced-features .feature:nth-child(3n + 2) { background: #eaf0e2; border-color: #e1e9d8; }
+.feature-workers, .advanced-features .feature:nth-child(3n) { background: #eeede5; border-color: #e8e7dc; }
+.overview:has(+ .advanced-features) { padding-bottom: clamp(54px, 6vw, 88px); }
+.advanced-features .feature-grid { display: flex; flex-wrap: wrap; }
+.advanced-features .feature { flex: 1 1 30%; min-width: 0; }
 .feature h3, .example-copy h3 { font-size: clamp(1.55rem, 2.7vw, 2.1rem); }
 .feature p { margin-top: 12px; font-size: .98rem; }
 .feature .text-link { margin-top: auto; padding-top: 19px; font-size: .88rem; }
@@ -157,6 +160,7 @@ code { font-family: var(--mono); font-size: .91em; }
   .hero { gap: 26px; }
   .hero h1 { font-size: clamp(2.75rem, 6.5vw, 5.2rem); }
   .feature { min-height: 225px; }
+  .advanced-features .feature { flex-basis: 45%; }
   .example-panel { gap: 23px; }
   .install-inner { grid-template-columns: .76fr 1.24fr; gap: 26px; }
 }
@@ -177,6 +181,7 @@ code { font-family: var(--mono); font-size: .91em; }
   .actions { margin-top: 20px; }
   .feature-grid, .example-panel, .install-inner, .book-promo, .doc-layout { grid-template-columns: 1fr; }
   .feature { min-height: auto; }
+  .advanced-features .feature { flex-basis: 100%; }
   .feature .text-link { padding-top: 13px; }
   .install-steps li { padding: 20px 15px 19px 48px; }
   .install-steps li::before { width: 24px; height: 24px; left: 14px; top: 19px; }
