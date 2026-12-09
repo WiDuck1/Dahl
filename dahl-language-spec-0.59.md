@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.58**
+**Draft specification 0.59**
 
 ## 1. Purpose and scope
 
@@ -772,9 +772,17 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.58 draft
+## 11. Advanced language features in the 0.59 draft
 
-This section specifies the implemented advanced features in this draft.
+The following features are implemented within the scope described in this section.
+
+| Feature | Design influence | Dahl support |
+| --- | --- | --- |
+| [Effect polymorphism](#effect-rows) | Koka | Generic effect rows carry callback effects to the caller. |
+| [Effect handlers](#effect-handlers-and-one-shot-continuations) | OCaml | Deep and shallow handlers interpret user-defined operations with one-shot continuations. |
+| [Compile-time reflection](#compile-time-execution-generation-and-metadata) | JAI | Compile-time code inspects types and target layouts, generates typed declarations, and validates builds. |
+| [Modes](#mode-annotations) | OxCaml | Static contracts refine lifetimes, access, and callable usage. |
+| [Data-parallel operations](#bulk-slice-operations) | Futhark | Bulk slice operations support fusion, SIMD where valid, and execution on persistent worker pools. |
 
 ### Effect rows
 
