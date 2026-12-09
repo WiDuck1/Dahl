@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.59**
+**Draft specification 0.60**
 
 ## 1. Purpose and scope
 
@@ -320,7 +320,16 @@ An expression statement of type `result<T, E>` that leaves its result unused pro
 
 Write a type suffix such as `10u32` or put the type after a colon on the same source line, as in `10: u32` or `10:u32`. Both forms use the same type, range checks, and code generation. The supported numeric types are `i8`, `i32`, `u8`, `u32`, `usize`, `f32`, and `f64`. The sign is checked with the literal in both forms, so `-128: i8` and `-128i8` denote the same value, and `256: u8` is out of range.
 
-The annotation binds to the literal in an expression such as `count + 10: u32` or a range header such as `for index in (first, 10: u32):`. Existing colon delimiters take precedence when ambiguous. Use parentheses to mark the annotation explicitly. A block header can contain both colons, as in `if count == 10: u32:`. A source formatter that emits the colon spelling uses one space after the colon.
+The annotation binds to the literal in an expression such as `count + 2:u32` or a range header such as `for index in (first, 10: u32):`. Existing colon delimiters take precedence when ambiguous. Use parentheses to mark the annotation explicitly. A block header can contain a literal annotation followed by a block-opening colon.
+
+```dahl
+pure def offset(count):
+    if count == 10: u32:
+        return count + 2:u32
+    return 0u32
+```
+
+A source formatter that emits the colon spelling uses one space after the colon.
 
 ### Text and strings
 
@@ -772,7 +781,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.59 draft
+## 11. Advanced language features in the 0.60 draft
 
 The following features are implemented within the scope described in this section.
 
