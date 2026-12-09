@@ -1,0 +1,13 @@
+comptime def inspectReport():
+    meta.require(build.artifactCount() == 1, "expected exactly one report artifact")
+    meta.require(build.artifactFormat(0) == "native", "the report must be a native executable")
+    meta.require(build.artifactPath(0).byteLen() > 0, "expected a report destination")
+    meta.require(build.artifactSize(0) > 0, "the report must contain machine code")
+    meta.require(build.optimization() == 0, "expected an unoptimized report")
+
+comptime build:
+    build.observe(inspectReport)
+    build.output("native", "report.exe")
+
+def main():
+    print("Report ready")

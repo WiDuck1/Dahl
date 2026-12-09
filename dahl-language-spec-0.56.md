@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.55**
+**Draft specification 0.56**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.55 draft
+## 11. Advanced language features in the 0.56 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -1023,6 +1023,35 @@ dahl build examples/declared-outputs --target game --output-root out
 All declared paths are relative to the same existing directory granted by `--output-root`, including paths declared by children. Use forward slashes and nonempty components containing ASCII letters, digits, underscores, hyphens, or internal dots. A component cannot begin or end with a dot. Parent directories must already exist. The driver resolves existing ancestors and rejects a path that escapes the output root through a junction or symbolic link. An existing destination must be a regular file.
 
 The grandchild in the example declares a native executable at `tools/report.exe`. The root and child declare `game.ll` and `preview.ll`. The compiler rejects a reached declaration without an output root, and a batch must contain at least one declared or requested output. Declared outputs and optional `--artifact` requests share the same destination conflict checks, 64-artifact limit, and staged publication. Explicit command-line artifact paths use the caller's working directory for relative names. Use batch options without `-o`, `--workspace`, or `--emit`.
+
+#### Observe staged artifacts
+
+Use `build.observe(callback)` from the selected root module's `comptime build` to register an emission observer. The named callback must be a concrete zero-argument `comptime def` returning `unit`. Each workspace can register up to 256 distinct callbacks. Importing a module leaves its build block dormant.
+
+```dahl
+comptime def inspectReport():
+    meta.require(build.artifactCount() == 1, "expected exactly one report artifact")
+    meta.require(build.artifactFormat(0) == "native", "the report must be a native executable")
+    meta.require(build.artifactSize(0) > 0, "the report must contain machine code")
+
+comptime build:
+    build.observe(inspectReport)
+    build.output("native", "report.exe")
+```
+
+The compiler checks the entire workspace tree, applies accepted body edits, and stages all requested files before invoking observers. An observer sees only its own workspace's staged artifacts, in request order, including both command-line requests and output declarations. Workspaces run in order of their first requested artifact, and callbacks within each workspace run in registration order. A workspace with no artifact in the build does not run observers. This also applies to single-output builds, where only the selected workspace can observe its artifact.
+
+An observer and functions it calls can query the read-only snapshot with these operations.
+
+- `build.artifactCount()` returns the number of staged artifacts as `usize`.
+- `build.artifactFormat(index)` returns the format as `text`, using the same names as `--artifact`.
+- `build.artifactPath(index)` returns the resolved absolute destination as `text` in Windows path syntax.
+- `build.artifactSize(index)` returns the number of bytes staged as `usize`.
+- `build.optimization()` returns the current workspace's effective LLVM optimization level as `i32`.
+
+Artifact indexes are zero-based `usize` values. The compiler rejects an out-of-range index or a query outside an emission observer. Observers may use ordinary compile-time evaluation and assertions. They cannot register more build work, replace function bodies, or modify staged files. An observer error reports its source location and workspace path, removes staged files, and preserves all previous outputs. A single native build with an observer uses batch staging and skips per-file build caches.
+
+The [emission observer example](examples/emission-observers) observes root LLVM IR and a child executable in one invocation.
 
 ### Mode annotations
 

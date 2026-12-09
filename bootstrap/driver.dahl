@@ -40,6 +40,7 @@ external def dahl_format_f32(builder: pointer, value: f32, precision: usize, fix
 external def dahl_format_f64(builder: pointer, value: f64, precision: usize, fixed: bool)
 external def dahl_native_free(data: pointer)
 external def dahl_m0_bootstrapCompile() returns i32
+external def dahl_m0_bootstrapObserve()
 external def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryName: pointer, previous: pointer, previousSize: usize, cache: bool, report: pointer) returns pointer
 external def dahl_link_archive(inputs: pointer, sizes: pointer, count: usize, report: pointer) returns pointer
 external def dahl_llvm_compile(filename: pointer, ir: pointer, size: usize, level: i32, mode: i32, report: pointer)
@@ -82,7 +83,14 @@ constant batchRequests: usize = 224
 constant batchCount: usize = 232
 constant activeArtifact: usize = 240
 constant artifactRoot: usize = 248
-constant stateSize: usize = 256
+constant hasBuildObservers: usize = 256
+constant selectedWorkspaceObserver: usize = 264
+constant observationRoot: usize = 272
+constant observedChildren: usize = 280
+constant nextObservedChild: usize = 288
+constant observationRows: usize = 296
+constant observationCount: usize = 304
+constant stateSize: usize = 312
 constant artifactSelection: usize = 0
 constant artifactMode: usize = 8
 constant artifactDestination: usize = 16
@@ -95,7 +103,10 @@ constant artifactTemporary: usize = 64
 constant artifactBackup: usize = 72
 constant artifactPublished: usize = 80
 constant artifactOwnsSelection: usize = 88
-constant artifactStride: usize = 96
+constant artifactObserver: usize = 96
+constant artifactEmittedSize: usize = 104
+constant artifactPathUtf8: usize = 112
+constant artifactStride: usize = 120
 constant artifactLimit: usize = 64
 constant workspaceDepthLimit: usize = 8
 constant workspaceCheckLimit: usize = 64
@@ -175,9 +186,13 @@ def message(handle: pointer, value: text):
     local written = send(handle, z(value), value.byteLen())
 
 def cleanup():
-    local context = state()
+    local mutable context = state()
     if context == nil():
         return
+    local outer = ptr(context, observationRoot)
+    if outer != nil():
+        context = outer
+        rawStore(rawCounterBank(), outer)
     local output = ptr(context, outputFile)
     if output != nil():
         local closed = CloseHandle(output)
@@ -189,6 +204,11 @@ def cleanup():
     if name != nil() and rawByte(name) != 0u8:
         local deleted = DeleteFileA(name)
     cleanupBatch(context)
+    local mutable child = ptr(context, observedChildren)
+    while child != nil():
+        local following = ptr(child, nextObservedChild)
+        releaseWorkspace(child)
+        child = following
     release(ptr(context, artifactRoot))
 
 def fatal(reason: text):
@@ -735,6 +755,13 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         return rawI32(number(context, workspaceOptimization))
     if operation == 28:
         return registerDeclaredOutput(a, b, c)
+    if operation == 29:
+        setNumber(context, hasBuildObservers, 1)
+        return 0
+    if operation == 30:
+        return rawI32(number(context, observationCount))
+    if operation == 31:
+        return observedArtifactField(context, a, b, c)
     fatal("unknown filesystem primitive")
     return -1
 
@@ -790,25 +817,43 @@ def checkWorkspace(sourceId: i32, nameStart: i32, options: i32) returns i32:
     setNumber(child, outputCapacity, initialIRBytes)
     rawStore(rawCounterBank(), child)
     setNumber(child, inputRoot, rawUsize(intern(root)))
-    setNumber(child, inputPath, rawUsize(intern(source)))
+    local childSource = intern(source)
+    setNumber(child, inputPath, rawUsize(childSource))
+    setPtr(child, sourceName, path(childSource))
     local result = dahl_m0_bootstrapCompile()
     rawStore(rawCounterBank(), parent)
+    local mutable observedPath = nil()
     if result == 0:
         if ptr(outer, batchRequests) != nil():
-            retainRequestedIR(outer, child)
+            local first = retainRequestedIR(outer, child)
+            if first != nil() and number(child, hasBuildObservers) != 0:
+                observedPath = ptr(first, artifactSelection)
         elseif selection != nil() and rawByte(selection) == 0u8:
             setPtr(outer, selectedWorkspaceIR, ptr(child, outputMemory))
             setNumber(outer, selectedWorkspaceSize, number(child, outputPending))
             setNumber(outer, selectedWorkspaceOptimization, level)
             setPtr(child, outputMemory, nil())
+            if number(child, hasBuildObservers) != 0:
+                setPtr(outer, selectedWorkspaceObserver, child)
+                observedPath = ptr(outer, workspaceSelector)
+    if observedPath == nil():
+        releaseWorkspace(child)
+    else:
+        # The retained path is relative to the outer workspace and outlives this call.
+        setPtr(child, workspaceName, observedPath)
+        setPtr(child, workspaceParent, nil())
+        setPtr(child, nextObservedChild, ptr(outer, observedChildren))
+        setPtr(outer, observedChildren, child)
+    if result != 0:
+        return 4
+    return 0
+
+def releaseWorkspace(child: pointer):
     release(ptr(child, sourcePtr))
     release(ptr(child, scratchPtr))
     release(ptr(child, paths))
     release(ptr(child, outputMemory))
     release(child)
-    if result != 0:
-        return 4
-    return 0
 
 def workspaceSelectionTail(selection: pointer, label: pointer, size: usize) returns pointer:
     if selection == nil() or length(selection) < size or memcmp(selection, label, size) != 0:
@@ -849,23 +894,29 @@ def matchWorkspacePath(context: pointer, selection: pointer) returns pointer:
     local label = ptr(context, workspaceName)
     return workspaceSelectionTail(matchWorkspacePath(parent, selection), label, length(label))
 
-def retainRequestedIR(root: pointer, context: pointer):
-    local mutable retained = false
+def retainRequestedIR(root: pointer, context: pointer) returns pointer:
+    local mutable first = nil()
     for index in (0usize, number(root, batchCount)):
         local row = artifactRow(root, index)
         local selection = ptr(row, artifactSelection)
         local tail = matchWorkspacePath(context, selection)
         local rootOutput = context == root and selection == nil()
         if rootOutput or (tail != nil() and rawByte(tail) == 0u8):
-            setPtr(row, artifactIR, ptr(context, outputMemory))
-            setNumber(row, artifactSize, number(context, outputPending))
-            setNumber(row, artifactOptimization, number(context, workspaceOptimization))
-            setNumber(row, artifactLibrary, number(context, libraryTarget))
-            if not retained:
+            retainArtifactIR(row, context)
+            if number(context, hasBuildObservers) != 0:
+                setPtr(row, artifactObserver, context)
+            if first == nil():
                 setNumber(row, artifactOwnsIR, 1)
-                retained = true
-    if retained:
+                first = row
+    if first != nil():
         setPtr(context, outputMemory, nil())
+    return first
+
+def retainArtifactIR(row: pointer, context: pointer):
+    setPtr(row, artifactIR, ptr(context, outputMemory))
+    setNumber(row, artifactSize, number(context, outputPending))
+    setNumber(row, artifactOptimization, number(context, workspaceOptimization))
+    setNumber(row, artifactLibrary, number(context, libraryTarget))
 
 def selectWorkspaceArtifact(context: pointer):
     local selection = ptr(context, workspaceSelector)
@@ -1055,12 +1106,12 @@ def cleanupBatch(context: pointer):
             release(ptr(row, artifactIR))
         if number(row, artifactOwnsSelection) != 0:
             release(ptr(row, artifactSelection))
+        release(ptr(row, artifactPathUtf8))
         release(backup)
         release(destination)
     release(ptr(context, batchRequests))
 
 def emitBatch(context: pointer):
-    retainRequestedIR(context, context)
     release(ptr(context, outputMemory))
     setPtr(context, outputMemory, nil())
     local count = number(context, batchCount)
@@ -1080,6 +1131,7 @@ def emitBatch(context: pointer):
         emitArtifact(context, ptr(row, artifactMode), ptr(row, artifactDestination))
     setPtr(context, outputMemory, nil())
     setPtr(context, activeArtifact, nil())
+    observeBatch(context)
     for index in (0usize, count):
         local row = artifactRow(context, index)
         setPtr(context, workspaceName, ptr(row, artifactSelection))
@@ -1102,6 +1154,69 @@ def emitBatch(context: pointer):
     for index in (0usize, count):
         setNumber(artifactRow(context, index), artifactPublished, 0)
     setPtr(context, workspaceName, nil())
+
+def artifactUtf8Path(path: pointer) returns pointer:
+    local wide = rawStack(520)
+    local capacity = 1040
+    if MultiByteToWideChar(0u32, 0u32, path, -1, wide, 260) == 0:
+        fatal("could not decode the artifact path for build.observe")
+    local utf8 = rawStack(1040)
+    local size = WideCharToMultiByte(65001u32, 128u32, wide, -1, utf8, capacity, nil(), nil())
+    if size <= 0:
+        fatal("could not encode the artifact path for build.observe")
+    local copy = allocate(rawUsize(size))
+    local copied = memcpy(copy, utf8, rawUsize(size))
+    return copy
+
+def observeBatch(root: pointer):
+    local count = number(root, batchCount)
+    local rows = rawStack(512)
+    for index in (0usize, count):
+        local first = artifactRow(root, index)
+        local observer = ptr(first, artifactObserver)
+        if observer == nil() or number(observer, observationCount) != 0:
+            continue
+        local mutable available = 0usize
+        for item in (index, count):
+            local row = artifactRow(root, item)
+            if ptr(row, artifactObserver) == observer:
+                setPtr(row, artifactPathUtf8, artifactUtf8Path(ptr(row, artifactDestination)))
+                setPtr(rows, available * 8, row)
+                available = available + 1
+        if observer == root:
+            setPtr(root, workspaceName, nil())
+        else:
+            setPtr(observer, observationRoot, root)
+        setNumber(observer, workspaceOptimization, number(first, artifactOptimization))
+        setPtr(observer, observationRows, rows)
+        setNumber(observer, observationCount, available)
+        rawStore(rawCounterBank(), observer)
+        dahl_m0_bootstrapObserve()
+        rawStore(rawCounterBank(), root)
+        setPtr(observer, observationRows, nil())
+
+def observedArtifactField(context: pointer, index: i32, field: i32, offset: i32) returns i32:
+    local rows = ptr(context, observationRows)
+    if rows == nil() or index < 0 or rawUsize(index) >= number(context, observationCount):
+        fatal("invalid build artifact query")
+    local row = ptr(rows, rawUsize(index) * 8)
+    if field == 3:
+        local size = number(row, artifactEmittedSize)
+        # Pass unsigned sizes through the signed bootstrap file interface in 30-bit chunks.
+        if offset == 0:
+            return rawI32(rawAnd(size, 1073741823usize))
+        if offset == 1:
+            return rawI32(rawAnd(size / 1073741824usize, 1073741823usize))
+        return rawI32(size / 1152921504606846976usize)
+    local mutable value = ptr(row, artifactMode)
+    if field == 2:
+        value = ptr(row, artifactPathUtf8)
+    local size = rawI32(length(value))
+    if offset == -1:
+        return size
+    if offset < 0 or offset >= size:
+        fatal("invalid build artifact text offset")
+    return rawI32(rawByte(at(value, rawUsize(offset))))
 
 def tempNextTo(dest: pointer, slot: usize) returns pointer:
     local absolute = rawStack(260)
@@ -1227,6 +1342,7 @@ def writeArtifact(output: pointer, bytes: pointer, size: usize):
         release(temporary)
     else:
         setPtr(row, artifactTemporary, temporary)
+        setNumber(row, artifactEmittedSize, size)
     setPtr(state(), imageTemporary, nil())
 
 def cacheEnabled() returns bool:
@@ -1536,10 +1652,23 @@ def build(argc: usize, args: pointer) returns i32:
     if batch:
         if number(context, batchCount) == 0:
             fatal("no build outputs were declared or requested")
+        local requested = retainRequestedIR(context, context)
         emitBatch(context)
         return 0
     selectWorkspaceArtifact(context)
-    emitArtifact(context, mode, destination)
+    local mutable observer = ptr(context, selectedWorkspaceObserver)
+    if ptr(context, workspaceSelector) == nil() and number(context, hasBuildObservers) != 0:
+        observer = context
+    if observer == nil():
+        emitArtifact(context, mode, destination)
+    else:
+        local row = claimArtifact(context, mode, artifactPath(destination, false))
+        setPtr(row, artifactSelection, ptr(context, workspaceName))
+        setPtr(row, artifactObserver, observer)
+        retainArtifactIR(row, context)
+        setNumber(row, artifactOwnsIR, 1)
+        setPtr(context, outputMemory, nil())
+        emitBatch(context)
     return 0
 
 def emitArtifact(context: pointer, mode: pointer, destination: pointer):

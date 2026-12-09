@@ -1,8 +1,14 @@
 # Native Dahl compiler verification
 
+## Dahl 0.56 emission observers
+
+The [emission observer bundle](../examples/emission-observers) checked root and child artifacts after staging and ran the child executable from an extracted portable ZIP. The regression suite checked descriptor order, resolved paths, exact byte sizes, effective optimization, single-child selection, duplicate registration, phase checks, and index bounds. A failing child observer preserved existing outputs and left neither a new output nor a staging file. A grandchild test checked the full workspace diagnostic path, callback registration order, and that a backend staging failure prevented all observers from running. [Draft 0.56 specification](../dahl-language-spec-0.56.md#observe-staged-artifacts) · [Regression driver](tests/migration.ps1)
+
+The Windows x64 migration suite passed 296 specification rejection fixtures and 40 allocation and concurrency audits, in addition to its example and build-system checks. This environment still denied junction creation, so that existing pair of checks was skipped. Two three-generation bootstraps produced identical compiler binaries and runtime archives. Three existing examples produced byte-identical optimized LLVM IR and object files in 0.55 and 0.56. All 45 marked book snippets compiled and all 16 executable snippets ran. The floating-point suite passed 297 cases at each of `-O0` and `-O2`. The portable updater and cache recovery checks passed.
+
 ## Dahl 0.55 declared workspace outputs
 
-The [declared-outputs bundle](../examples/declared-outputs) emitted artifacts from the root, child, and grandchild in a single build. All five declared formats matched explicit requests for the same workspaces byte-for-byte. The nested executable returned `Report ready`, including when built using the documented command in an extracted portable ZIP. The portable updater and cache recovery checks passed. [Draft 0.55 specification](../dahl-language-spec-0.55.md#declare-workspace-outputs)
+The [declared-outputs bundle](../examples/declared-outputs) emitted artifacts from the root, child, and grandchild in a single build. All five declared formats matched explicit requests for the same workspaces byte-for-byte. The nested executable returned `Report ready`, including when built using the documented command in an extracted portable ZIP. The portable updater and cache recovery checks passed. [Draft 0.55 specification](https://github.com/WiDuck1/Dahl/blob/7ac1f96c032c84d857689c6a237688fc2bd888a1/dahl-language-spec-0.55.md#declare-workspace-outputs)
 
 The [regression driver](tests/migration.ps1) checks missing output grants, invalid and absolute paths, missing parent directories, case-insensitive and mixed CLI/declaration conflicts, and declaration attempts during validation. It verifies that a late validation error and a locked destination preserve prior outputs and that a publication failure removes temporary files. This verification environment denied junction creation. The test driver skips the inside-root alias and outside-root junction cases on that specific host error.
 

@@ -424,6 +424,110 @@ if ((Get-FileHash -LiteralPath $declaredGame).Hash -ne $declaredGameHash -or
 }
 Write-Output 'Verified declared workspace outputs, path confinement, conflict checks, and publication rollback'
 
+$observerBundle = Join-Path $build 'emission-observers'
+Copy-Item -Recurse (Join-Path $root 'examples/emission-observers') $observerBundle
+$observerOutput = (New-Item -ItemType Directory -Path (Join-Path $build 'observer-output') -Force).FullName
+$observerGame = Join-Path $observerOutput 'game.ll'
+$observerReport = Join-Path $observerOutput 'report.exe'
+$observerObject = Join-Path $observerOutput 'game.obj'
+$observerArgs = @('build', $observerBundle, '--target', 'game', '--opt', '3', '--output-root', $observerOutput)
+$null = Invoke-Checked $compilerPath $observerArgs
+if ((Invoke-Checked $observerReport @()) -cne 'Report ready') {
+    throw 'Unexpected output from the observed executable'
+}
+$observerGameSource = Join-Path $observerBundle 'game.dahl'
+$observerReportSource = Join-Path $observerBundle 'report.dahl'
+$observerGameCode = [IO.File]::ReadAllText($observerGameSource)
+$observerReportCode = [IO.File]::ReadAllText($observerReportSource)
+$escapedReport = $observerReport.Replace('\', '\\')
+$inspectGame = @'
+comptime def inspectGame():
+    meta.require(build.optimization() == 3, "expected the root optimization level")
+    meta.require(build.artifactCount() == 2, "expected two game artifacts")
+    meta.require(build.artifactFormat(0) == "object", "expected the requested object first")
+    meta.require(build.artifactFormat(1) == "llvm", "expected the declared IR second")
+'@
+$checkedGameCode = [regex]::Replace($observerGameCode, '(?s)comptime def inspectGame\(\):.*?(?=\r?\n\r?\ncomptime build:)', $inspectGame)
+$pathCheckedReportCode = $observerReportCode.Replace('build.artifactPath(0).byteLen() > 0', "build.artifactPath(0) == `"$escapedReport`"")
+[IO.File]::WriteAllText($observerGameSource, $checkedGameCode)
+[IO.File]::WriteAllText($observerReportSource, $pathCheckedReportCode)
+$batchObserverArgs = $observerArgs + @('--artifact', '.', 'object', $observerObject)
+$null = Invoke-Checked $compilerPath $batchObserverArgs
+$reportLength = (Get-Item -LiteralPath $observerReport).Length
+$checkedReportCode = $pathCheckedReportCode.Replace('build.artifactSize(0) > 0', "build.artifactSize(0) == $reportLength")
+[IO.File]::WriteAllText($observerReportSource, $checkedReportCode)
+$null = Invoke-Checked $compilerPath $batchObserverArgs
+$observerGameHash = (Get-FileHash -LiteralPath $observerGame).Hash
+$observerReportHash = (Get-FileHash -LiteralPath $observerReport).Hash
+
+[IO.File]::WriteAllText($observerGameSource, $checkedGameCode.Replace('Game ready', 'Game rebuilt'))
+[IO.File]::WriteAllText($observerReportSource, $checkedReportCode.Replace('build.optimization() == 0', 'build.optimization() == 2'))
+$unpublishedObject = Join-Path $observerOutput 'unpublished.obj'
+Reject-DeclaredOutput ($observerArgs + @('--artifact', '.', 'object', $unpublishedObject)) 'expected an unoptimized report'
+if ((Get-Content -Raw -LiteralPath $workspaceDiagnostic) -notmatch '\[workspace report\].*report\.dahl:[0-9]+:[0-9]+: error: compile-time assertion failed' -or
+    (Get-FileHash -LiteralPath $observerGame).Hash -ne $observerGameHash -or
+    (Get-FileHash -LiteralPath $observerReport).Hash -ne $observerReportHash -or
+    (Test-Path -LiteralPath $unpublishedObject) -or
+    (Get-ChildItem -LiteralPath $observerOutput -Filter 'dhc*.tmp')) {
+    throw 'A failing child observer must diagnose its workspace and preserve the whole batch'
+}
+
+$singleChild = Join-Path $observerOutput 'child.exe'
+$singleChildName = $singleChild.Replace('\', '\\')
+[IO.File]::WriteAllText($observerGameSource, ($checkedGameCode -replace '(?m)^    build\.output[^\r\n]*\r?\n', ''))
+$singleReportCode = $pathCheckedReportCode.Replace($escapedReport, $singleChildName) -replace '(?m)^    build\.output[^\r\n]*\r?\n', ''
+[IO.File]::WriteAllText($observerReportSource, $singleReportCode)
+$null = Invoke-Checked $compilerPath @('build', $observerBundle, '--target', 'game', '--workspace', 'report', '-o', $singleChild)
+if ((Invoke-Checked $singleChild @()) -cne 'Report ready') {
+    throw 'Unexpected output from the observed --workspace executable'
+}
+Write-Output 'Verified emission descriptors, workspace isolation, and preservation after a failing observer'
+
+Reject 'artifact-query-in-validator' @'
+comptime def checkPhase():
+    meta.require(build.artifactCount() == 0, "no outputs")
+
+comptime build:
+    build.check(checkPhase)
+
+def main():
+    pass
+'@ 'build artifact queries require an emission observer'
+
+Reject 'duplicate-observer' @'
+comptime def inspect():
+    pass
+
+comptime build:
+    build.observe(inspect)
+    build.observe(inspect)
+
+def main():
+    pass
+'@ 'build observer is already registered'
+
+Reject 'observer-out-of-bounds' @'
+comptime def inspect():
+    meta.require(build.artifactSize(1) == 0, "expected a second artifact")
+
+comptime build:
+    build.observe(inspect)
+
+def main():
+    pass
+'@ 'build artifact index is out of range'
+
+Reject 'observer-registers-output' @'
+comptime def inspect():
+    build.output("llvm", "extra.ll")
+
+comptime build:
+    build.observe(inspect)
+
+def main():
+    pass
+'@ 'build.output can register only in the selected root module'
+
 $treeIR = Join-Path $build 'stack-tree.ll'
 $null = Invoke-Checked $compilerPath @('build', (Join-Path $root $examples['parallel-tree']), '--emit', 'llvm', '-o', $treeIR)
 $tree = [regex]::Match((Get-Content -Raw -LiteralPath $treeIR), '(?m)^define internal i32 @dahl\.bulk\.stackTree\.[0-9]+\([^\r\n]*\{[\s\S]*?^\}')

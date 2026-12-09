@@ -384,7 +384,10 @@ constant globalLocalNameLane: i32 = 332
 constant callableGlobalParameterLane: i32 = 333
 constant callableGlobalResultLane: i32 = 334
 constant workspaceOptimizationLane: i32 = 335
-constant tableStride: i32 = 336
+constant buildObserverLane: i32 = 336
+constant artifactFormatTextLane: i32 = 337
+constant artifactPathTextLane: i32 = 338
+constant tableStride: i32 = 339
 constant callableTypePosition: i32 = -2
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
@@ -509,6 +512,7 @@ constant quoteExpansionKey: i32 = 120
 constant quoteValidationLoopKey: i32 = 121
 constant kernelBodyKey: i32 = 122
 constant kernelRangeOperandsKey: i32 = 123
+constant buildObserverCountKey: i32 = 124
 constant kernelSafe: i32 = 1
 constant kernelTrap: i32 = 2
 constant kernelLoop: i32 = 3
@@ -526,6 +530,7 @@ constant kernelForTree: i32 = 3
 constant kernelForPooledTree: i32 = 4
 constant buildDiscover: i32 = 1
 constant buildValidate: i32 = 2
+constant buildEmit: i32 = 3
 constant kindRecord: i32 = 1
 constant kindEnum: i32 = 2
 constant nominalBase: i32 = 1000
@@ -655,6 +660,12 @@ constant ctQuoteField: i32 = 81
 constant ctBuildConfiguredWorkspace: i32 = 82
 constant ctBuildOptimization: i32 = 83
 constant ctBuildOutput: i32 = 84
+constant ctBuildObserve: i32 = 85
+constant ctBuildArtifact: i32 = 86
+constant artifactCountQuery: i32 = 0
+constant artifactFormatQuery: i32 = 1
+constant artifactPathQuery: i32 = 2
+constant artifactSizeQuery: i32 = 3
 constant quoteArgument: i32 = 1
 constant quoteAnd: i32 = 2
 constant quoteOr: i32 = 3
@@ -9152,26 +9163,10 @@ def ctPrefix(hint: i32) returns i32:
         local typ = ctExpression(1, hint)
         expect(41, "expected end of nested comptime")
         return typ
-    if word("build") and cell(position() + 1, kindLane) == 46 and (atWord(position() + 2, "check") or atWord(position() + 2, "replace") or atWord(position() + 2, "workspace") or atWord(position() + 2, "rewrite") or atWord(position() + 2, "optimization") or atWord(position() + 2, "output")):
-        if state(regionFamilyKey) != 0:
-            fail("build hooks are unavailable in resumable handlers")
-        if atWord(position() + 2, "replace"):
-            return ctReadBuildReplacement(site, 0)
-        if atWord(position() + 2, "rewrite"):
-            return ctReadBuildReplacement(site, 1)
-        if atWord(position() + 2, "workspace"):
-            return readBuildWorkspace(site)
-        if atWord(position() + 2, "output"):
-            return readBuildOutput(site)
-        if atWord(position() + 2, "optimization"):
-            skip()
-            skip()
-            skip()
-            expect(40, "expected build.optimization()")
-            expect(41, "build.optimization takes no arguments")
-            ctInstructionAt(ctBuildOptimization, 0, 0, site)
-            return tyI32
-        return ctReadBuildCheck(site)
+    if word("build") and cell(position() + 1, kindLane) == 46:
+        local member = ctReadBuildMember(site)
+        if member != 0:
+            return member
     if eat("meta"):
         if state(regionFamilyKey) != 0:
             fail("evaluate metadata before entering a resumable handler")
@@ -9810,18 +9805,77 @@ def ctTextMember(typ: i32, owned: bool) returns i32:
     bootFail(cell(name, startLane), "unknown compile-time text or byte operation")
     return 0
 
-def ctReadBuildCheck(site: i32) returns i32:
+def ctReadBuildMember(site: i32) returns i32:
+    local operation = position() + 2
+    local query = buildArtifactQuery(operation)
+    if query < 0 and not atWord(operation, "observe") and not atWord(operation, "check") and not atWord(operation, "replace") and not atWord(operation, "rewrite") and not atWord(operation, "workspace") and not atWord(operation, "output") and not atWord(operation, "optimization"):
+        return 0
+    if state(regionFamilyKey) != 0:
+        fail("build hooks are unavailable in resumable handlers")
+    if query >= 0:
+        return ctReadBuildArtifact(site, query)
+    if atWord(operation, "observe"):
+        return ctReadBuildCallback(site, true)
+    if atWord(operation, "replace"):
+        return ctReadBuildReplacement(site, 0)
+    if atWord(operation, "rewrite"):
+        return ctReadBuildReplacement(site, 1)
+    if atWord(operation, "workspace"):
+        return readBuildWorkspace(site)
+    if atWord(operation, "output"):
+        return readBuildOutput(site)
+    if atWord(operation, "optimization"):
+        skip()
+        skip()
+        skip()
+        expect(40, "expected build.optimization()")
+        expect(41, "build.optimization takes no arguments")
+        ctInstructionAt(ctBuildOptimization, 0, 0, site)
+        return tyI32
+    return ctReadBuildCallback(site, false)
+
+def ctReadBuildCallback(site: i32, observer: bool) returns i32:
     skip()
     skip()
     skip()
-    expect(40, "expected the build.check callback")
+    expect(40, "expected a named build callback")
     local name = qualifiedName(readName())
     local fn = resolveSymbol(state(moduleKey), state(lookupModuleKey), name, symbolFunction)
     if fn < 0 or cell(fn, fnComptimeLane) == 0 or cell(fn, fnParamsLane) != 0 or cell(fn, fnResultLane) != tyUnit or genericFunction(fn):
+        if observer:
+            bootFail(cell(name, startLane), "build.observe requires a concrete comptime def returning unit with no parameters")
         bootFail(cell(name, startLane), "build.check requires a concrete comptime def returning unit with no parameters")
-    expect(41, "expected end of build.check")
-    ctInstructionAt(ctBuildCheck, fn, state(moduleKey), site)
+    expect(41, "expected end of the build callback registration")
+    if observer:
+        ctInstructionAt(ctBuildObserve, fn, state(moduleKey), site)
+    else:
+        ctInstructionAt(ctBuildCheck, fn, state(moduleKey), site)
     return tyUnit
+
+def buildArtifactQuery(operation: i32) returns i32:
+    if atWord(operation, "artifactCount"):
+        return artifactCountQuery
+    if atWord(operation, "artifactFormat"):
+        return artifactFormatQuery
+    if atWord(operation, "artifactPath"):
+        return artifactPathQuery
+    if atWord(operation, "artifactSize"):
+        return artifactSizeQuery
+    return -1
+
+def ctReadBuildArtifact(site: i32, query: i32) returns i32:
+    skip()
+    skip()
+    skip()
+    expect(40, "expected build artifact query arguments")
+    local mutable result = tyUsize
+    if query != artifactCountQuery:
+        ctType(ctExpression(1, tyUsize), tyUsize, site)
+        if query == artifactFormatQuery or query == artifactPathQuery:
+            result = tyText
+    expect(41, "expected end of the build artifact query")
+    ctInstructionAt(ctBuildArtifact, query, result, site)
+    return result
 
 def ctReadBuildReplacement(site: i32, rewrite: i32) returns i32:
     skip()
@@ -10179,6 +10233,8 @@ def checkedBodyNodeType(fn: i32, row: i32, opcode: i32) returns i32:
         return tyBool
     if opcode == ctBuildOptimization:
         return tyI32
+    if opcode == ctBuildArtifact:
+        return cell(row, ctExtraLane)
     if opcode == ctBinary:
         local op = cell(row, ctOperandLane)
         if op == tkEq or op == tkNe or op == 60 or op == 62 or op == tkLe or op == tkGe:
@@ -11741,6 +11797,10 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             addBuildCheck(operand, extra, site)
             memory[stack] = 0
             stack = stack + 1
+        elseif op == ctBuildObserve:
+            addBuildObserver(operand, extra, site)
+            memory[stack] = 0
+            stack = stack + 1
         elseif op == ctBuildReplace:
             stack = stack - 1
             proposeReplacement(ctIndex(memory[stack - 1]), ctIndex(memory[stack]), operand, site, extra != 0)
@@ -11761,10 +11821,18 @@ def ctRun(start: i32, depth: i32, buffer: array<usize>, steps: i32, heapAllowed:
             memory[stack] = 0
             stack = stack + 1
         elseif op == ctBuildOptimization:
-            if state(buildPhaseKey) != buildDiscover and state(buildPhaseKey) != buildValidate:
-                bootFail(cell(site, startLane), "build.optimization requires a build block or registered validator")
+            if state(buildPhaseKey) == 0:
+                bootFail(cell(site, startLane), "build.optimization requires a build block or registered validator or observer")
             memory[stack] = ctWord(bootFile(27, 0, 0, 0))
             stack = stack + 1
+        elseif op == ctBuildArtifact:
+            if state(buildPhaseKey) != buildEmit:
+                bootFail(cell(site, startLane), "build artifact queries require an emission observer")
+            if operand == artifactCountQuery:
+                memory[stack] = ctWord(bootFile(30, 0, 0, 0))
+                stack = stack + 1
+            else:
+                memory[stack - 1] = observedArtifact(operand, memory[stack - 1], site)
         elseif op == ctQueryFunction:
             local mutable index = 0usize
             if operand == metaFnParameter or operand == metaFnEffect:
@@ -12081,6 +12149,55 @@ def addBuildCheck(fn: i32, requester: i32, site: i32):
             bootFail(cell(site, startLane), "build validator is already registered")
     put(count, buildCheckLane, fn)
     set(buildCheckCountKey, count + 1)
+
+def addBuildObserver(fn: i32, requester: i32, site: i32):
+    local source = cell(site, startLane)
+    if state(buildPhaseKey) != buildDiscover or requester != state(buildModuleKey):
+        bootFail(source, "build.observe can register only in the selected root module's comptime build")
+    local count = state(buildObserverCountKey)
+    if count == 256:
+        bootFail(source, "comptime build exceeds the observer limit")
+    for row in (0, count):
+        if cell(row, buildObserverLane) == fn:
+            bootFail(source, "build observer is already registered")
+    put(count, buildObserverLane, fn)
+    set(buildObserverCountKey, count + 1)
+    if count == 0:
+        local registered = bootFile(29, 0, 0, 0)
+
+def observedArtifact(query: i32, index: usize, site: i32) returns usize:
+    if index >= ctWord(bootFile(30, 0, 0, 0)):
+        bootFail(cell(site, startLane), "build artifact index is out of range")
+    local row = ctIndex(index)
+    if query == artifactSizeQuery:
+        local low = ctWord(bootFile(31, row, query, 0))
+        local middle = ctWord(bootFile(31, row, query, 1))
+        local high = ctWord(bootFile(31, row, query, 2))
+        return (high * 1073741824usize + middle) * 1073741824usize + low
+    local mutable lane = artifactFormatTextLane
+    if query == artifactPathQuery:
+        lane = artifactPathTextLane
+    local cached = cell(row, lane)
+    if cached != 0:
+        return ctWord(cached)
+    local size = bootFile(31, row, query, -1)
+    local start = state(ctTextBytesKey)
+    if size < 0 or size > ctTextLimit - start:
+        bootFail(cell(site, startLane), "build artifact text exceeds the compile-time text limit")
+    for byte in (0, size):
+        put(start + byte, ctTextByteLane, bootFile(31, row, query, byte))
+    set(ctTextBytesKey, start + size)
+    local descriptor = ctNewText(site, 0, start, size)
+    put(row, lane, descriptor)
+    return ctWord(descriptor)
+
+export def bootstrapObserve():
+    set(outputKey, 0)
+    set(buildPhaseKey, buildEmit)
+    for row in (0, state(buildObserverCountKey)):
+        local fn = cell(row, buildObserverLane)
+        local ignored = ctExecuteWith(cell(fn, ctEntryLane) - 1, 0, ctAllowsHeap(fn))
+    set(buildPhaseKey, 0)
 
 def registerBuildChecks():
     local moduleId = state(buildModuleKey)
