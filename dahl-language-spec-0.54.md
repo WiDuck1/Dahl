@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.53**
+**Draft specification 0.54**
 
 ## 1. Purpose and scope
 
@@ -772,7 +772,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.53 draft
+## 11. Advanced language features in the 0.54 draft
 
 This section specifies the implemented advanced features in this draft.
 
@@ -987,7 +987,17 @@ Inside the selected root module's `comptime build` block, `build.workspace("prev
 
 `build.workspace("preview-check", "preview", 0)` sets the child's optimization level. The optional third argument is a compile-time `i32` expression from `0` through `3`. It applies in the child and is inherited by descendants that omit an override. Each sibling inherits its own parent's effective level. The command-line `--opt` sets the root level and defaults to `2`. `build.optimization()` returns the active workspace's effective level as an `i32` during registration and registered validation, including in helpers called by either phase.
 
-`build --workspace preview-check/inspect-check -o FILE` selects a child artifact by its case-sensitive path of registered labels. The compiler runs the full root and child validation tree before publishing the selected output. `--emit` chooses the output format. Optimized LLVM IR, assembly, objects, and native output use the selected workspace's effective level. `--emit llvm` writes raw LLVM IR. Without `--workspace`, the output belongs to the root target. A missing workspace or any validator error preserves the prior output. Each invocation publishes one explicitly selected artifact. Multi-output builds and additional workspace-specific backend settings remain outside this draft.
+`build --workspace preview-check/inspect-check -o FILE` selects a child artifact by its case-sensitive path of registered labels. The compiler runs the full root and child validation tree before publishing the selected output. `--emit` chooses the output format. Optimized LLVM IR, assembly, objects, and native output use the selected workspace's effective level. `--emit llvm` writes raw LLVM IR. Without `--workspace`, the output belongs to the root target. A missing workspace or any validator error preserves the prior output.
+
+#### Publish several workspace artifacts
+
+An ordinary build can repeat `--artifact WORKSPACE FORMAT FILE` up to 64 times. Use `.` for the root or a slash-separated child workspace path. Each request names one output format from `llvm`, `optimized-llvm`, `asm`, `object`, and `native`. Several requests can use the same workspace with distinct destinations. Use this form by itself in place of `-o`, `--workspace`, and `--emit`. Optimization follows the selected workspace's effective level in each request.
+
+```powershell
+dahl build examples/build-workspaces --target game --opt 3 --artifact . native game.exe --artifact preview-check/inspect-check optimized-llvm inspect.ll
+```
+
+The driver checks the workspace tree once and rejects duplicate destinations using Windows path resolution and filename comparison. Each destination's parent directory must exist. The driver stages each output and backs up existing files before publishing any artifact. A validation or staging failure preserves the previous outputs. If publication fails, the driver restores replaced files and removes new files from that batch. If the filesystem blocks rollback, Dahl reports the affected file and leaves any backup available. Publication is atomic per file. The rollback covers failures handled by the compiler process. Native batch staging operates without the per-file build caches.
 
 ### Mode annotations
 

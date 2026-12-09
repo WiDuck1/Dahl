@@ -247,7 +247,51 @@ if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $workspaceDiagnostic)
 }
 $reviewFile = Join-Path $workspace 'review.dahl'
 $reviewSource = Get-Content -Raw -LiteralPath $reviewFile
+$batchDir = (New-Item -ItemType Directory -Force (Join-Path $build 'batch')).FullName
+$batchRoot = Join-Path $batchDir 'game.exe'
+$batchChild = Join-Path $batchDir 'inspect.exe'
+$batchIR = Join-Path $batchDir 'inspect.ll'
+$batchArgs = @('build', $workspace, '--target', 'game', '--opt', '3', '--artifact', '.', 'native', $batchRoot,
+    '--artifact', $childTarget, 'native', $batchChild, '--artifact', $childTarget, 'optimized-llvm', $batchIR)
+$null = Invoke-Checked $compilerPath $batchArgs
+$null = Invoke-Checked $batchRoot @()
+if ((Invoke-Checked $batchChild @()) -cne 'Inspection ready' -or (Get-FileHash $batchIR).Hash -cne $inheritedHash) {
+    throw 'Batched child artifacts must match individual workspace builds'
+}
+$previousBatch = @{}
+foreach ($file in $batchRoot, $batchChild, $batchIR) { $previousBatch[$file] = (Get-FileHash $file).Hash }
+$alias = Join-Path $batchDir '.\INSPECT.LL'
+& $compilerPath build $workspace --target game --artifact $childTarget llvm $batchIR --artifact . llvm $alias 2> $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $workspaceDiagnostic) -notmatch 'duplicate artifact destination') { throw 'Expected rejection of aliased output names' }
+Write-Output 'Rejected duplicate artifact destinations'
+$newArtifact = Join-Path $batchDir 'new.ll'
+& $compilerPath build $workspace --target game --artifact . llvm $batchIR --artifact 'preview-check/missing' llvm $newArtifact 2> $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $workspaceDiagnostic) -notmatch '\[workspace preview-check/missing\]') { throw 'Expected missing artifact workspace diagnostic' }
+$missingDirectory = Join-Path $batchDir 'absent/new.ll'
+& $compilerPath build $workspace --target game --artifact . llvm $batchIR --artifact $childTarget llvm $missingDirectory 2> $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $workspaceDiagnostic) -notmatch 'could not create an output temporary') { throw 'Expected artifact staging to fail' }
+$locked = Join-Path $batchDir 'locked.ll'
+[IO.File]::WriteAllText($locked, 'original')
+$held = [IO.File]::Open($locked, 'Open', 'Read', 'Read')
+try {
+    & $compilerPath build $workspace --target game --artifact . llvm $batchIR --artifact . llvm $newArtifact --artifact $childTarget llvm $locked 2> $workspaceDiagnostic
+    if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $workspaceDiagnostic) -notmatch 'could not publish artifact batch') { throw (Get-Content -Raw $workspaceDiagnostic) }
+} finally {
+    $held.Dispose()
+}
+if ((Test-Path $newArtifact) -or (Get-Content -Raw $locked) -cne 'original' -or @(Get-ChildItem $batchDir -Filter 'dhc*.tmp').Count -ne 0) {
+    throw 'A failed publication must roll back new files and clean staging files'
+}
+foreach ($file in $previousBatch.Keys) {
+    if ((Get-FileHash $file).Hash -cne $previousBatch[$file]) { throw "A failed batch changed $file" }
+}
+Write-Output 'Verified batch staging, nested outputs, and rollback after a locked destination'
 [IO.File]::WriteAllText($reviewFile, $reviewSource.Replace('== meta.type<bool>()', '== meta.type<i32>()'))
+& $compilerPath @batchArgs 2> $workspaceDiagnostic
+if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw $workspaceDiagnostic) -notmatch '\[workspace review-check\]') { throw 'Expected late validation failure for a batch' }
+foreach ($file in $previousBatch.Keys) {
+    if ((Get-FileHash $file).Hash -cne $previousBatch[$file]) { throw "A failed validator changed $file" }
+}
 & $compilerPath build $workspace --target game --workspace $childTarget -o $selectedExe 2> $workspaceDiagnostic
 if ($LASTEXITCODE -eq 0 -or (Get-Content -Raw -LiteralPath $workspaceDiagnostic) -notmatch '\[workspace review-check\]') {
     throw 'Expected the later workspace validator to fail'

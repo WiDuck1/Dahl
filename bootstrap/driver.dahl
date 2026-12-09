@@ -14,7 +14,12 @@ external def GetFullPathNameA(name: pointer, capacity: u32, path: pointer, filen
 external def GetFinalPathNameByHandleA(handle: pointer, name: pointer, capacity: u32, flags: u32) returns u32
 external def GetTempFileNameA(directory: pointer, prefix: pointer, number: u32, filename: pointer) returns u32
 external def DeleteFileA(path: pointer) returns i32
+external def CopyFileA(source: pointer, destination: pointer, failIfExists: i32) returns i32
+external def GetLastError() returns u32
+external def MultiByteToWideChar(page: u32, flags: u32, input: pointer, bytes: i32, output: pointer, units: i32) returns i32
+external def CompareStringOrdinal(first: pointer, firstLength: i32, second: pointer, secondLength: i32, ignoreCase: i32) returns i32
 external def GetFileAttributesA(path: pointer) returns u32
+external def SetFileAttributesA(path: pointer, attributes: u32) returns i32
 external def GetFileAttributesExA(path: pointer, level: i32, info: pointer) returns i32
 external def GetModuleFileNameA(moduleValue: pointer, filename: pointer, size: u32) returns u32
 external def MoveFileExA(source: pointer, destination: pointer, flags: u32) returns i32
@@ -73,7 +78,23 @@ constant selectedWorkspaceIR: usize = 192
 constant selectedWorkspaceSize: usize = 200
 constant workspaceOptimization: usize = 208
 constant selectedWorkspaceOptimization: usize = 216
-constant stateSize: usize = 224
+constant batchRequests: usize = 224
+constant batchCount: usize = 232
+constant activeArtifact: usize = 240
+constant stateSize: usize = 248
+constant artifactSelection: usize = 0
+constant artifactMode: usize = 8
+constant artifactDestination: usize = 16
+constant artifactIR: usize = 24
+constant artifactSize: usize = 32
+constant artifactOptimization: usize = 40
+constant artifactLibrary: usize = 48
+constant artifactOwnsIR: usize = 56
+constant artifactTemporary: usize = 64
+constant artifactBackup: usize = 72
+constant artifactPublished: usize = 80
+constant artifactStride: usize = 88
+constant artifactLimit: usize = 64
 constant workspaceDepthLimit: usize = 8
 constant workspaceCheckLimit: usize = 64
 constant objectCacheMagic: usize = 3696136833669847364
@@ -159,11 +180,13 @@ def cleanup():
     if output != nil():
         local closed = CloseHandle(output)
     closeBackend()
-    release(ptr(context, outputMemory))
+    if ptr(context, activeArtifact) == nil():
+        release(ptr(context, outputMemory))
     release(ptr(context, selectedWorkspaceIR))
     local name = ptr(context, imageTemporary)
     if name != nil() and rawByte(name) != 0u8:
         local deleted = DeleteFileA(name)
+    cleanupBatch(context)
 
 def fatal(reason: text):
     local errors = GetStdHandle(4294967284u32)
@@ -761,11 +784,14 @@ def checkWorkspace(sourceId: i32, nameStart: i32, options: i32) returns i32:
     setNumber(child, inputPath, rawUsize(intern(source)))
     local result = dahl_m0_bootstrapCompile()
     rawStore(rawCounterBank(), parent)
-    if result == 0 and selection != nil() and rawByte(selection) == 0u8:
-        setPtr(outer, selectedWorkspaceIR, ptr(child, outputMemory))
-        setNumber(outer, selectedWorkspaceSize, number(child, outputPending))
-        setNumber(outer, selectedWorkspaceOptimization, level)
-        setPtr(child, outputMemory, nil())
+    if result == 0:
+        if ptr(outer, batchRequests) != nil():
+            retainRequestedIR(outer, child)
+        elseif selection != nil() and rawByte(selection) == 0u8:
+            setPtr(outer, selectedWorkspaceIR, ptr(child, outputMemory))
+            setNumber(outer, selectedWorkspaceSize, number(child, outputPending))
+            setNumber(outer, selectedWorkspaceOptimization, level)
+            setPtr(child, outputMemory, nil())
     release(ptr(child, sourcePtr))
     release(ptr(child, scratchPtr))
     release(ptr(child, paths))
@@ -804,6 +830,34 @@ def validWorkspaceSelection(selection: pointer) returns bool:
                 return false
     return part != 0
 
+def artifactRow(context: pointer, index: usize) returns pointer:
+    return at(ptr(context, batchRequests), index * artifactStride)
+
+def matchWorkspacePath(context: pointer, selection: pointer) returns pointer:
+    local parent = ptr(context, workspaceParent)
+    if parent == nil() or selection == nil():
+        return selection
+    local label = ptr(context, workspaceName)
+    return workspaceSelectionTail(matchWorkspacePath(parent, selection), label, length(label))
+
+def retainRequestedIR(root: pointer, context: pointer):
+    local mutable retained = false
+    for index in (0usize, number(root, batchCount)):
+        local row = artifactRow(root, index)
+        local selection = ptr(row, artifactSelection)
+        local tail = matchWorkspacePath(context, selection)
+        local rootOutput = context == root and selection == nil()
+        if rootOutput or (tail != nil() and rawByte(tail) == 0u8):
+            setPtr(row, artifactIR, ptr(context, outputMemory))
+            setNumber(row, artifactSize, number(context, outputPending))
+            setNumber(row, artifactOptimization, number(context, workspaceOptimization))
+            setNumber(row, artifactLibrary, number(context, libraryTarget))
+            if not retained:
+                setNumber(row, artifactOwnsIR, 1)
+                retained = true
+    if retained:
+        setPtr(context, outputMemory, nil())
+
 def selectWorkspaceArtifact(context: pointer):
     local selection = ptr(context, workspaceSelector)
     if selection == nil():
@@ -818,6 +872,152 @@ def selectWorkspaceArtifact(context: pointer):
     setPtr(context, selectedWorkspaceIR, nil())
     setNumber(context, libraryTarget, 0)
     setPtr(context, workspaceName, selection)
+
+def validArtifactMode(mode: pointer) returns bool:
+    return equals(mode, "llvm") or equals(mode, "optimized-llvm") or equals(mode, "asm") or equals(mode, "object") or equals(mode, "native")
+
+def outputAttributes(path: pointer) returns u32:
+    local attributes = GetFileAttributesA(path)
+    if attributes == 4294967295u32:
+        local error = GetLastError()
+        if error != 2u32 and error != 3u32:
+            fatal("could not inspect an artifact destination")
+    elseif rawAnd(rawUsize(attributes), 1040usize) != 0:
+        fatal("artifact destinations must be regular files")
+    return attributes
+
+def artifactPath(name: pointer) returns pointer:
+    local absolute = rawStack(260)
+    local leafSlot = rawStack(8)
+    local size = canonical(name, absolute, leafSlot)
+    local leaf = rawPointer(leafSlot)
+    if leaf == nil() or rawByte(leaf) == 0u8:
+        fatal("expected an artifact filename")
+    local leafSize = length(leaf)
+    local final = rawByte(at(leaf, leafSize - 1))
+    if final == 32u8 or final == 46u8 or last(leaf, 58u8) != nil():
+        fatal("invalid artifact filename")
+    local destination = allocate(maxPath)
+    if outputAttributes(absolute) != 4294967295u32:
+        local resolved = resolvedPath(absolute, destination)
+        return destination
+    local first = rawByte(leaf)
+    rawStore(leaf, 0u8)
+    local mutable parentSize = resolvedPath(absolute, destination)
+    rawStore(leaf, first)
+    if parentSize + leafSize + 1 >= maxPath:
+        fatal("resolved artifact path is too long")
+    if rawByte(at(destination, parentSize - 1)) != 92u8:
+        rawStore(at(destination, parentSize), 92u8)
+        parentSize = parentSize + 1
+    local copied = memcpy(at(destination, parentSize), leaf, leafSize + 1)
+    return destination
+
+def sameArtifactPath(first: pointer, second: pointer) returns bool:
+    local wideFirst = rawStack(520)
+    local wideSecond = rawStack(520)
+    if MultiByteToWideChar(0u32, 0u32, first, -1, wideFirst, 260) == 0 or MultiByteToWideChar(0u32, 0u32, second, -1, wideSecond, 260) == 0:
+        fatal("could not compare artifact filenames")
+    return CompareStringOrdinal(wideFirst, -1, wideSecond, -1, 1) == 2
+
+def addArtifact(context: pointer, path: pointer, mode: pointer, name: pointer):
+    local count = number(context, batchCount)
+    if count >= artifactLimit:
+        fatal("a build may request at most 64 artifacts")
+    local root = equals(path, ".")
+    if not root and not validWorkspaceSelection(path):
+        fatal("expected a workspace path or . for the root artifact")
+    if not validArtifactMode(mode):
+        fatal("expected an artifact format of llvm, optimized-llvm, asm, object, or native")
+    local destination = artifactPath(name)
+    for index in (0usize, count):
+        if sameArtifactPath(ptr(artifactRow(context, index), artifactDestination), destination):
+            fatal("duplicate artifact destination")
+    if ptr(context, batchRequests) == nil():
+        setPtr(context, batchRequests, allocate(artifactLimit * artifactStride))
+    local row = artifactRow(context, count)
+    if not root:
+        setPtr(row, artifactSelection, path)
+    setPtr(row, artifactMode, mode)
+    setPtr(row, artifactDestination, destination)
+    setNumber(context, batchCount, count + 1)
+
+def cleanupBatch(context: pointer):
+    local count = number(context, batchCount)
+    for reverse in (0usize, count):
+        local row = artifactRow(context, count - 1 - reverse)
+        local destination = ptr(row, artifactDestination)
+        local backup = ptr(row, artifactBackup)
+        local mutable restored = true
+        if number(row, artifactPublished) != 0:
+            if backup == nil():
+                restored = DeleteFileA(destination) != 0
+            else:
+                restored = MoveFileExA(backup, destination, 9u32) != 0
+        if not restored:
+            local errors = GetStdHandle(4294967284u32)
+            message(errors, "could not roll back artifact ")
+            local shown = send(errors, destination, length(destination))
+            if backup != nil():
+                message(errors, ". Recover it from ")
+                local saved = send(errors, backup, length(backup))
+            message(errors, "\n")
+        elseif backup != nil():
+            local writable = SetFileAttributesA(backup, 128u32)
+            local removed = DeleteFileA(backup)
+        local temporary = ptr(row, artifactTemporary)
+        if temporary != nil():
+            local removed = DeleteFileA(temporary)
+            release(temporary)
+        if number(row, artifactOwnsIR) != 0:
+            release(ptr(row, artifactIR))
+        release(backup)
+        release(destination)
+    release(ptr(context, batchRequests))
+
+def emitBatch(context: pointer):
+    retainRequestedIR(context, context)
+    release(ptr(context, outputMemory))
+    setPtr(context, outputMemory, nil())
+    local count = number(context, batchCount)
+    for index in (0usize, count):
+        local row = artifactRow(context, index)
+        if ptr(row, artifactIR) == nil():
+            setPtr(context, workspaceName, ptr(row, artifactSelection))
+            fatal("workspace path was not registered in the selected build")
+    for index in (0usize, count):
+        local row = artifactRow(context, index)
+        setPtr(context, activeArtifact, row)
+        setPtr(context, workspaceName, ptr(row, artifactSelection))
+        setPtr(context, outputMemory, ptr(row, artifactIR))
+        setNumber(context, outputPending, number(row, artifactSize))
+        setNumber(context, libraryTarget, number(row, artifactLibrary))
+        setNumber(context, workspaceOptimization, number(row, artifactOptimization))
+        emitArtifact(context, ptr(row, artifactMode), ptr(row, artifactDestination))
+    setPtr(context, outputMemory, nil())
+    setPtr(context, activeArtifact, nil())
+    for index in (0usize, count):
+        local row = artifactRow(context, index)
+        setPtr(context, workspaceName, ptr(row, artifactSelection))
+        local destination = ptr(row, artifactDestination)
+        if outputAttributes(destination) != 4294967295u32:
+            local backup = tempNextTo(destination, imageTemporary)
+            setPtr(row, artifactBackup, backup)
+            setPtr(context, imageTemporary, nil())
+            if CopyFileA(destination, backup, 0) == 0:
+                fatal("could not back up an artifact destination")
+    for index in (0usize, count):
+        local row = artifactRow(context, index)
+        setPtr(context, workspaceName, ptr(row, artifactSelection))
+        local mutable flags = 8u32
+        if ptr(row, artifactBackup) != nil():
+            flags = 9u32
+        if MoveFileExA(ptr(row, artifactTemporary), ptr(row, artifactDestination), flags) == 0:
+            fatal("could not publish artifact batch")
+        setNumber(row, artifactPublished, 1)
+    for index in (0usize, count):
+        setNumber(artifactRow(context, index), artifactPublished, 0)
+    setPtr(context, workspaceName, nil())
 
 def tempNextTo(dest: pointer, slot: usize) returns pointer:
     local absolute = rawStack(260)
@@ -937,11 +1137,17 @@ def writeArtifact(output: pointer, bytes: pointer, size: usize):
     setPtr(state(), outputFile, nil())
     if not ok or closed == 0:
         fatal("could not write output")
-    publish(temporary, output)
+    local row = ptr(state(), activeArtifact)
+    if row == nil():
+        publish(temporary, output)
+        release(temporary)
+    else:
+        setPtr(row, artifactTemporary, temporary)
     setPtr(state(), imageTemporary, nil())
-    release(temporary)
 
 def cacheEnabled() returns bool:
+    if ptr(state(), activeArtifact) != nil():
+        return false
     local value = rawStack(8)
     return GetEnvironmentVariableA(z("DAHL_CACHE"), value, 8u32) != 1u32 or rawByte(value) != 48u8
 
@@ -1001,6 +1207,7 @@ def assembleLoaded(output: pointer, inputs: pointer, sizes: pointer, count: usiz
     if entry == nil():
         local library = dahl_link_archive(inputs, sizes, count, report)
         writeArtifact(output, library, rawSize(report))
+        release(library)
         return
     local cacheBytes = rawStack(8)
     rawStore(cacheBytes, 0usize)
@@ -1014,6 +1221,10 @@ def assembleLoaded(output: pointer, inputs: pointer, sizes: pointer, count: usiz
     if path != nil() and ptr(report, 8) != nil():
         saveCache(path, ptr(report, 8), number(report, 16))
     traceLink(report)
+    release(image)
+    release(previous)
+    release(path)
+    release(ptr(report, 8))
 
 def assemble(output: pointer, inputFiles: pointer, count: usize, entry: pointer):
     local inputs = allocate(count * 8)
@@ -1092,9 +1303,11 @@ def emitNative(destination: pointer, optimization: i32):
     else:
         local runtime = rawStack(260)
         sibling(runtime, "dahl-runtime.a")
-        setPtr(inputs, 0, loadRequired(runtime, sizes))
+        local archive = loadRequired(runtime, sizes)
+        setPtr(inputs, 0, archive)
         setPtr(inputs, 8, object)
         assembleLoaded(destination, inputs, sizes, 2, z("dahl_program_start"))
+        release(archive)
     if generated and key != nil() and keySize + 16 + rawSize(objectSize) <= cacheLimit:
         local count = rawSize(objectSize)
         local bytes = allocate(keySize + 16 + count)
@@ -1112,6 +1325,7 @@ def emitNative(destination: pointer, optimization: i32):
 
 def usage(handle: pointer):
     message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--workspace PATH] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
+    message(handle, "       dahlc-native build SOURCE.dahl|BUNDLE [--target NAME|--library] [--opt 0|1|2|3] --artifact WORKSPACE|. FORMAT FILE [--artifact ...]\n")
     message(handle, "       dahlc-native link -o FILE --entry SYMBOL OBJECT|ARCHIVE ...\n")
     message(handle, "       dahlc-native archive -o FILE OBJECT ...\n")
 
@@ -1150,7 +1364,7 @@ def build(argc: usize, args: pointer) returns i32:
     if not bundle and not equals(suffix, ".dahl"):
         fatal("expected a .dahl source file, bundle directory, or bundle.toml")
     local mutable destination = nil()
-    local mutable mode = z("native")
+    local mutable mode = nil()
     local mutable optimization = 2
     local mutable i: usize = 3
     while i < argc:
@@ -1176,6 +1390,9 @@ def build(argc: usize, args: pointer) returns i32:
         elseif equals(argument, "--emit") and i + 1 < argc:
             i = i + 1
             mode = ptr(args, i * 8)
+        elseif equals(argument, "--artifact") and i + 3 < argc:
+            addArtifact(context, ptr(args, (i + 1) * 8), ptr(args, (i + 2) * 8), ptr(args, (i + 3) * 8))
+            i = i + 3
         elseif equals(argument, "--opt") and i + 1 < argc:
             i = i + 1
             local flag = ptr(args, i * 8)
@@ -1186,12 +1403,19 @@ def build(argc: usize, args: pointer) returns i32:
             usage(GetStdHandle(4294967284u32))
             return 1
         i = i + 1
-    local direct = equals(mode, "llvm")
-    local native = equals(mode, "native")
-    if destination == nil() or (not direct and not native and not equals(mode, "object") and not equals(mode, "asm") and not equals(mode, "optimized-llvm")):
-        fatal("expected an output file and a valid emission mode")
-    if number(context, compilerMode) != 0 and native:
-        fatal("compile platform or compiler source to an object")
+    local batch = number(context, batchCount) != 0
+    if batch:
+        if destination != nil() or mode != nil() or ptr(context, workspaceSelector) != nil():
+            fatal("use --artifact without -o, --emit, or --workspace")
+        if number(context, compilerMode) != 0:
+            fatal("artifact batches require an ordinary Dahl build")
+    else:
+        if mode == nil():
+            mode = z("native")
+        if destination == nil() or not validArtifactMode(mode):
+            fatal("expected an output file and a valid emission mode")
+        if number(context, compilerMode) != 0 and equals(mode, "native"):
+            fatal("compile platform or compiler source to an object")
     if number(context, compilerMode) != 0 and ptr(context, workspaceSelector) != nil():
         fatal("workspace artifacts require an ordinary Dahl build")
     if ptr(context, targetName) != nil() and (not bundle or number(context, libraryTarget) != 0):
@@ -1219,11 +1443,18 @@ def build(argc: usize, args: pointer) returns i32:
     local status = dahl_m0_bootstrapCompile()
     if status != 0:
         return 1
+    if batch:
+        emitBatch(context)
+        return 0
     selectWorkspaceArtifact(context)
+    emitArtifact(context, mode, destination)
+    return 0
+
+def emitArtifact(context: pointer, mode: pointer, destination: pointer):
     local effectiveOptimization = rawI32(number(context, workspaceOptimization))
-    if direct:
+    if equals(mode, "llvm"):
         writeArtifact(destination, ptr(context, outputMemory), number(context, outputPending))
-    elseif native:
+    elseif equals(mode, "native"):
         emitNative(destination, effectiveOptimization)
     else:
         local backend = rawStack(260)
@@ -1237,7 +1468,6 @@ def build(argc: usize, args: pointer) returns i32:
         generate(backend, report, kind, effectiveOptimization)
         writeArtifact(destination, ptr(report, 0), number(report, 8))
         closeBackend()
-    return 0
 
 export def dahl_compiler_start():
     local context = allocate(stateSize)

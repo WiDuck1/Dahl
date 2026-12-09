@@ -1,8 +1,16 @@
 # Native Dahl compiler verification
 
+## Dahl 0.54 multi-output workspace builds
+
+The Windows x64 migration suite passed 216 native example runs, 296 specification rejection fixtures, 15 additional rejection checks, and 40 allocation and concurrency audits. All 46 marked book snippets compiled, and all 16 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.54 specification](../dahl-language-spec-0.54.md) · [Regression driver](tests/migration.ps1)
+
+Batch tests cover root and nested outputs, duplicate destination aliases, missing workspaces, failed staging, and late validator failures. A locked destination forced a publication failure after two earlier publications. The driver restored the earlier file, removed the newly created file, and removed its staging files. All five output formats matched individual child builds byte-for-byte at the same effective level. [Workspace example](../examples/build-workspaces/game.dahl)
+
+The global-callables, parallel-bounded-kernels, and effect-rows examples produced byte-identical `-O2` objects and optimized IR in 0.53 and 0.54. The old compiler built an intermediate Dahl seed with the expanded linker import table. Bootstraps from that intermediate seed and the resulting 0.54 compiler reproduced the compiler and runtime archive byte-for-byte. The portable ZIP built a mixed artifact batch, ran its nested executable, and passed the simulated updater checks.
+
 ## Dahl 0.53 optimization settings for build workspaces
 
-The Windows x64 migration suite passed 216 native example runs, 296 specification rejection fixtures, 14 additional rejection checks, and 40 allocation and concurrency audits. All 46 marked book snippets compiled, and all 16 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.53 specification](../dahl-language-spec-0.53.md) · [Regression driver](tests/migration.ps1)
+The Windows x64 migration suite passed 216 native example runs, 296 specification rejection fixtures, 14 additional rejection checks, and 40 allocation and concurrency audits. All 46 marked book snippets compiled, and all 16 executable snippets produced their expected output. The float suite passed 297 round trips at each of `-O0` and `-O2`. [Draft 0.53 specification](https://github.com/WiDuck1/Dahl/blob/2304940bf0fade823c05b1074b7d08fba5611b21/dahl-language-spec-0.53.md) · [Regression driver](tests/migration.ps1)
 
 Workspace tests cover computed overrides, inheritance through a nested workspace, sibling isolation, phase-limited access to `build.optimization()`, and preserved artifacts after validation errors. A nested override produced byte-identical assembly, object code, and optimized LLVM IR to the direct build at the same level. Native selection reused its cached object at the same level and regenerated it after the effective level changed. [Workspace example](../examples/build-workspaces/game.dahl) · [Rejection cases](tests/rejections.json)
 
