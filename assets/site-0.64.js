@@ -1,6 +1,6 @@
 "use strict";
 
-const keywords = new Set("and as async await borrow break case constant continue def else elseif enum export false for if import in internal lambda local match module move mutable not or pass pure record ref return returns scope true uses while with".split(" "));
+const keywords = new Set("and as async await borrow break case const constant continue def else elseif enum export false for if import in internal lambda local match module move mutable not or pass pure record ref return returns scope true uses while with".split(" "));
 const types = new Set("array bool f32 f64 i8 i32 mutableSlice option result slice string text u32 u8 unit usize".split(" "));
 const dahlToken = /##[\s\S]*?(?:##|$)|#[^\r\n]*|(?:\bf)?"(?:[^"\\]|\\.)*"|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:usize|u32|i32|i8|u8|f32|f64)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b/g;
 
