@@ -1,0 +1,89 @@
+# The test driver changes these constants before each set of paired builds.
+constant scenario: i32 = 0
+constant length: usize = 65536
+constant iterations: i32 = 512
+
+def particleStep(positions: mut slice<f32>) uses mutation:
+    for index in (0, positions.len()):
+        positions[index] = positions[index] + 1.0
+
+def particles() returns result<bool, allocError>:
+    positions = array.tryFilled(heap, length, 1.0f32)?
+    particleStep(positions.asMutableSlice())
+    print("ready")
+    frame = 0
+    while frame < iterations:
+        particleStep(positions = positions.asMutableSlice())
+        frame += 1
+    print("done")
+    expected = 2.0f32
+    for index in (0, iterations):
+        expected = expected + 1.0
+    for position in positions:
+        if position != expected:
+            return result.ok(false)
+    return result.ok(true)
+
+pure def bump(value: u32) returns u32:
+    return wrappingAdd(value, 1)
+
+def fusedStep(input: slice<u32>, output: mut slice<u32>) uses mutation:
+    const one = par.map(par.input(input), bump)
+    const two = par.map(one, bump)
+    par.writeInto(two, move output)
+
+def fused() returns result<bool, allocError>:
+    input = array.tryFilled(heap, length, 0u32)?
+    output = array.tryFilled(heap, length, 0u32)?
+    fusedStep(input.asSlice(), output.asMutableSlice())
+    fusedStep(output.asSlice(), input.asMutableSlice())
+    print("ready")
+    frame = 0
+    while frame < iterations:
+        fusedStep(input.asSlice(), output = output.asMutableSlice())
+        fusedStep(output.asSlice(), output = input.asMutableSlice())
+        frame += 1
+    print("done")
+    expected = 4u32
+    for index in (0, iterations):
+        expected = wrappingAdd(expected, 4)
+    for value in input:
+        if value != expected:
+            return result.ok(false)
+    return result.ok(true)
+
+def pooled() returns result<bool, allocError>:
+    workers = pool.new(heap, workerCount = 4, jobCapacity = 4, jobBytes = 48)
+    input = array.tryFilled(heap, length, 0u32)?
+    output = array.tryFilled(heap, length, 0u32)?
+    par.mapIntoOn(borrow mut workers, input.asSlice(), output.asMutableSlice(), bump, 256)
+    par.mapIntoOn(borrow mut workers, output.asSlice(), input.asMutableSlice(), bump, 256)
+    print("ready")
+    frame = 0
+    while frame < iterations:
+        par.mapIntoOn(borrow mut workers, input.asSlice(), output = output.asMutableSlice(), kernel = bump, grain = 256)
+        par.mapIntoOn(borrow mut workers, output.asSlice(), output = input.asMutableSlice(), kernel = bump, grain = 256)
+        frame += 1
+    print("done")
+    expected = 2u32
+    for index in (0, iterations):
+        expected = wrappingAdd(expected, 2)
+    for value in input:
+        if value != expected:
+            return result.ok(false)
+    return result.ok(true)
+
+def workload() returns result<bool, allocError>:
+    if scenario == 0:
+        return particles()
+    if scenario == 1:
+        return fused()
+    return pooled()
+
+def main():
+    match workload():
+        case result.ok(valid):
+            if not valid:
+                return 1
+        case result.err(error):
+            return 2

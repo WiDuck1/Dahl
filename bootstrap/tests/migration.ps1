@@ -56,6 +56,8 @@ $examples = [ordered]@{
     bundles = 'examples/bundles'
     'loops-tuples' = 'bootstrap/examples/loops-tuples.dahl'
     bindings = 'examples/bindings.dahl'
+    'syntax-simplification' = 'bootstrap/tests/syntax-simplification.dahl'
+    'syntax-imports' = 'bootstrap/tests/syntax-imports'
     comments = 'bootstrap/examples/comments.dahl'
     'formatted-strings' = 'bootstrap/examples/formatted-strings.dahl'
     'error-handling' = 'examples/error-handling.dahl'
@@ -112,7 +114,7 @@ foreach ($optimization in 0, 2) {
         if ($example -eq 'hello' -and $output -cne 'Health: 70') { throw "Unexpected hello output. $output" }
         if ($example -eq 'error-handling' -and ($output -join '|') -cne 'Doubled port: 16160|Invalid port') { throw "Unexpected error handling example output. $output" }
         $allowedImports = @('KERNEL32.DLL')
-        if ($example -in 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers') { $allowedImports += 'KERNELBASE.DLL' }
+        if ($example -in 'continuations', 'recursive-handlers', 'shallow-delegation', 'owned-handler-payload', 'owned-handler-arrays', 'borrowed-handler-text', 'floating-handlers', 'syntax-simplification') { $allowedImports += 'KERNELBASE.DLL' }
         $imports = Assert-WindowsImports $path $allowedImports
         Write-Output "Ran $example at -O$optimization with PE imports $imports"
     }
@@ -755,6 +757,22 @@ foreach ($case in $historic) {
     Reject "spec-$($case.name)" $case.source $case.diagnostic
 }
 Write-Output "Rejected all $($historic.Count) invalid Dahl source fixtures"
+
+foreach ($optimization in 0, 2) {
+    $warningProgram = Join-Path $build "syntax-warnings-O$optimization.exe"
+    $warningLog = Join-Path $build "syntax-warnings-O$optimization.stderr"
+    & $compilerPath build (Join-Path $PSScriptRoot 'syntax-warnings.dahl') --opt $optimization -o $warningProgram 2> $warningLog
+    if ($LASTEXITCODE -ne 0) { throw (Get-Content -Raw -LiteralPath $warningLog) }
+    $warnings = @(Get-Content -LiteralPath $warningLog)
+    if ($warnings.Count -ne 3 -or $warnings[0] -notmatch "'scroe'.*'score'" -or
+        $warnings[1] -notmatch "'toatl'.*'total'" -or $warnings[2] -notmatch "'cuont'.*'count'") {
+        throw "Unexpected local spelling warnings. $warnings"
+    }
+    if ((Invoke-Checked $warningProgram @()) -cne '10 13 30 10 0 10 14') {
+        throw 'A local spelling warning changed the compiled program'
+    }
+    Write-Output "Verified scoped spelling diagnostics for runtime, compile-time, and quoted locals at -O$optimization"
+}
 
 $bundles = (New-Item -Force -ItemType Directory -Path (Join-Path $build 'bad-bundles')).FullName
 Copy-Item (Join-Path $root 'examples/shared-bundles/*') $bundles -Recurse -Force

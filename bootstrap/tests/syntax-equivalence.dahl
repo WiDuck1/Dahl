@@ -1,0 +1,59 @@
+export record Counter:
+    export value: u32
+
+export enum checkError:
+    case empty
+
+effect Dice:
+    op roll() returns i32
+
+export pure def total(values: slice<u32>) returns u32:
+    score = 0u32
+    for value in values:
+        score += value
+    return score
+
+def shift(target: ref mut Counter, amount: u32) uses mutation:
+    target.value = target.value + amount
+
+export def shiftOnce(start: u32) returns u32 uses mutation:
+    counter = Counter { value = start }
+    shift(borrow mut counter, amount = 3)
+    return counter.value
+
+export def setFirst(buffer: mut slice<u32> @ write) uses mutation:
+    buffer[0] = 7
+
+pure def checked(value: u32) returns result<u32, checkError>:
+    if value == 0:
+        return .err(.empty)
+    return .ok(value)
+
+export pure def doubled(value: u32) returns result<u32, checkError>:
+    match checked(value):
+        case .ok(valid):
+            return .ok(wrappingAdd(valid, valid))
+        case .err(error):
+            return .err(error)
+
+def apply<effects E>(value: i32, callback: def(i32) returns i32 uses E) returns i32 uses E:
+    return callback(value)
+
+pure def first(value: i32) returns i32:
+    return wrappingAdd(value, 1)
+
+export pure def combined(value: i32) returns i32:
+    return apply(value = value, callback = first)
+
+def attack(base: i32) returns i32 uses Dice:
+    return wrappingAdd(base, perform Dice.roll())
+
+export pure def fixed(value: i32) returns i32:
+    return handle local Dice in attack(value):
+        case roll(rest):
+            return resume(move rest, 4)
+
+export pure def fixedFramed(value: i32) returns i32:
+    return handle shallow local Dice in attack(value):
+        case roll(rest):
+            return resume(move rest, 4)

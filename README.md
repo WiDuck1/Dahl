@@ -6,14 +6,14 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.64.md">Dahl 0.64 language specification</a>
+  <a href="dahl-language-spec-0.65.md">Dahl 0.65 language specification</a>
 </p>
 
 # Dahl compiler
 
 Dahl is a statically typed, functional-first language for general-purpose native software, including games, simulations, desktop apps, services, and CLI tools. Its functional abstractions are designed to match the performance of equivalent imperative code.
 
-Dahl supports effect polymorphism, effect handlers, compile-time reflection, modes, and data-parallel operations. [Advanced language features](dahl-language-spec-0.64.md#11-advanced-language-features-in-the-064-draft)
+Dahl supports effect polymorphism, effect handlers, compile-time reflection, modes, and data-parallel operations. [Advanced language features](dahl-language-spec-0.65.md#11-advanced-language-features-in-the-065-draft)
 
 The Windows x64 compiler calls the bundled LLVM library directly and passes the resulting object bytes in memory to an incremental linker written in Dahl. The compiler driver, LLVM bindings, program runtime, and startup are also written in Dahl. The portable distribution builds programs without an installed compiler toolchain or Windows SDK.
 
@@ -57,11 +57,13 @@ New-Item -ItemType Directory -Force build
 
 `main` returns exit status `0` when it reaches the end of its body. Use an explicit return such as `return 1` to exit with a different status.
 
-Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.64.md#error-handling)
+Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.65.md#error-handling)
 
-Build scripts can declare bundle-relative files with `build.input`. Build blocks and validators can read a declared snapshot as bytes or UTF-8 text and query its SHA-256 digest. [Runnable bundle](examples/build-inputs) · [Declared inputs](dahl-language-spec-0.64.md#declare-workspace-inputs)
+Build scripts can declare bundle-relative files with `build.input`. Build blocks and validators can read a declared snapshot as bytes or UTF-8 text and query its SHA-256 digest. [Runnable bundle](examples/build-inputs) · [Declared inputs](dahl-language-spec-0.65.md#declare-workspace-inputs)
 
 Use `const name = value` to declare an immutable local. Use `name = value` to introduce a mutable local or update an existing one. [Runnable binding example](examples/bindings.dahl)
+
+Draft 0.65 adds compound assignment for existing numeric locals, shorter exclusive-borrow spellings such as `ref mut T`, contextual enum cases such as `.ok(value)`, and argument labels on direct calls. Effect binders can use `uses E`, and handlers can omit an identity return clause. [Syntax and evaluation](dahl-language-spec-0.65.md#2-source-syntax-and-evaluation)
 
 Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Value: {number:.2f}"` to build a formatted string and `10: u32` to type a numeric literal.
 
@@ -91,6 +93,12 @@ The performance suite requires Clang for the C and C++ baselines, a Windows GNU 
 
 ```powershell
 .\bootstrap\tests\performance.ps1 -WorkDir build\performance
+```
+
+To compare Draft 0.65 syntax with the equivalent Draft 0.64 source, pass the older compiler to the paired test. Keep its matching runtime archive next to it. The test compares LLVM and object code, then times direct, fused, and pooled workloads.
+
+```powershell
+.\bootstrap\tests\syntax-performance.ps1 -Baseline C:\dahl-0.64\dahlc-native.exe
 ```
 
 ## Current implementation limits

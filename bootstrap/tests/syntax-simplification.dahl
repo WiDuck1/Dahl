@@ -1,0 +1,235 @@
+record Counter:
+    calls: i32
+
+record mut:
+    value: i32
+
+enum problem:
+    case invalid
+
+enum points<T: copy>:
+    case scored(value: T)
+    case missing
+
+effect Dice:
+    op roll() returns i32
+
+effect Notify:
+    op send(value: i32) returns unit
+
+effect Exchange:
+    op swap(values: array<u32>) returns array<u32>
+
+pure def add(start: i32, bonus: i32) returns i32:
+    return wrappingAdd(start, bonus)
+
+def observe(counter: ref mut Counter, amount: i32) returns i32 uses mutation:
+    counter.calls = counter.calls + amount
+    return counter.calls
+
+def once(counter: ref mut Counter) returns i32 uses mutation:
+    value = 10
+    value += observe(move counter, amount = 3)
+    value -= 1
+    value *= 2
+    return value
+
+def labeledOrder() returns bool:
+    counter = Counter { calls = 0 }
+    const total = add(
+        start = observe(borrow mut counter, amount = 2),
+        bonus = observe(borrow mut counter, amount = 3)
+    )
+    return total == 7 and counter.calls == 5
+
+pure def unsigned(start: u32) returns u32:
+    value = start
+    value += 4
+    return value
+
+pure def float32(start: f32) returns f32:
+    value = start
+    value *= 2.0
+    return value
+
+pure def float64(start: f64) returns f64:
+    value = start
+    value -= 0.5
+    return value
+
+pure def contextual(value: i32) returns points<i32>:
+    if value == 0:
+        return .missing
+    return .scored(value)
+
+pure def scored(value: points<i32>) returns i32:
+    match value:
+        case .scored(count):
+            return count
+        case points.missing:
+            return 0
+
+pure def validate(value: i32) returns result<i32, problem>:
+    if value == 0:
+        return .err(.invalid)
+    return .ok(value)
+
+pure def propagate(value: i32) returns result<i32, problem>:
+    total = 3
+    total += validate(value)?
+    return .ok(total)
+
+pure def acceptOption(value: option<i32>) returns i32:
+    match value:
+        case .some(item):
+            return item
+        case .none:
+            return 0
+
+comptime def computed(start: i32) returns option<i32>:
+    value = add(start, bonus = 2)
+    value *= 2
+    return .some(value)
+
+comptime def folded() returns i32:
+    match computed(start = 4):
+        case .some(value):
+            return value
+        case .none:
+            return 0
+
+comptime(meta.require(folded() == 12, "compile-time syntax must preserve the result"))
+
+comptime def quoted() returns meta.Declarations:
+    return quote def quotedTotal(start: i32) returns i32:
+        value = start
+        value += splice<i32>(meta.function<add>())(start = 2, bonus = 3)
+        return value
+
+emit quoted()
+
+def apply<T: copy, effects E>(value: T, callback: def(T) returns T uses E) returns T uses E:
+    return callback(value)
+
+def forward<effects E>(value: i32, callback: def(i32) returns i32 uses E) returns i32 uses E:
+    return apply(value = value, callback = callback)
+
+pure def increment(value: i32) returns i32:
+    return wrappingAdd(value, 1)
+
+def attack(base: i32) returns i32 uses Dice:
+    return wrappingAdd(base, perform Dice.roll())
+
+def collision<effects Dice>(value: i32, callback: def(i32) returns i32 uses {..Dice}) returns i32 uses Dice:
+    return attack(value)
+
+pure def fixedBonus() returns i32:
+    return handle local Dice in collision(value = 2, callback = increment):
+        case roll(rest):
+            return resume(move rest, 4)
+
+def framedRequest(base: i32) returns i32 uses Dice:
+    value = base
+    value += perform Dice.roll()
+    value *= 2
+    return value
+
+pure def framedBonus() returns i32:
+    return handle shallow local Dice in framedRequest(base = 2):
+        case roll(rest):
+            return resume(move rest, 4)
+
+def notify() uses Notify:
+    perform Notify.send(1)
+
+pure def handledUnit():
+    return handle local Notify in notify():
+        case send(value, rest):
+            return resume(move rest)
+
+def allocate() returns array<u32> uses heap:
+    match array.tryFilled(heap, 3, 14u32):
+        case .ok(values):
+            return move values
+        case .err(error):
+            while true:
+                pass
+
+def relay(values: array<u32>) returns array<u32> uses {Exchange, heap}:
+    return perform Exchange.swap(move values)
+
+def roundTrip() returns array<u32> uses heap:
+    return handle heap Exchange in relay(values = allocate()):
+        case swap(values, rest):
+            return resume(move rest, move values)
+
+pure def bump(value: u32) returns u32:
+    return wrappingAdd(value, 1)
+
+pure def retain(value: u32) returns bool:
+    return value >= 8
+
+def writeFirst(output: mut slice<u32> @ write) uses mutation:
+    output[0] = 7
+
+def parallelCheck() returns result<bool, allocError>:
+    workers = pool.new(allocator = heap, workerCount = 2, jobCapacity = 4, jobBytes = 48)
+    const input = array.tryFilled(heap, 16, 7u32)?
+    output = array.tryFilled(heap, 16, 0u32)?
+    filtered = array.tryFilled(heap, 16, 0u32)?
+    mask = array.tryFilled(heap, 16, 0u8)?
+    counts = array.tryFilled(heap, 2, 0usize)?
+    writeFirst(output.asMutableSlice())
+    if output[0] != 7:
+        return .ok(false)
+    par.mapIntoOn(borrow mut workers, input.asSlice(), output = output.asMutableSlice(), kernel = bump, grain = 4)
+    const kept = par.filterIntoOn(
+        pool = borrow mut workers,
+        input = output.asSlice(),
+        output = filtered.asMutableSlice(),
+        predicate = retain,
+        grain = 4,
+        mask = mask.asMutableSlice(),
+        counts = counts.asMutableSlice()
+    )
+    return .ok(kept == 16 and filtered[15] == 8)
+
+def main():
+    counter = Counter { calls = 0 }
+    if once(borrow mut counter) != 24 or counter.calls != 3 or not labeledOrder():
+        return 1
+    if unsigned(3) != 7 or float32(1.5) != 3.0 or float64(2.0) != 1.5:
+        return 2
+    if scored(contextual(7)) != 7 or scored(contextual(0)) != 0 or scored(value = .scored(9)) != 9:
+        return 3
+    if acceptOption(.some(8)) != 8 or acceptOption(.none) != 0 or quotedTotal(4) != 9:
+        return 4
+    match propagate(0):
+        case .ok(value):
+            return 5
+        case .err(error):
+            pass
+    match propagate(2):
+        case .ok(value):
+            if value != 5:
+                return 6
+        case .err(error):
+            return 7
+    if forward(value = 6, callback = increment) != 7:
+        return 8
+    if fixedBonus() != 6 or framedBonus() != 12:
+        return 9
+    handledUnit()
+    const values = roundTrip()
+    if values.len() != 3 or values[2] != 14:
+        return 10
+    const mut = mut { value = 42 }
+    const borrowed: ref mut = borrow mut
+    if borrowed.value != 42:
+        return 11
+    match parallelCheck():
+        case .ok(valid):
+            if not valid:
+                return 12
+        case .err(error):
+            return 13

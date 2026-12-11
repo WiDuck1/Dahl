@@ -1,0 +1,10 @@
+module api
+module implementation
+import root.api.adjust as adjust
+import root.api.Counter as Counter
+
+def main():
+    counter = Counter { value = 4 }
+    adjust(target = borrow mut counter, by = 3)
+    if counter.value != 7:
+        return 1

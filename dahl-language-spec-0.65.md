@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.64**
+**Draft specification 0.65**
 
 ## 1. Purpose and scope
 
@@ -24,11 +24,29 @@ The current native compiler targets Windows x64. This draft covers local bundles
 - A block header ends with `:`. The next line with code must be indented further than the header. Sibling lines in a block start at the same indentation level, and top-level declarations start at the left margin. Dedenting must return to an existing enclosing level, and the compiler closes any open blocks at the end of the file. Indent with spaces. The examples use four spaces per level. An unexpected indent, an unmatched dedent, or a tab in indentation is a compile error. Use `pass` for a statement block that intentionally does nothing.
 - `name = value` introduces a mutable local when no local binding of that name is visible. The compiler infers its type and scopes it to the current block. The initializer is checked before the binding becomes visible.
 - If a local binding is visible, `name = value` assigns to the nearest one. It must be mutable, and the new value must have its type. This also reinitializes a mutable binding after a move. Assignment never writes a module declaration.
+- The compiler can warn when a bare assignment creates an unread local whose name is one edit from a single visible mutable local. Further assignments alone leave a local unread. A read in a nested scope counts toward the binding it resolves to. Names beginning with an underscore are exempt. The warning leaves the program and its exit status intact.
+- `name += value`, `name -= value`, and `name *= value` update an existing mutable numeric local. The compiler reads the local first, evaluates the entire right-hand side once, applies the corresponding arithmetic operator, and stores the result. For example, `total += a + b` behaves as `total = total + (a + b)`. Ordinary traps, type checks, evaluation order, and cleanup apply. Compound assignments target named locals in functions and in compile-time, quoted, and resumable handler code where the explicit read, operator, and assignment are available.
 - `const name = value` introduces an immutable local. Its initializer can run at runtime, and the declaration may shadow an outer binding. The compiler rejects a second declaration of the same name in the same block. Use a different name to introduce a separate mutable local in a nested block. Both declarations require an initializer and accept a type annotation, as in `const limit: i32 = 10` or `speed: f32 = 4.0`. A typed mutable declaration requires a fresh name.
 - In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` requires a `unit` result. Falling through the function body is allowed for `unit` functions and the executable entry point (§3). An expression of type `unit` can be a statement on its own.
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
 - `match value:` selects the first matching arm. Each arm header is indented under `match`, and each arm body is indented beneath its own header. A variant pattern can bind payload names, as in `case hitResult.alive(health):`. A match must cover every variant or have an `else:` arm aligned with the `case` arms. A match on a move-only value uses `match move value:` and transfers its payload into the selected arm.
 - Values and call arguments are evaluated eagerly, left to right. `and` and `or` short-circuit and take boolean operands. In descending precedence, expressions bind by postfix calls, fields, indexing, and `?`, then unary operators such as `not`, unary `-`, `move`, `borrow`, and `await`, then `*` and `/`, then `+` and `-`, then comparisons and equality, then `and`, then `or`. Postfix operations chain from left to right. Arithmetic operators at the same precedence associate left to right. Assignment is a statement.
+
+### Named arguments
+
+A direct call to a named Dahl function can label arguments with `parameter = expression`. Arguments follow declaration order. A call can start with positional arguments and continue with labeled ones. Every remaining argument after the first label needs a label. Imports, aliases, and generic instantiations retain the declaration's parameter names. A published parameter name is part of the source interface for labeled callers. Callable values use positional arguments.
+
+```dahl
+pure def add(start: i32, bonus: i32) returns i32:
+    return start + bonus
+
+def main():
+    print(add(start = 10, bonus = 3))
+```
+
+The compiler resolves labels before checking each argument's type. Labels leave argument evaluation left to right, using the same effects, ownership transfers, and native calling convention as the positional form. Direct compile-time and resumable calls support labels where the existing call supports them. A quoted call can use labels when its target is a directly reflected function. A spliced callable selected by an evaluated expression uses positional arguments.
+
+The supported intrinsic labels are `allocator, workerCount, jobCapacity, jobBytes` for `pool.new`, `pool, input, output, kernel, grain` for `par.mapIntoOn`, and `pool, input, output, predicate, grain, mask, counts` for `par.filterIntoOn`. `print` uses positional values.
 
 ### Comments
 
@@ -222,8 +240,8 @@ Libraries expose resolved function types and effective effect sets through their
 | `(u32, bool)` | A structural tuple type with ordered elements. Construct a value with `(7, true)` in a matching type context. |
 | `enum hitResult:` | A tagged union with indented variant declarations such as `case alive(health: u32)` or `case dead`. Form a value with `hitResult.alive(5)` or `hitResult.dead`. |
 | `array<itemType>` | An owner of a contiguous buffer of elements. Its length is fixed at creation. |
-| `ref itemType`, `ref mutable itemType` | A shared read-only reference or an exclusive mutable reference. |
-| `slice<itemType>`, `mutableSlice<itemType>` | Shared and exclusive views of a contiguous sequence with a runtime length. |
+| `ref itemType`, `ref mut itemType` | A shared read-only reference or an exclusive mutable reference. |
+| `slice<itemType>`, `mut slice<itemType>` | Shared and exclusive views of a contiguous sequence with a runtime length. |
 | `text`, `string` | An immutable UTF-8 view and a move-only owner of UTF-8 data, respectively. |
 | `typeInfo` | A copyable handle to an immutable runtime type descriptor. |
 | `option<itemType>`, `result<itemType, errorType>` | Built-in tagged unions with `option.some(itemType)` and `option.none`, or `result.ok(itemType)` and `result.err(errorType)`. |
@@ -234,6 +252,30 @@ Libraries expose resolved function types and effective effect sets through their
 Thread and task handles have compiler-inferred types. A handle is tied to the group that created it and can be used once to collect its result.
 
 Generic parameters follow the declared name in angle brackets. `def identity<itemType>(value: itemType) returns itemType:` introduces a type parameter. A constraint such as `itemType: copy` requires an implicitly copyable type. A call infers type arguments from its arguments and expected result type when those determine a unique answer. For example, `const mask: array<u8> = ...` gives the element type explicitly. Generic operations must be valid under the declared constraints.
+
+### Short enum cases
+
+Use a leading dot when the surrounding code supplies a concrete enum type. A pattern such as `case .alive(health):` takes its enum type from the matched value. A constructor such as `return .ok(port)` can take it from a declared result, local, parameter, or field type. The type context must determine the enum and its generic arguments independently of the short case. Use a qualified name or add an annotation when the type is still ambiguous.
+
+Short and qualified cases follow the same payload, visibility, ownership, and exhaustiveness rules. They count as duplicates when they name the same case in one match. Compile-time code can use the short forms with the enum values already supported by its evaluator.
+
+```dahl
+enum hitResult:
+    case alive(health: u32)
+    case dead
+
+pure def applyDamage(health: u32, damage: u32) returns hitResult:
+    if damage >= health:
+        return .dead
+    return .alive(health - damage)
+
+pure def healthRemaining(hit: hitResult) returns u32:
+    match hit:
+        case .alive(health):
+            return health
+        case .dead:
+            return 0
+```
 
 ### Tuples
 
@@ -389,11 +431,13 @@ A `copy` value can be copied implicitly. Scalars, shared references, shared slic
 
 1. **Transfer ownership with `move`.** A named move-only value used by value must be written `move value`. The caller loses access to the source binding until it is assigned a replacement. Temporaries from calls and constructors transfer directly. The language supports moves from whole bindings and consuming matches for extracting variant payloads.
 2. **Read with `borrow`.** Use `borrow value` to create a shared reference. The owner and other shared references may read the same place. While a shared borrow is active, the compiler rejects writes, moves, drops, and exclusive borrows of that place.
-3. **Write with `borrow mutable`.** Use `borrow mutable value` to create an exclusive reference to a writable place. The reference grants access to the underlying value. While it is active, the original name and competing references cannot access that place. The checker conservatively treats fields and indexes from the same root as overlapping. Field and index access through a reference uses the same syntax as access through an owner. An exclusive reference or mutable slice allows writes to its referent even when the binding holding it is immutable.
+3. **Write with `borrow mut`.** Use `borrow mut value` to create an exclusive reference to a writable place. The reference grants access to the underlying value. While it is active, the original name and competing references cannot access that place. The checker conservatively treats fields and indexes from the same root as overlapping. Field and index access through a reference uses the same syntax as access through an owner. An exclusive reference or mutable slice allows writes to its referent even when the binding holding it is immutable.
 4. **Track how long references remain valid.** Named borrows last through the block where they are introduced. A temporary borrow used as a call argument ends after the call unless the result carries a derived reference, slice, or `text` view. A function with a borrowed result may have at most one borrowed input, with a `text` parameter counting as a borrowed input. With one borrowed input, the result must derive from that input or from program-lifetime storage, and callers tie the result to the input's lifetime. With no borrowed inputs, a borrowed result must derive from program-lifetime storage, such as a text literal. The same rules apply to borrowed values inside fields or variants. Returning a reference or view into owned local data or frame storage is a static error.
 5. **Check every path.** A binding is usable at a branch join or loop back edge only if it is initialized on all paths reaching that point. The compiler tracks conditionally live owners and destroys each live value exactly once.
 
 Normal exits, including early returns and loop exits, destroy remaining owned locals in reverse declaration order. Reassignment evaluates the new value first, destroys any previous live value, then stores the replacement. Tuple destruction drops owned elements in reverse position order. Array destruction drops elements in reverse index order before releasing its storage. A trap on any thread terminates the program. Cleanup during a trap is unspecified. §8 defines how scopes wait for concurrent work before borrowed storage can be reclaimed.
+
+`mut` acts as a modifier in `ref mut T`, `borrow mut place`, and `mut slice<T>`. The spellings `ref mutable T`, `borrow mutable place`, and `mutableSlice<T>` denote the same types and operations. A name such as `mut` remains an identifier in an ordinary declaration or a complete operand such as `borrow mut`. View modes such as `@ write` apply to both slice spellings.
 
 ## 6. Effects
 
@@ -779,7 +823,7 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.64 draft
+## 11. Advanced language features in the 0.65 draft
 
 The following features are implemented within the scope described in this section.
 
@@ -795,10 +839,12 @@ The following features are implemented within the scope described in this sectio
 
 An explicitly declared `effects E` parameter can appear after type parameters in a function's generic list. A braced `uses` row accepts built-in labels, visible effect families, and row tails such as `..E`. Aliases of the same family share one canonical identity. The union is unordered and idempotent. `uses {}` is empty. An unbraced `uses io, blocking` retains its existing meaning. A function with effect parameters declares its bound explicitly.
 
+`uses E` abbreviates `uses {..E}` in a function declaration or callable type when `E` unambiguously names the sole row term. A visible nominal effect with the same name retains its unbraced meaning where nominal labels are accepted. Write `uses {..E}` to select the binder and `uses {E}` to select the family. Mixed rows and unions use braces.
+
 ```dahl
 def apply<T: copy, U: copy, effects E>(
-    value: T, transform: def(T) returns U uses {..E}
-) returns U uses {..E}:
+    value: T, transform: def(T) returns U uses E
+) returns U uses E:
     return transform(value)
 ```
 
@@ -826,7 +872,7 @@ pure def fixed() returns i32:
             return value * 2
 ```
 
-The example returns `50`. Write one clause per operation and one `case return(value):` in any order. Operation clauses bind the payload values in declaration order, then bind the continuation. Every reachable case exit must return the handler's answer type. The normal-return clause can change the protected result type.
+The example returns `50`. Write one clause per operation. Operation clauses bind the payload values in declaration order, then bind the continuation. Every reachable case exit must return the handler's answer type. An explicit `case return(value):` can transform the protected result or change its type. With that clause omitted, normal completion returns the protected value directly, transferring ownership when needed. The operation clauses must then produce the same answer type. Deep and shallow handlers retain their resume and cancellation behavior.
 
 `resume(move rest, value)` consumes the continuation and continues the protected computation at the original request. For a unit operation, `resume(move rest)` supplies unit. A deep handler reinstalls itself for later requests. A deep `resume` expression yields the answer produced by the resumed computation and its selected clauses. `handle shallow local` and `handle shallow heap` instead yield the raw protected result after resumption. Their normal-return clause runs when the protected computation finishes without a request. If there are several statically visible request sites, a matching enclosing tail handler or declared tail effect supplies requests made after shallow resumption.
 

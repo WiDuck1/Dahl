@@ -1503,5 +1503,115 @@
     "name": "statement_expansion_counts_shared_nodes",
     "source": "comptime def generate() returns meta.Declarations:\n    fragment = meta.code.evaluate(meta.code.literal(1))\n    for index in (0, 16):\n        fragment = meta.code.sequence(fragment, fragment)\n    return quote def broken() returns i32:\n        splice(fragment)\n        return 0\nemit generate()\n",
     "diagnostic": "expanded quotation exceeds the node limit"
+  },
+  {
+    "name": "compound_requires_existing_local",
+    "source": "def main():\n    scroe += 3\n",
+    "diagnostic": "compound assignment requires an existing mutable local"
+  },
+  {
+    "name": "compound_respects_immutable_shadow",
+    "source": "def main():\n    value = 1\n    scope:\n        const value = 4\n        value -= 1\n",
+    "diagnostic": "a mutable local is required for assignment"
+  },
+  {
+    "name": "compound_mismatched_operands",
+    "source": "def main():\n    count = 0u32\n    count *= 3i32\n",
+    "diagnostic": "type mismatch: expected u32, found i32"
+  },
+  {
+    "name": "compound_requires_named_place",
+    "source": "record Counter:\n    count: i32\ndef main():\n    counter = Counter { count = 0 }\n    counter.count += 1\n",
+    "diagnostic": "compound assignment requires a named mutable local"
+  },
+  {
+    "name": "compound_detects_borrow",
+    "source": "def main():\n    value = 3\n    const loan = borrow value\n    value += 1\n    print(loan)\n",
+    "diagnostic": "borrow"
+  },
+  {
+    "name": "compound_comptime_requires_declared_local",
+    "source": "comptime def invalid():\n    score += 1\ncomptime(invalid())\n",
+    "diagnostic": "compound assignment requires an existing mutable compile-time local"
+  },
+  {
+    "name": "compound_quote_requires_declared_local",
+    "source": "comptime def invalid() returns meta.Declarations:\n    return quote def generated() returns i32:\n        score += 1\n        return 0\nemit invalid()\n",
+    "diagnostic": "compound assignment requires an existing mutable quoted local"
+  },
+  {
+    "name": "short_mutable_borrow_respects_const_owner",
+    "source": "record Counter:\n    value: i32\ndef main():\n    const counter = Counter { value = 2 }\n    const loan = borrow mut counter\n",
+    "diagnostic": "exclusive borrow requires a writable place"
+  },
+  {
+    "name": "short_mutable_slice_retains_write_mode",
+    "source": "def invalid(output: mut slice<i32> @ write) returns i32:\n    return output[0]\n",
+    "diagnostic": "a write-only element cannot be read"
+  },
+  {
+    "name": "short_enum_requires_context",
+    "source": "enum state:\n    case ready\ndef main():\n    const value = .ready\n",
+    "diagnostic": "a short enum case needs a known enum type"
+  },
+  {
+    "name": "short_enum_unknown_case",
+    "source": "enum state:\n    case ready\npure def invalid() returns state:\n    return .waiting\n",
+    "diagnostic": "unknown enum variant"
+  },
+  {
+    "name": "short_enum_duplicate_case",
+    "source": "enum state:\n    case ready\npure def invalid(value: state):\n    match value:\n        case .ready:\n            pass\n        case state.ready:\n            pass\n",
+    "diagnostic": "duplicate match arm"
+  },
+  {
+    "name": "short_enum_requires_exhaustive_match",
+    "source": "enum state:\n    case ready\n    case waiting\npure def invalid(value: state):\n    match value:\n        case .ready:\n            pass\n",
+    "diagnostic": "non-exhaustive match"
+  },
+  {
+    "name": "labeled_argument_order",
+    "source": "pure def count(first: i32, second: i32) returns i32:\n    return first + second\ndef main():\n    print(count(second = 2, first = 1))\n",
+    "diagnostic": "unexpected argument label; expected 'first' in declaration order"
+  },
+  {
+    "name": "labeled_argument_duplicate",
+    "source": "pure def count(first: i32, second: i32) returns i32:\n    return first + second\ndef main():\n    print(count(first = 1, first = 2))\n",
+    "diagnostic": "unexpected argument label; expected 'second' in declaration order"
+  },
+  {
+    "name": "labeled_argument_then_positional",
+    "source": "pure def count(first: i32, second: i32) returns i32:\n    return first + second\ndef main():\n    print(count(first = 1, 2))\n",
+    "diagnostic": "a positional argument cannot follow a labeled argument"
+  },
+  {
+    "name": "labeled_argument_indirect",
+    "source": "pure def twice(value: i32) returns i32:\n    return value + value\ndef main():\n    const callback = twice\n    print(callback(value = 1))\n",
+    "diagnostic": "argument labels require a direct call with declared parameter names"
+  },
+  {
+    "name": "labeled_intrinsic_argument_wrong_name",
+    "source": "def main():\n    const workers = pool.new(heap, workers = 2, jobCapacity = 4, jobBytes = 48)\n",
+    "diagnostic": "unexpected argument label; expected 'workerCount' in declaration order"
+  },
+  {
+    "name": "labeled_print_unsupported",
+    "source": "def main():\n    print(value = 1)\n",
+    "diagnostic": "print arguments are positional"
+  },
+  {
+    "name": "single_effect_row_keeps_bound",
+    "source": "def apply<effects E>(callback: def(i32) returns i32 uses E) returns i32 uses E where E excludes {blocking}:\n    return callback(1)\ndef logging(value: i32) returns i32:\n    print(value)\n    return value\ndef main():\n    print(apply(logging))\n",
+    "diagnostic": "effect"
+  },
+  {
+    "name": "implicit_handler_identity_type_mismatch",
+    "source": "effect Dice:\n    op roll() returns i32\npure def invalid() returns bool:\n    return handle local Dice in perform Dice.roll():\n        case roll(rest):\n            return resume(move rest, 4)\n",
+    "diagnostic": "implicit handler return must preserve the protected result type"
+  },
+  {
+    "name": "implicit_handler_still_requires_every_operation",
+    "source": "effect Dice:\n    op roll() returns i32\n    op choose() returns i32\npure def invalid() returns i32:\n    return handle local Dice in perform Dice.roll():\n        case roll(rest):\n            return resume(move rest, 4)\n",
+    "diagnostic": "a handler requires a clause for every operation"
   }
 ]

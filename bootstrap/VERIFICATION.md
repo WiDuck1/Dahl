@@ -1,8 +1,20 @@
 # Native Dahl compiler verification
 
+## Dahl 0.65 syntax simplification
+
+The migration suite ran 220 example configurations and rejected 323 invalid source fixtures. The new cases cover assignment and spelling diagnostics, short borrow and case syntax, labels through re-exports, and the effect-row and handler rules. The integrated example also covers compile-time calls and quotations, pooled map and filter, an owned handler result, and a unit handler result. The host denied junction creation, so the junction fixtures were skipped. [Syntax tests](tests/syntax-simplification.dahl) · [Draft 0.65 specification](../dahl-language-spec-0.65.md)
+
+The self-hosted rebuilds produced identical compiler executables and runtime archives. All 50 marked book snippets compiled and all 19 runnable snippets passed. The portable 0.65.0 build and updater checks passed. The IEEE literal suite passed 297 cases at each of `-O0` and `-O2`.
+
+The C, C++, and Rust comparison retained each Dahl kernel's instruction counts from 0.64 and matched the reference outputs and required traps. Explicit and compound addition, subtraction, and multiplication trapped on the same overflowing inputs at `-O0` and `-O2`. The paired syntax suite compares baseline explicit spelling, candidate explicit spelling, and candidate shorthand. It checks direct and optimized LLVM IR and requires byte-identical COFF objects. [Syntax performance driver](tests/syntax-performance.ps1)
+
+All nine workload and size combinations produced byte-identical native executables from Draft 0.64 with explicit syntax and Draft 0.65 with shorthand. They cover particle updates, fused transforms, and pooled maps at 257, 65,536, and 16,777,217 elements. The pooled fixtures reuse four workers with grain 256. On Windows x64 build 26300 with an Intel Core i7-13700HX and LLVM 20.1.2, both timing rounds verified full output and collected 30 interleaved pairs per case. Most median and p95 confidence intervals crossed the review thresholds on the repeat, so the wall-clock comparison was inconclusive. [Repeated workload samples](evidence/syntax-065-timings.csv)
+
+A separate 20-pair compilation check timed each version on the same three examples, `hello`, `gameplay`, and `parallel-pool`. Median batch times were 142.8 ms to 153.1 ms for direct IR emission, 331.9 ms to 333.8 ms for a clean native build, and 171.3 ms to 178.0 ms for a warm native build. These samples include one compiler process launch per example. [Build timing samples](evidence/syntax-065-build-timings.csv)
+
 ## Dahl 0.64 local bindings
 
-The [binding example](../examples/bindings.dahl) checks runtime initialization of immutable locals, shadowing, mutation of enclosing bindings, typed declarations, tuple destructuring, compile-time evaluation, quoted code, and ownership after reassignment. The rejection suite checks assignment through an immutable shadow, annotations and mutable tuple patterns that reuse an existing name, and compile-time reassignment and redeclaration. [Draft 0.64 specification](../dahl-language-spec-0.64.md#2-source-syntax-and-evaluation)
+The [binding example](../examples/bindings.dahl) checks runtime initialization of immutable locals, shadowing, mutation of enclosing bindings, typed declarations, tuple destructuring, compile-time evaluation, quoted code, and ownership after reassignment. The rejection suite checks assignment through an immutable shadow, annotations and mutable tuple patterns that reuse an existing name, and compile-time reassignment and redeclaration. [Draft 0.64 specification](https://github.com/WiDuck1/Dahl/blob/cf63d513d6d1785daa7f12c713c18725ffaa21f0/dahl-language-spec-0.64.md#2-source-syntax-and-evaluation)
 
 Two Windows x64 three-generation bootstraps produced identical compiler binaries and runtime archives. The migrated hello, loops and tuples, and strings examples produced byte-identical COFF objects at `-O2`. Their optimized LLVM IR matched after normalizing private string symbol names in the loops and tuples example. All 46 marked book snippets compiled, and all 16 executable snippets ran. The portable build and updater suite passed, as did 297 floating-point cases at each of `-O0` and `-O2`.
 

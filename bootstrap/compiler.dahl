@@ -20,6 +20,9 @@ constant tkFormatField: i32 = 271
 constant tkFormatClose: i32 = 272
 constant tkFormatPrecision: i32 = 273
 constant tkRowTail: i32 = 274
+constant tkAddAssign: i32 = 275
+constant tkSubAssign: i32 = 276
+constant tkMulAssign: i32 = 277
 constant tyUnit: i32 = 1
 constant tyBool: i32 = 2
 constant tyI32: i32 = 3
@@ -390,7 +393,9 @@ constant artifactPathTextLane: i32 = 338
 constant buildInputBytesLane: i32 = 339
 constant buildInputDigestLane: i32 = 340
 constant buildInputTextValidLane: i32 = 341
-constant tableStride: i32 = 342
+constant typoSuggestionLane: i32 = 342
+constant localReadLane: i32 = 343
+constant tableStride: i32 = 344
 constant callableTypePosition: i32 = -2
 constant posKey: i32 = 0
 constant tokensKey: i32 = 1
@@ -516,6 +521,7 @@ constant quoteValidationLoopKey: i32 = 121
 constant kernelBodyKey: i32 = 122
 constant kernelRangeOperandsKey: i32 = 123
 constant buildObserverCountKey: i32 = 124
+constant regionIdentityReturnKey: i32 = 125
 constant kernelSafe: i32 = 1
 constant kernelTrap: i32 = 2
 constant kernelLoop: i32 = 3
@@ -573,6 +579,7 @@ constant allEffects: i32 = 511
 constant firstRowBit: i32 = 512
 constant nominalRowBase: i32 = 1048576
 constant effectTermBase: i32 = -1000000
+constant noSingleEffectRow: i32 = -2147483648
 constant viewRef: i32 = 1
 constant viewMutRef: i32 = 2
 constant viewSlice: i32 = 3
@@ -771,6 +778,16 @@ def letter(byte: i32) returns bool:
 def digit(byte: i32) returns bool:
     return byte >= 48 and byte <= 57
 
+def compoundOperator(row: i32) returns i32:
+    const kind = cell(row, kindLane)
+    if kind == tkAddAssign:
+        return 43
+    if kind == tkSubAssign:
+        return 45
+    if kind == tkMulAssign:
+        return 42
+    return 0
+
 def lexAtom(at: i32) returns i32:
     const byte = bootByte(at)
     if byte == 102 and bootByte(at + 1) == 34:
@@ -823,6 +840,13 @@ def lexAtom(at: i32) returns i32:
     elseif byte == 62 and bootByte(index) == 61:
         index = index + 1
         kind = tkGe
+    elseif bootByte(index) == 61 and (byte == 43 or byte == 45 or byte == 42):
+        index = index + 1
+        kind = tkAddAssign
+        if byte == 45:
+            kind = tkSubAssign
+        elseif byte == 42:
+            kind = tkMulAssign
     elseif byte == 46 and bootByte(index) == 46:
         index = index + 1
         kind = tkRowTail
@@ -2387,13 +2411,19 @@ def readBaseType() returns i32:
         return readTypeArguments(state(optionKey))
     if eat("ref"):
         kind = viewRef
-        if eat("mutable"):
+        const next = position() + 1
+        const shortModifier = word("mut") and (cell(next, kindLane) == tkName or cell(next, kindLane) == 40) and not atWord(next, "uses") and not atWord(next, "where")
+        if shortModifier or word("mutable"):
+            skip()
             kind = viewMutRef
         return viewType(kind, readBaseType())
-    if word("slice") or word("mutableSlice"):
+    const shortMutableSlice = word("mut") and atWord(position() + 1, "slice")
+    if shortMutableSlice or word("slice") or word("mutableSlice"):
         kind = viewSlice
-        if word("mutableSlice"):
+        if shortMutableSlice or word("mutableSlice"):
             kind = viewMutSlice
+        if shortMutableSlice:
+            skip()
         skip()
         expect(60, "expected < in slice type")
         const member = readType()
@@ -2701,6 +2731,9 @@ def readEffectSet(openRows: bool) returns i32:
 def readEffects() returns i32:
     if accept(123):
         return readEffectSet(true)
+    const row = singleEffectRow()
+    if row != noSingleEffectRow:
+        return row
     mask = 0
     more = true
     while more:
@@ -2715,6 +2748,24 @@ def readEffects() returns i32:
         if more:
             skip()
     return mask
+
+def singleEffectRow() returns i32:
+    const context = state(typeFunctionKey) - 1
+    if context < 0 or current() != tkName or cell(position() + 1, kindLane) == 46:
+        return noSingleEffectRow
+    const name = position()
+    const definition = templateOf(context)
+    const index = findEffectParameter(definition, name)
+    if index < 0 or effectAt(name) != 0 or resolveSymbol(state(moduleKey), state(moduleKey), name, symbolEffect) >= 0:
+        return noSingleEffectRow
+    if cell(name + 1, kindLane) == 44 and cell(name + 3, kindLane) != 58:
+        const next = name + 2
+        if cell(next, kindLane) == tkName and (effectAt(next) != 0 or findEffectParameter(definition, next) >= 0 or resolveSymbol(state(moduleKey), state(moduleKey), next, symbolEffect) >= 0):
+            bootFail(cell(name, startLane), "use a braced effect row to combine an effect parameter with other effects")
+    skip()
+    if context == definition:
+        return rowBit(index)
+    return param(context, index, instanceEffectLane)
 
 def rowParameterLimit(fn: i32, index: i32) returns i32:
     if param(fn, index, fnEffectLimitedLane) == 0:
@@ -3090,6 +3141,10 @@ def effectHeader():
 def readFunctionEffects(fn: i32) returns i32:
     if current() == 123:
         const row = readEffects()
+        put(fn, fnUserEffectLane, rowNominal(row))
+        return row
+    const row = singleEffectRow()
+    if row != noSingleEffectRow:
         put(fn, fnUserEffectLane, rowNominal(row))
         return row
     mask = 0
@@ -3989,6 +4044,79 @@ def lookupLocal(name: i32) returns i32:
             return idx
     return -1
 
+def nearLocalName(first: i32, second: i32) returns bool:
+    const a = cell(first, startLane)
+    const b = cell(second, startLane)
+    const aSize = cell(first, lengthLane)
+    const bSize = cell(second, lengthLane)
+    if aSize + 1 < bSize or bSize + 1 < aSize:
+        return false
+    index = 0
+    while index < aSize and index < bSize and bootByte(a + index) == bootByte(b + index):
+        index = index + 1
+    if aSize == bSize:
+        if index == aSize:
+            return false
+        if index + 1 < aSize and bootByte(a + index) == bootByte(b + index + 1) and bootByte(a + index + 1) == bootByte(b + index):
+            index = index + 2
+        else:
+            index = index + 1
+        while index < aSize:
+            if bootByte(a + index) != bootByte(b + index):
+                return false
+            index = index + 1
+        return true
+    skipA = 0
+    skipB = 0
+    if aSize > bSize:
+        skipA = 1
+    else:
+        skipB = 1
+    while index + skipA < aSize:
+        if bootByte(a + index + skipA) != bootByte(b + index + skipB):
+            return false
+        index = index + 1
+    return true
+
+def checkTypoName(name: i32) returns bool:
+    return state(outputKey) == 0 and state(inferenceKey) == 0 and cell(name, lengthLane) >= 3 and bootByte(cell(name, startLane)) != 95
+
+def nearestTypo(name: i32, first: i32, count: i32, lane: i32) returns i32:
+    candidate = -1
+    for row in (first + count - 1, first - 1, -1):
+        const visible = cell(row, lane)
+        if visible >= 0 and nearLocalName(name, visible):
+            if candidate < 0:
+                candidate = visible
+            elseif not same(candidate, visible):
+                return -1
+    return candidate
+
+def noteLocalTypo(name: i32, candidate: i32):
+    const previous = cell(name, typoSuggestionLane)
+    if candidate < 0 or (previous != 0 and previous != candidate + 1):
+        put(name, typoSuggestionLane, -1)
+    else:
+        put(name, typoSuggestionLane, candidate + 1)
+
+def noteLocalRead(name: i32):
+    if name >= 0 and state(outputKey) == 0:
+        put(name, localReadLane, 1)
+
+def warnLocalTypos():
+    const output = state(outputKey)
+    for name in (0, state(tokensKey)):
+        const target = cell(name, typoSuggestionLane) - 1
+        if target >= 0 and cell(name, localReadLane) == 0:
+            diagnosticStart(name, 2)
+            write("'")
+            nameOf(name)
+            write("' introduces a mutable local that is never read; did you mean '")
+            nameOf(target)
+            write("'?")
+            diagnosticEnd()
+    set(outputKey, output)
+
 def localSlot(name: i32, typ: i32, mutableValue: bool) returns i32:
     const row = state(localCountKey)
     if row >= 4096:
@@ -4018,6 +4146,7 @@ def localSlot(name: i32, typ: i32, mutableValue: bool) returns i32:
     return slot
 
 def loadLocal(row: i32) returns i32:
+    noteLocalRead(cell(row, varNameLane))
     const typ = cell(row, varTypeLane)
     if typ == tyBulkPlan:
         fail("a bulk plan can only be used as input to a bulk plan operation")
@@ -4884,6 +5013,12 @@ def saveResultLiteralHint(site: i32, typ: i32) returns unit:
     put(row, resultHintNextLane, cell(fn, fnResultHintsLane))
     put(fn, fnResultHintsLane, row + 1)
     set(resultHintsKey, row + 1)
+
+def contextualEnum(hint: i32, site: i32) returns i32:
+    const typ = resolveType(hint)
+    if not isNominal(typ) or typeKind(typ) != kindEnum or unresolvedType(typ):
+        bootFail(cell(site, startLane), "a short enum case needs a known enum type; qualify the case or add a type annotation")
+    return typ
 
 def constructVariant(typ: i32, hint: i32) returns i32:
     const site = position()
@@ -6364,6 +6499,8 @@ def bulkMapOn(operation: i32) returns i32:
     const inPlace = operation == 2
     const zipped = operation == 3
     const filtering = operation == 4
+    const labeledCall = operation == 1 or filtering
+    labeled = intrinsicLabel(labeledCall, "pool", false)
     const loans = state(loansKey)
     const poolRef = argumentOf(viewType(viewMutRef, tyPool))
     protectBorrow(loanOf(poolRef))
@@ -6372,18 +6509,25 @@ def bulkMapOn(operation: i32) returns i32:
     right = 0
     arity = 1
     if not inPlace:
+        labeled = intrinsicLabel(labeledCall, "input", labeled)
         input = bulkSlice(false)
         expect(44, "expected another pooled operation argument")
     if zipped:
+        const positional = intrinsicLabel(false, "", false)
         right = bulkSlice(false)
         arity = 2
         expect(44, "expected the pooled zip output")
+    labeled = intrinsicLabel(labeledCall, "output", labeled)
     const output = bulkSlice(true)
     if inPlace:
         if isWriteSlice(valType(output)):
             fail("mapInPlaceOn must read its input elements")
         input = output
     expect(44, "expected a named pooled kernel")
+    if filtering:
+        labeled = intrinsicLabel(true, "predicate", labeled)
+    else:
+        labeled = intrinsicLabel(labeledCall, "kernel", labeled)
     const fn = namedTotalKernel(arity, kernelForPool)
     const inputType = element(valType(input))
     const outputType = element(valType(output))
@@ -6397,13 +6541,16 @@ def bulkMapOn(operation: i32) returns i32:
     if zipped and element(valType(right)) != param(fn, 1, argTypeLane):
         fail("pooled zip kernel second parameter must match the second input slice")
     expect(44, "expected a positive pooled grain size")
+    labeled = intrinsicLabel(labeledCall, "grain", labeled)
     const grain = argumentOf(tyUsize)
     mask = 0
     counts = 0
     if filtering:
         expect(44, "expected mutable u8 mask scratch")
+        labeled = intrinsicLabel(true, "mask", labeled)
         mask = bulkSlice(true)
         expect(44, "expected mutable usize chunk count scratch")
+        labeled = intrinsicLabel(true, "counts", labeled)
         counts = bulkSlice(true)
         if valType(mask) != viewType(viewMutSlice, tyU8) or valType(counts) != viewType(viewMutSlice, tyUsize):
             fail("pooled filter scratch requires readable mutableSlice<u8> and mutableSlice<usize>")
@@ -7723,6 +7870,8 @@ def printCall() returns i32:
         while more:
             if count == 32:
                 fail("at most 32 print arguments")
+            if callLabel():
+                fail("print arguments are positional")
             const value = expression(1, 0)
             const typ = valType(value)
             if typ == tyText or typ == tyString:
@@ -7763,6 +7912,49 @@ def discardResult(site: i32) returns i32:
     expect(41, "discard() expects one result argument and a closing parenthesis")
     dropValue(value)
     return integerConstant(tyUnit, "0")
+
+def callLabel() returns bool:
+    return current() == tkName and cell(position() + 1, kindLane) == 61
+
+def labelPresent(labeled: bool) returns bool:
+    if callLabel():
+        return true
+    if labeled:
+        fail("a positional argument cannot follow a labeled argument")
+    return false
+
+def intrinsicLabel(supported: bool, expected: text, labeled: bool) returns bool:
+    if not labelPresent(labeled):
+        return false
+    if not supported:
+        fail("argument labels require a direct call with declared parameter names")
+    const site = readName()
+    if not atWord(site, expected):
+        diagnosticStart(site, 1)
+        write("unexpected argument label; expected '")
+        write(expected)
+        write("' in declaration order")
+        diagnosticEnd()
+    skip()
+    return true
+
+def directArgumentLabel(fn: i32, index: i32, labeled: bool) returns bool:
+    if not labelPresent(labeled):
+        return false
+    if fn < 0 or index >= cell(fn, fnParamsLane) or cell(fn, fnExternalLane) != 0 or cell(fn, fnGeneratedGetterLane) != 0:
+        fail("argument labels require a direct call with declared parameter names")
+    const expected = param(fn, index, argNameLane)
+    const site = readName()
+    if expected < 0 or cell(expected, kindLane) != tkName:
+        bootFail(cell(site, startLane), "this parameter has no declared argument label")
+    if not same(site, expected):
+        diagnosticStart(site, 1)
+        write("unexpected argument label; expected '")
+        nameOf(expected)
+        write("' in declaration order")
+        diagnosticEnd()
+    skip()
+    return true
 
 def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool) returns i32:
     const requester = state(moduleKey)
@@ -7829,10 +8021,12 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
     loan = 0
     readableAccess = false
     reusableCallable = false
+    labeled = false
     const loans = state(loansKey)
     while argument < count:
         if argument != 0:
             expect(44, "expected comma between arguments")
+        labeled = directArgumentLabel(fn, argument, labeled)
         expected = tyUnit
         if host != 0:
             expected = hostArgument(host, argument)
@@ -8115,6 +8309,8 @@ def invokeCallable(functionValueId: i32) returns i32:
     while i < count:
         if i != 0:
             expect(44, "expected comma between arguments")
+        if callLabel():
+            fail("argument labels require a direct call with declared parameter names")
         const expected = cell(row * 32 + i, callableTypeLane)
         const site = position()
         const value = expression(1, expected)
@@ -8253,7 +8449,11 @@ def loanPlace(row: i32, address: i32, typ: i32, writable: bool, source: i32) ret
     return fromBorrow(asReference(address, viewType(access, typ)), source, loan)
 
 def borrowExpression() returns i32:
-    const writable = eat("mutable")
+    const next = position() + 1
+    const shortModifier = word("mut") and cell(next, kindLane) == tkName and not atWord(next, "and") and not atWord(next, "or")
+    const writable = shortModifier or word("mutable")
+    if writable:
+        skip()
     const row = lookupLocal(readName())
     if row < 0:
         fail("borrow requires a named storage place")
@@ -8889,6 +9089,8 @@ def ctNumber(row: i32, typ: i32, negative: bool) returns usize:
     return wordValue
 
 def ctInstruction(code: i32, operand: i32, extra: i32, site: i32) returns i32:
+    if (code == ctRead or code == ctMoveOwner) and operand >= 0 and operand < state(ctBindingsKey):
+        noteLocalRead(cell(operand, ctNameLane))
     const row = state(ctCodeKey)
     if row >= 65536:
         fail("compile-time bytecode exceeds the instruction limit")
@@ -9047,9 +9249,11 @@ def ctNamedCall(fn: i32, name: i32) returns i32:
         if ctOwnedType(param(fn, i, argTypeLane)):
             stageArguments = true
     origin = 0
+    labeled = false
     for i in (0, count):
         if i != 0:
             expect(44, "expected another compile-time call argument")
+        labeled = directArgumentLabel(fn, i, labeled)
         const typ = param(fn, i, argTypeLane)
         if not scalarComptime(typ) and not ctOwnedType(typ):
             fail("unsupported compile-time function parameter type")
@@ -9098,6 +9302,9 @@ def ctWrapping(operation: i32, hint: i32, site: i32) returns i32:
 
 def ctPrefix(hint: i32) returns i32:
     const site = position()
+    if accept(46):
+        const typ = contextualEnum(hint, site)
+        return ctVariantValue(typeBase(typ), typ, site)
     if state(regionFamilyKey) != 0:
         if current() == tkText:
             const literal = take()
@@ -10660,10 +10867,18 @@ def readQuotedStatement(quote: i32, mark: i32) returns i32:
     if eat("const"):
         readQuotedLocal(quote, readName(), false, mark, site)
         return quoteFallsThrough
-    if current() == tkName and (cell(position() + 1, kindLane) == 61 or cell(position() + 1, kindLane) == 58):
+    const op = compoundOperator(site + 1)
+    if current() == tkName and (cell(site + 1, kindLane) == 61 or cell(site + 1, kindLane) == 58 or op != 0):
         const name = readName()
         const binding = quoteBinding(name)
+        if op != 0 and binding < 0 and quoteParameter(quote, name) < 0:
+            bootFail(cell(name, startLane), "compound assignment requires an existing mutable quoted local")
         if binding < 0 and quoteParameter(quote, name) < 0:
+            if current() == 61 and checkTypoName(name):
+                candidate = nearestTypo(name, 0, state(quoteScopeKey), quoteLocalNameLane)
+                if candidate >= 0 and (cell(quoteBinding(candidate), quoteBindingMutableLane) == 0 or (quote >= 0 and quoteParameterNear(quote, name, candidate))):
+                    candidate = -1
+                noteLocalTypo(name, candidate)
             readQuotedLocal(quote, name, true, mark, site)
         else:
             if current() == 58:
@@ -10672,7 +10887,14 @@ def readQuotedStatement(quote: i32, mark: i32) returns i32:
                 bootFail(cell(name, startLane), "assignment requires a mutable quoted local")
             skip()
             const typ = cell(binding, quoteLocalTypeLane)
+            if op != 0:
+                if not isInt(typ) and not isFloat(typ):
+                    bootFail(cell(name, startLane), "compound assignment requires a numeric local")
+                noteLocalRead(cell(binding, quoteLocalNameLane))
+                ctInstructionAt(ctQuoteLocalRead, cell(binding, quoteLocalNameLane), typ, site)
             ctType(quoteExpression(quote, 1, typ), typ, site)
+            if op != 0:
+                ctInstructionAt(ctQuoteBinary, op, typ, site + 1)
             expect(tkLine, "expected end of the quoted assignment")
             ctInstructionAt(ctQuoteStatement, quoteAssign, cell(binding, quoteLocalNameLane), site)
         return quoteFallsThrough
@@ -10720,6 +10942,13 @@ def quoteParameter(quote: i32, name: i32) returns i32:
             if same(name, cell(quote * 32 + index, quoteArgNameLane)):
                 return index
     return -1
+
+def quoteParameterNear(quote: i32, name: i32, candidate: i32) returns bool:
+    for index in (0, cell(quote, quoteParamsLane)):
+        const parameter = cell(quote * 32 + index, quoteArgNameLane)
+        if not same(candidate, parameter) and nearLocalName(name, parameter):
+            return true
+    return false
 
 def readQuotedRange(quote: i32, site: i32):
     const name = readName()
@@ -10846,6 +11075,7 @@ def quotePrefix(quote: i32, hint: i32) returns i32:
     const name = readName()
     const binding = quoteBinding(name)
     if binding >= 0:
+        noteLocalRead(cell(binding, quoteLocalNameLane))
         const typ = cell(binding, quoteLocalTypeLane)
         ctInstructionAt(ctQuoteLocalRead, cell(binding, quoteLocalNameLane), typ, site)
         return typ
@@ -10868,6 +11098,7 @@ def readQuoteSplice(quote: i32, hint: i32, site: i32) returns i32:
     operandHint = hint
     if expected != 0:
         operandHint = expected
+    const operandStart = state(ctCodeKey)
     const typ = ctExpression(1, operandHint)
     expect(41, "expected end of splice")
     if quoteScalar(typ):
@@ -10884,11 +11115,16 @@ def readQuoteSplice(quote: i32, hint: i32, site: i32) returns i32:
     if not quoteScalar(expected):
         bootFail(cell(site, startLane), "a generated expression call must return a number or bool")
     expect(40, "expected quoted function call arguments after the splice")
+    known = -1
+    if state(ctCodeKey) == operandStart + 1 and cell(operandStart, ctCodeLane) == ctSmall and cell(operandStart, ctExtraLane) == tyMetaFunction:
+        known = cell(operandStart, ctOperandLane)
     count = 0
+    labeled = false
     more = current() != 41
     while more:
         if count == 32:
             fail("a quoted call takes at most 32 arguments")
+        labeled = directArgumentLabel(known, count, labeled)
         const argument = quoteExpression(quote, 1, 0)
         count = count + 1
         more = accept(44) and current() != 41
@@ -11117,6 +11353,8 @@ def ctStatement(mark: i32) returns bool:
             ctInstructionAt(ctSmall, 0, 0, site)
         else:
             typ = ctExpression(1, expected)
+        if state(regionIdentityReturnKey) != 0 and state(regionFamilyKey) != 0 and state(regionContinuationKey) > 0 and state(regionCallDepthKey) == 0 and typ != expected:
+            bootFail(cell(state(regionIdentityReturnKey) - 1, startLane), "implicit handler return must preserve the protected result type; add an explicit case return")
         ctType(typ, expected, site)
         ctRequireNoLocalEscape(typ, site)
         if state(regionFamilyKey) != 0 and expected == 0:
@@ -11137,10 +11375,18 @@ def ctStatement(mark: i32) returns bool:
         ctReadLocal(site, true, mark)
     elseif current() == tkName and cell(position() + 1, kindLane) == 58:
         ctReadLocal(site, true, mark)
-    elseif current() == tkName and cell(position() + 1, kindLane) == 61:
+    elseif current() == tkName and (cell(position() + 1, kindLane) == 61 or compoundOperator(site + 1) != 0):
         const name = readName()
         const row = ctBinding(name)
+        const op = compoundOperator(position())
         if row < 0:
+            if op != 0:
+                bootFail(cell(name, startLane), "compound assignment requires an existing mutable compile-time local")
+            if checkTypoName(name):
+                candidate = nearestTypo(name, 0, state(ctBindingsKey), ctNameLane)
+                if candidate >= 0 and cell(ctBinding(candidate), ctMutableLane) == 0:
+                    candidate = -1
+                noteLocalTypo(name, candidate)
             ctInitializeLocal(name, 0, true, site)
         else:
             if cell(row, ctMutableLane) == 0:
@@ -11150,7 +11396,14 @@ def ctStatement(mark: i32) returns bool:
             skip()
             const typ = cell(row, ctTypeLane)
             const quotation = ctQuoteAhead()
-            if quotation:
+            if op != 0:
+                if not isInt(typ) and not isFloat(typ):
+                    bootFail(cell(name, startLane), "compound assignment requires a numeric local")
+                ctInstructionAt(ctRead, row, typ, site)
+                ctType(ctExpression(1, typ), typ, site)
+                ctInstructionAt(ctBinary, op, typ, site + 1)
+                set(ctOriginKey, 0)
+            elseif quotation:
                 ctType(readQuote(), typ, site)
             else:
                 ctType(ctExpression(1, typ), typ, site)
@@ -11162,7 +11415,7 @@ def ctStatement(mark: i32) returns bool:
             if state(regionFamilyKey) == 0 and ctOwnedType(typ):
                 ctInstructionAt(ctDropOwner, row, typ, site)
             ctInstructionAt(ctStore, row, typ, site)
-            if not quotation:
+            if not quotation or op != 0:
                 expect(tkLine, "expected end of compile-time assignment")
     else:
         ctType(ctExpression(1, tyUnit), tyUnit, site)
@@ -13092,9 +13345,11 @@ def regionNamedCall(fn: i32, site: i32) returns i32:
         bootFail(cell(site, startLane), "unsupported result type for this resumable call")
     const arguments = cell(fn, fnParamsLane)
     owners = 0
+    labeled = false
     for i in (0, arguments):
         if i != 0:
             expect(44, "expected another resumable call argument")
+        labeled = directArgumentLabel(fn, i, labeled)
         const parameter = param(fn, i, argTypeLane)
         if not resumableValue(parameter):
             bootFail(cell(site, startLane), "unsupported parameter type for this resumable call")
@@ -13632,6 +13887,7 @@ def regionNative(first: i32, end: i32, typ: i32, returnEntry: i32, heap: bool, s
     return result
 
 def resumableHandler(family: i32, hint: i32, heap: bool, shallow: bool) returns i32:
+    const siteOfHandler = position()
     const start = state(ctCodeKey)
     const bindings = state(ctBindingsKey)
     const oldResult = state(ctResultKey)
@@ -13684,21 +13940,33 @@ def resumableHandler(family: i32, hint: i32, heap: bool, shallow: bool) returns 
         const binding = readName()
         expect(41, "expected end of handler case parameters")
         skipBody()
-    if cell(cases, regionCaseSiteLane) == 0:
-        fail("a handler requires a return clause")
     expect(tkDedent, "expected end of the handler")
     const after = position()
     const returnEntry = state(ctCodeKey)
-    set(posKey, cell(cases, regionCaseSiteLane) + 1)
-    const binding = readName()
-    skip()
+    const returnSite = cell(cases, regionCaseSiteLane)
+    if returnSite == 0:
+        set(regionIdentityReturnKey, siteOfHandler + 1)
     set(regionContinuationKey, -1)
     if resumableValue(hint):
         set(ctResultKey, hint)
     else:
         set(ctResultKey, 0)
-    const returned = ctBind(binding, protectedType, false)
-    const returns = ctBlock()
+    if returnSite == 0:
+        if resumableValue(hint) and hint != protectedType:
+            bootFail(cell(siteOfHandler, startLane), "implicit handler return must preserve the protected result type; add an explicit case return")
+        const returned = ctBind(-1, protectedType, false)
+        if resumableOwner(protectedType):
+            ctInstructionAt(ctMoveOwner, returned, 0, after)
+        else:
+            ctInstructionAt(ctRead, returned, protectedType, after)
+        ctInstructionAt(ctReturn, 0, protectedType, after)
+        set(ctResultKey, protectedType)
+    else:
+        set(posKey, returnSite + 1)
+        const binding = readName()
+        skip()
+        const returned = ctBind(binding, protectedType, false)
+        const returns = ctBlock()
     checkRegionCase(returnEntry, state(ctCodeKey))
     returnOwners = 0
     if resumableOwner(protectedType):
@@ -13746,6 +14014,7 @@ def resumableHandler(family: i32, hint: i32, heap: bool, shallow: bool) returns 
                 fail("cannot perform an effect with an active worker or task group")
     const result = regionNative(start, state(ctCodeKey), typ, returnEntry, heap, shallow)
     set(regionFamilyKey, 0)
+    set(regionIdentityReturnKey, 0)
     set(regionContinuationKey, 0)
     set(ctCodeKey, start)
     set(ctBindingsKey, bindings)
@@ -13868,8 +14137,6 @@ def effectHandler(hint: i32) returns i32:
             expect(41, "expected end of resume")
         expect(tkLine, "expected end of the tail-resume clause")
         expect(tkDedent, "tail-resume clauses contain one return")
-    if returnBinding < 0:
-        fail("a handler requires a return clause")
     for index in (0, operations):
         if cell(frame + index, handlerValueLane) == 0:
             fail("a handler requires a clause for every operation")
@@ -13890,14 +14157,21 @@ def effectHandler(hint: i32) returns i32:
         fail("tail handlers require a scalar protected result")
     const bindings = state(localCountKey)
     saveAt(result, localSlot(returnBinding, protectedType, false))
-    set(posKey, returnBody)
-    const previousReturn = state(handlerReturnKey)
-    set(handlerReturnKey, previousReturn + 1)
-    const transformed = expression(1, hint)
-    set(handlerReturnKey, previousReturn)
+    transformed = 0
+    if returnBinding < 0:
+        const expected = resolveType(hint)
+        if (effectScalar(expected) or expected == tyUnit) and protectedType != expected:
+            bootFail(cell(colon, startLane), "implicit handler return must preserve the protected result type; add an explicit case return")
+        transformed = loadLocal(bindings)
+    else:
+        set(posKey, returnBody)
+        const previousReturn = state(handlerReturnKey)
+        set(handlerReturnKey, previousReturn + 1)
+        transformed = expression(1, hint)
+        set(handlerReturnKey, previousReturn)
+        expect(tkLine, "expected end of the handler return expression")
     if not effectScalar(defaultType(valType(transformed))) and valType(transformed) != tyUnit:
         fail("tail handler clauses require a scalar answer")
-    expect(tkLine, "expected end of the handler return expression")
     cleanTemporaries(bindings)
     set(localCountKey, bindings)
     set(handlerDepthKey, depth)
@@ -14032,6 +14306,10 @@ def typeInfoMethod(info: i32) returns i32:
     return loadPointer(itemAddress(tyUsize, entry, integerNumber(tyUsize, 2)), tyUsize)
 
 def prefix(hint: i32) returns i32:
+    const site = position()
+    if accept(46):
+        const typ = contextualEnum(hint, site)
+        return constructVariant(typeBase(typ), typ)
     if current() == 63:
         fail("'?' is postfix; place it after a result expression")
     if accept(tkFormatStart):
@@ -14313,26 +14591,33 @@ def emptyEnum(typ: i32) returns i32:
     return slot
 
 def argumentOf(typ: i32) returns i32:
+    if callLabel():
+        fail("argument labels require a direct call with declared parameter names")
     const value = expression(1, typ)
     if typ != 0:
         requireType(value, typ)
     transfer(value)
     return value
 
-def newOnHeap() returns unit:
+def newOnHeap(supported: bool) returns bool:
     if state(constantKey) != 0 or not eat("new"):
         fail("expected new() in a function")
     expect(40, "expected resource constructor arguments")
+    const labeled = intrinsicLabel(supported, "allocator", false)
     if not eat("heap"):
         fail("resource construction requires the heap allocator")
     expect(44, "expected resource constructor input")
+    return labeled
 
 def newPool() returns i32:
-    newOnHeap()
+    const allocatorLabel = newOnHeap(true)
+    const workerLabel = intrinsicLabel(true, "workerCount", allocatorLabel)
     const workers = argumentOf(tyUsize)
     expect(44, "expected job capacity")
+    const capacityLabel = intrinsicLabel(true, "jobCapacity", workerLabel)
     const capacity = argumentOf(tyUsize)
     expect(44, "expected argument storage size")
+    const bytesLabel = intrinsicLabel(true, "jobBytes", capacityLabel)
     const bytes = argumentOf(tyUsize)
     expect(41, "expected end of pool arguments")
     recordEffect(effThreads + effHeap)
@@ -14348,7 +14633,7 @@ def newPool() returns i32:
     return poolValue
 
 def newMutex(hint: i32) returns i32:
-    newOnHeap()
+    const labeled = newOnHeap(false)
     expected = 0
     if isMutex(hint):
         expected = hint - mutexBase
@@ -15165,11 +15450,12 @@ def pattern(typ: i32, slot: i32, bind: bool, source: i32, loan: i32) returns i32
     return variant
 
 def readPatternVariant(typ: i32) returns i32:
-    const name = qualifiedName(readName())
-    const builtin = builtinName(typ, name)
-    if not builtin and typeInModule(state(lookupModuleKey), name) != typeBase(typ):
-        fail("pattern must name the matched enum")
-    expect(46, "expected enum variant in pattern")
+    if not accept(46):
+        const name = qualifiedName(readName())
+        const builtin = builtinName(typ, name)
+        if not builtin and typeInModule(state(lookupModuleKey), name) != typeBase(typ):
+            fail("pattern must name the matched enum")
+        expect(46, "expected enum variant in pattern")
     const variant = variantNumber(typ, readName())
     if variant < 0:
         fail("unknown variant in enum pattern")
@@ -15687,16 +15973,30 @@ def initializeLocal(name: i32, hint: i32, writable: bool):
 def assignment() returns unit:
     const name = readName()
     const row = lookupLocal(name)
+    const op = compoundOperator(position())
     if row < 0:
+        if op != 0:
+            bootFail(cell(name, startLane), "compound assignment requires an existing mutable local")
+        if checkTypoName(name):
+            candidate = nearestTypo(name, 0, state(localCountKey), varNameLane)
+            if candidate >= 0 and cell(lookupLocal(candidate), varMutableLane) == 0:
+                candidate = -1
+            noteLocalTypo(name, candidate)
         initializeLocal(name, 0, true)
         return
     if cell(row, varMutableLane) == 0:
         fail("a mutable local is required for assignment")
     requireUnlocked(row)
-    expect(61, "expected assignment")
+    skip()
     const typ = cell(row, varTypeLane)
     const site = position()
-    const value = expression(1, typ)
+    value = 0
+    if op == 0:
+        value = expression(1, typ)
+    else:
+        const left = loadLocal(row)
+        const right = expression(1, typ)
+        value = arithmetic(op, left, right, false)
     requireType(value, typ)
     if cell(cell(row, varNameLane), globalLocalNameLane) != 0:
         requireGlobalView(value, site)
@@ -16050,7 +16350,7 @@ def statement() returns unit:
         declareLocal(true)
     elseif current() == tkName and cell(position() + 1, kindLane) == 58:
         declareLocal(true)
-    elseif current() == tkName and cell(position() + 1, kindLane) == 61:
+    elseif current() == tkName and (cell(position() + 1, kindLane) == 61 or compoundOperator(position() + 1) != 0):
         assignment()
     elseif current() == tkName and cell(position() + 1, kindLane) == 91 and indexedAssignment():
         storeElement()
@@ -16059,6 +16359,8 @@ def statement() returns unit:
     else:
         const site = position()
         const value = expression(1, 0)
+        if compoundOperator(position()) != 0:
+            fail("compound assignment requires a named mutable local")
         if isResult(valType(value)):
             expect(tkLine, "expected end of statement")
             unusedResult(site)
@@ -17006,5 +17308,6 @@ export def bootstrapCompile() returns i32:
         fn = fn + 1
     for index in (0, state(effectAdaptersKey)):
         emitEffectAdapter(index)
+    warnLocalTypos()
     return 0
 

@@ -139,6 +139,27 @@ foreach ($optimization in 0, 2) {
         $null = Invoke-Checked $compilerPath @('build', $source, '--opt', "$optimization", '-o', $executable)
         Assert-Trap $executable @()
     }
+    $compound = [ordered]@{
+        add = @{ Initial = '2147483647i32'; Operator = '+'; Operand = '1' }
+        subtract = @{ Initial = '-2147483648i32'; Operator = '-'; Operand = '1' }
+        multiply = @{ Initial = '4294967295u32'; Operator = '*'; Operand = '2' }
+    }
+    foreach ($name in $compound.Keys) {
+        $case = $compound[$name]
+        foreach ($spelling in 'explicit', 'compound') {
+            $source = Join-Path $build "$name-$spelling.dahl"
+            $executable = Join-Path $build "$name-$spelling-O$optimization.exe"
+            $assignment = if ($spelling -eq 'explicit') {
+                "value = value $($case.Operator) $($case.Operand)"
+            } else {
+                "value $($case.Operator)= $($case.Operand)"
+            }
+            "def main():`n    value = $($case.Initial)`n    $assignment`n    print(value)" | Set-Content -LiteralPath $source -Encoding ascii
+            $null = Invoke-Checked $compilerPath @('build', $source, '--opt', "$optimization", '-o', $executable)
+            Assert-Trap $executable @()
+        }
+    }
+    Write-Output "Verified equivalent explicit and compound overflow traps at -O$optimization"
     $propagationTrap = Join-Path $build "result-trap-O$optimization.exe"
     $null = Invoke-Checked $compilerPath @('build', (Join-Path $PSScriptRoot 'result-trap.dahl'), '--opt', "$optimization", '-o', $propagationTrap)
     Assert-Trap $propagationTrap @()
