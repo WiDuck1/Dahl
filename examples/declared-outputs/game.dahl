@@ -1,6 +1,0 @@
-comptime build:
-    build.output("llvm", "game.ll")
-    build.workspace("preview", "preview", 0)
-
-def main():
-    print("Game ready")

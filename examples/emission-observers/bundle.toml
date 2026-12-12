@@ -1,7 +1,0 @@
-[bundle]
-name = "emissionObservers"
-version = "0.1.0"
-
-[executables]
-game = "game.dahl"
-report = "report.dahl"

@@ -1,6 +1,0 @@
-comptime build:
-    build.output("optimized-llvm", "preview.ll")
-    build.workspace("report", "report")
-
-def main():
-    print("Preview ready")

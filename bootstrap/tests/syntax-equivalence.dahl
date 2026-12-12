@@ -4,9 +4,6 @@ export record Counter:
 export enum checkError:
     case empty
 
-effect Dice:
-    op roll() returns i32
-
 export pure def total(values: slice<u32>) returns u32:
     score = 0u32
     for value in values:
@@ -21,7 +18,7 @@ export def shiftOnce(start: u32) returns u32 uses mutation:
     shift(borrow mut counter, amount = 3)
     return counter.value
 
-export def setFirst(buffer: mut slice<u32> @ write) uses mutation:
+export def setFirst(buffer: mut slice<u32>) uses mutation:
     buffer[0] = 7
 
 pure def checked(value: u32) returns result<u32, checkError>:
@@ -36,7 +33,7 @@ export pure def doubled(value: u32) returns result<u32, checkError>:
         case .err(error):
             return .err(error)
 
-def apply<effects E>(value: i32, callback: def(i32) returns i32 uses E) returns i32 uses E:
+def apply(value: i32, callback: def(i32) returns i32) returns i32:
     return callback(value)
 
 pure def first(value: i32) returns i32:
@@ -44,16 +41,3 @@ pure def first(value: i32) returns i32:
 
 export pure def combined(value: i32) returns i32:
     return apply(value = value, callback = first)
-
-def attack(base: i32) returns i32 uses Dice:
-    return wrappingAdd(base, perform Dice.roll())
-
-export pure def fixed(value: i32) returns i32:
-    return handle local Dice in attack(value):
-        case roll(rest):
-            return resume(move rest, 4)
-
-export pure def fixedFramed(value: i32) returns i32:
-    return handle shallow local Dice in attack(value):
-        case roll(rest):
-            return resume(move rest, 4)

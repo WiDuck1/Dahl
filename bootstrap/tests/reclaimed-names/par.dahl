@@ -1,0 +1,2 @@
+export pure def bump(value: i32) returns i32:
+    return wrappingAdd(value, 1)

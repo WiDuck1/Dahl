@@ -1,5 +1,0 @@
-export pure def answer() returns i32:
-    return 42
-
-comptime build:
-    meta.require(false, "an imported module's build program must remain dormant")

@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.65**
+**Draft specification 0.66**
 
 ## 1. Purpose and scope
 
@@ -15,7 +15,7 @@ def healthAfterHit(health: u32, damage: u32) returns u32:
     return health - damage
 ```
 
-The current native compiler targets Windows x64. This draft covers local bundles, compile-time evaluation and reflection, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry and a concrete foreign-function interface are future design topics.
+The current native compiler targets Windows x64. This draft covers local bundles, fixed and inferred effects, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry and a concrete foreign-function interface are future design topics.
 
 ## 2. Source syntax and evaluation
 
@@ -25,7 +25,7 @@ The current native compiler targets Windows x64. This draft covers local bundles
 - `name = value` introduces a mutable local when no local binding of that name is visible. The compiler infers its type and scopes it to the current block. The initializer is checked before the binding becomes visible.
 - If a local binding is visible, `name = value` assigns to the nearest one. It must be mutable, and the new value must have its type. This also reinitializes a mutable binding after a move. Assignment never writes a module declaration.
 - The compiler can warn when a bare assignment creates an unread local whose name is one edit from a single visible mutable local. Further assignments alone leave a local unread. A read in a nested scope counts toward the binding it resolves to. Names beginning with an underscore are exempt. The warning leaves the program and its exit status intact.
-- `name += value`, `name -= value`, and `name *= value` update an existing mutable numeric local. The compiler reads the local first, evaluates the entire right-hand side once, applies the corresponding arithmetic operator, and stores the result. For example, `total += a + b` behaves as `total = total + (a + b)`. Ordinary traps, type checks, evaluation order, and cleanup apply. Compound assignments target named locals in functions and in compile-time, quoted, and resumable handler code where the explicit read, operator, and assignment are available.
+- `name += value`, `name -= value`, and `name *= value` update an existing mutable numeric local. The compiler reads the local first, evaluates the entire right-hand side once, applies the corresponding arithmetic operator, and stores the result. For example, `total += a + b` behaves as `total = total + (a + b)`. Ordinary traps, type checks, evaluation order, and cleanup apply.
 - `const name = value` introduces an immutable local. Its initializer can run at runtime, and the declaration may shadow an outer binding. The compiler rejects a second declaration of the same name in the same block. Use a different name to introduce a separate mutable local in a nested block. Both declarations require an initializer and accept a type annotation, as in `const limit: i32 = 10` or `speed: f32 = 4.0`. A typed mutable declaration requires a fresh name.
 - In a named function header, each parameter can be written as `name` or `name: valueType`. Add `returns valueType` to specify the result explicitly. The compiler infers omitted types under the rules in §4. Omit `uses` to infer effects, list the allowed effects with `uses`, or write `pure def` to require an empty effect set (§6). Use `async def` for an async function (§8). `return value` returns explicitly. A bare `return` requires a `unit` result. Falling through the function body is allowed for `unit` functions and the executable entry point (§3). An expression of type `unit` can be a statement on its own.
 - `if condition:` runs its body when the condition is true. Optional `elseif condition:` and `else:` headers align with the `if`, and only the first matching body runs. `while condition:` checks the condition before each iteration. Both constructs require a `bool` condition. `break` exits the innermost loop and `continue` starts its next iteration. `scope:` creates a nested lexical scope.
@@ -44,9 +44,9 @@ def main():
     print(add(start = 10, bonus = 3))
 ```
 
-The compiler resolves labels before checking each argument's type. Labels leave argument evaluation left to right, using the same effects, ownership transfers, and native calling convention as the positional form. Direct compile-time and resumable calls support labels where the existing call supports them. A quoted call can use labels when its target is a directly reflected function. A spliced callable selected by an evaluated expression uses positional arguments.
+The compiler resolves labels before checking each argument's type. Labels leave argument evaluation left to right, using the same effects, ownership transfers, and native calling convention as the positional form.
 
-The supported intrinsic labels are `allocator, workerCount, jobCapacity, jobBytes` for `pool.new`, `pool, input, output, kernel, grain` for `par.mapIntoOn`, and `pool, input, output, predicate, grain, mask, counts` for `par.filterIntoOn`. `print` uses positional values.
+The intrinsic `pool.new` accepts the labels `allocator, workerCount, jobCapacity, jobBytes`. `print` uses positional values.
 
 ### Comments
 
@@ -243,7 +243,6 @@ Libraries expose resolved function types and effective effect sets through their
 | `ref itemType`, `ref mut itemType` | A shared read-only reference or an exclusive mutable reference. |
 | `slice<itemType>`, `mut slice<itemType>` | Shared and exclusive views of a contiguous sequence with a runtime length. |
 | `text`, `string` | An immutable UTF-8 view and a move-only owner of UTF-8 data, respectively. |
-| `typeInfo` | A copyable handle to an immutable runtime type descriptor. |
 | `option<itemType>`, `result<itemType, errorType>` | Built-in tagged unions with `option.some(itemType)` and `option.none`, or `result.ok(itemType)` and `result.err(errorType)`. |
 | `def(itemType) returns outputType uses io` | A callable type. Calling it may perform any stated effect. |
 | `mutex<itemType>` | A move-only owner of data accessed through a lock. |
@@ -437,7 +436,7 @@ A `copy` value can be copied implicitly. Scalars, shared references, shared slic
 
 Normal exits, including early returns and loop exits, destroy remaining owned locals in reverse declaration order. Reassignment evaluates the new value first, destroys any previous live value, then stores the replacement. Tuple destruction drops owned elements in reverse position order. Array destruction drops elements in reverse index order before releasing its storage. A trap on any thread terminates the program. Cleanup during a trap is unspecified. §8 defines how scopes wait for concurrent work before borrowed storage can be reclaimed.
 
-`mut` acts as a modifier in `ref mut T`, `borrow mut place`, and `mut slice<T>`. The spellings `ref mutable T`, `borrow mutable place`, and `mutableSlice<T>` denote the same types and operations. A name such as `mut` remains an identifier in an ordinary declaration or a complete operand such as `borrow mut`. View modes such as `@ write` apply to both slice spellings.
+`mut` acts as a modifier in `ref mut T`, `borrow mut place`, and `mut slice<T>`. The spellings `ref mutable T`, `borrow mutable place`, and `mutableSlice<T>` denote the same types and operations. A name such as `mut` remains an identifier in an ordinary declaration or a complete operand such as `borrow mut`.
 
 ## 6. Effects
 
@@ -466,7 +465,7 @@ A function's **effective effect set** determines what a caller must account for.
 
 After resolving types, the compiler collects effects from operations, calls, and implicit cleanup on possible control-flow paths. A call contributes the callee's effective set. A call through a callable value contributes the set in its type. Cleanup contributes the effects of destroying the values that may still be live. Reading through a shared borrow is effect-free. An `io` operation also has `heap` if it may allocate or free heap storage, or if its allocation behavior is unknown.
 
-For an unannotated effect set, the compiler takes the union of those requirements. For recursive calls, it starts unannotated sets empty and propagates effects until no set grows. Explicit `uses` lists and `pure` bounds stay fixed. The compiler checks that a restricted function's body stays within its bound. Inference does not require effect annotations on recursive functions. The separate rules for inferring recursive function types still apply (§4).
+For an unannotated effect set, the compiler takes the union of those requirements. For recursive calls, it starts unannotated sets empty and propagates effects until no set grows. Explicit `uses` lists name built-in effects separated by commas. These lists and `pure` bounds stay fixed. The compiler checks that a restricted function's body stays within its bound. Inference does not require effect annotations on recursive functions. The separate rules for inferring recursive function types still apply (§4).
 
 When passing a callable to an operation expecting a callable type, its effective effects must fit within the expected set. The restrictions on async bodies, pool workers, and lock blocks apply to inferred effects as well as explicit ones. The compiler reports where a forbidden effect originates or enters through a call. Effect inference finishes at compile time and adds no runtime tracking or dispatch.
 
@@ -823,446 +822,15 @@ To migrate a 0.30 installation, verify and extract the new portable ZIP to a sep
 | Return early before collecting a worker or task result | The group waits, and unused results are destroyed exactly once. |
 | Run `combinedValue` on a test event loop | Both timers can be pending together, and the function returns `30`. |
 
-## 11. Advanced language features in the 0.65 draft
+## 11. Updating code written for Draft 0.65
 
-The following features are implemented within the scope described in this section.
+Use fixed built-in effect lists. For example, change `uses {io, blocking}` to `uses io, blocking`. Put the corresponding bound on any effectful callable parameter. Replace handler requests with explicit inputs, service calls, or a state machine. Continue to use `result` and `?` for recoverable errors.
 
-| Feature | Design influence | Dahl support |
-| --- | --- | --- |
-| [Effect polymorphism](#effect-rows) | Koka | Generic effect rows carry callback effects to the caller. |
-| [Effect handlers](#effect-handlers-and-one-shot-continuations) | OCaml | Deep and shallow handlers interpret user-defined operations with one-shot continuations. |
-| [Compile-time reflection](#compile-time-execution-generation-and-metadata) | JAI | Compile-time code inspects types and target layouts, generates typed declarations, and validates builds. |
-| [Modes](#mode-annotations) | OxCaml | Static contracts refine lifetimes, access, and callable usage. |
-| [Data-parallel operations](#bulk-slice-operations) | Futhark | Bulk slice operations support fusion, SIMD where valid, and execution on persistent worker pools. |
+Declare accessors, descriptors, and stable schema IDs in ordinary Dahl. An asset tool can generate ordinary source before compilation. Use typed arguments or literal-backed module constants for values formerly supplied as const-generic arguments. Select each named executable or library target in its own compiler invocation.
 
-### Effect rows
+Use normal ownership, references, and slices in public signatures. A mutable slice permits both reading and writing. A returned view still follows the lifetime of its source. Make one-shot protocols explicit with an owned state value where needed.
 
-An explicitly declared `effects E` parameter can appear after type parameters in a function's generic list. A braced `uses` row accepts built-in labels, visible effect families, and row tails such as `..E`. Aliases of the same family share one canonical identity. The union is unordered and idempotent. `uses {}` is empty. An unbraced `uses io, blocking` retains its existing meaning. A function with effect parameters declares its bound explicitly.
-
-`uses E` abbreviates `uses {..E}` in a function declaration or callable type when `E` unambiguously names the sole row term. A visible nominal effect with the same name retains its unbraced meaning where nominal labels are accepted. Write `uses {..E}` to select the binder and `uses {E}` to select the family. Mixed rows and unions use braces.
-
-```dahl
-def apply<T: copy, U: copy, effects E>(
-    value: T, transform: def(T) returns U uses E
-) returns U uses E:
-    return transform(value)
-```
-
-The compiler infers a row from the effects of a callback passed to the function. Callback types that share a parameter contribute to the same row. The bound of a call with an effect-free callback can be empty. A callback whose effects exceed an expected closed row is rejected. For a callback row with multiple unresolved tails, specify the effect arguments explicitly, as in `apply<i32, i32, effects {}>(21, twice)`. `where E within {io}` adds a closed upper bound. `where E excludes {blocking}` removes a set of permitted labels. Both bounds also accept visible effect families. Join constraints using `and`. Instantiation and effect checking add no runtime row representation.
-
-A callback can carry a user-defined family whose operations use the argument-free tail-resume path. Generic instantiations forward the same hidden scalar arguments that a named call uses. A statically named function can widen to a callable row with additional tail families through a native adapter. A callable value whose target is already unknown retains its concrete set of user families. Payload operations and resumptions that require a continuation frame use named protected calls in this draft.
-
-### Effect handlers and one-shot continuations
-
-An effect family contains one to eight operations. Operations accept at most eight typed payloads. The supported payload and result types are integers, `f32`, `f64`, Boolean, unit, program-lifetime `text`, owned `string`, and owned `array<T>` over supported copyable elements. Synchronous functions can declare multiple families alongside built-in effects. Effects follow ordinary module visibility and imports. A function's visibility cannot exceed that of an effect in its signature. A `perform` or call forwarding a family requires a matching enclosing handler or declaration. Entry points and worker entry functions must discharge user-defined effects before returning. The compiler accepts at most 16 families in one build.
-
-```dahl
-effect Reader:
-    op ask(channel: i32) returns i32
-
-def readNumber(channel: i32) returns i32 uses Reader:
-    return perform Reader.ask(channel)
-
-pure def fixed() returns i32:
-    return handle local Reader in readNumber(2):
-        case return(value):
-            return value + 3
-        case ask(channel, rest):
-            const value = resume(move rest, 20 + channel)
-            return value * 2
-```
-
-The example returns `50`. Write one clause per operation. Operation clauses bind the payload values in declaration order, then bind the continuation. Every reachable case exit must return the handler's answer type. An explicit `case return(value):` can transform the protected result or change its type. With that clause omitted, normal completion returns the protected value directly, transferring ownership when needed. The operation clauses must then produce the same answer type. Deep and shallow handlers retain their resume and cancellation behavior.
-
-`resume(move rest, value)` consumes the continuation and continues the protected computation at the original request. For a unit operation, `resume(move rest)` supplies unit. A deep handler reinstalls itself for later requests. A deep `resume` expression yields the answer produced by the resumed computation and its selected clauses. `handle shallow local` and `handle shallow heap` instead yield the raw protected result after resumption. Their normal-return clause runs when the protected computation finishes without a request. If there are several statically visible request sites, a matching enclosing tail handler or declared tail effect supplies requests made after shallow resumption.
-
-`cancel(move rest)` consumes the continuation and yields unit. Returning before consuming it cancels it implicitly. The checker rejects use after consumption, including consumption in a branch that can reach a second use. A clause can consume its continuation in either of two mutually exclusive branches.
-
-The resumable path supports scalar captures by value, scalar clause bodies, and concrete scalar calls in the protected expression. It accepts `if`, locals, and scalar arithmetic in those calls. A deep `handle heap` also accepts `while` and recursive calls, including mutual recursion. Its dispatcher grows heap storage for protected calls and waiting cases when needed. Recursive suspension and resumption use that storage instead of nesting native calls. Local and shallow handlers require an acyclic, bounded protected call graph.
-
-Floating-point values can cross a suspension as captures, operation arguments, resume values, and answers. The continuation stores the original bits. Operations in the handler use the same floating-point arithmetic and comparisons as ordinary Dahl code, including signed zero and unordered NaN comparisons.
-
-Clauses run outside the matched handler. A clause can perform an argument-free scalar operation supplied by an outer tail handler or declared tail effect. Active borrows, bulk plans, arena frames, locks, and unfinished worker and task groups prevent suspension.
-
-Heap handlers accept owned strings and supported owned arrays as immutable locals, operation payloads, resume arguments, and answers. Use `move` to transfer a bound owner. A case owns the payload it receives. A named protected function may take owned values in its first eight argument positions and return an owned result. The normal-return clause can consume the owned result of the protected expression. Explicit and implicit cancellation drop live owners in suspended protected frames from innermost to outermost. Normally leaving a scope or case drops its remaining owners. A concrete synchronous helper with an effect bound of at most `heap` can create or consume owners. The runtime boxes a small pointer-and-length descriptor when ownership first enters the handler, transfers the descriptor between activations, and unboxes any final answer. The backing buffer stays in place.
-
-Both local and heap frames can pass program-lifetime `text` through payloads, resume arguments, and results. Use a string literal, an existing text value from the same region, or a named protected call that produces supported text inside the region. A case can read this text through a synchronous helper. Text borrowed from a `string` owner cannot cross suspension. Literal-backed text uses an immutable descriptor table and requires no allocation in a local handler. General borrowed payloads, other move-only types, general nested resumable delegation, and cleanup through `?` in handler cases remain outside this draft.
-
-The compiler emits native LLVM blocks and explicit saved program counters. `handle local` reserves bounded stack storage without heap allocation. `handle heap` accounts for `heap` and releases its frame after producing an answer. Deep, argument-free handlers with scalar literal or compile-time tail resumptions retain the existing ordinary-call lowering. This path passes scalar substitutions and allocates no continuation frame.
-
-### Compile-time execution, generation, and metadata
-
-`comptime(expression)` evaluates a typed expression in the compiler and can embed integers, `f32`, `f64`, `bool`, `unit`, literal-backed `text` and `slice<u8>`, and tuples, records, or enums composed of supported values. Fully annotated compile-time and ordinary synchronous functions may be evaluated with supported types. The evaluator supports calls and recursion, lexical locals and assignment, `if`, `while`, `for`, and checked and wrapping integer arithmetic. Logical operators short-circuit. A `comptime def` is unavailable as runtime code. Evaluated calls can allocate and mutate only evaluator-owned storage. An explicit effect bound must allow `heap` for allocation and owner cleanup, including work performed by callees. Host I/O, scheduling, threads, and foreign calls are unavailable. Exceeding the 100,000-step or 64-frame budget produces a compile error. Integer overflow and integer division by zero during evaluation also produce compile errors.
-
-Tuple, record, and enum constructors evaluate their operands in source order. Tuples support positional projection and destructuring with `const (first, second) = value` or `(first, second) = value`. Record fields follow ordinary visibility rules. A record literal must initialize each field once. A generic record or enum constructor uses a concrete type supplied by context. Compile-time enums require copyable payloads supported by the evaluator, with the exception of a `result` that owns an evaluator array or string in its success case. Copyable aggregates can pass through evaluator calls. Aggregates containing only runtime-representable values can be embedded with their ordinary native layout. Evaluation supports up to 64 levels of nested data and shares the 65,536-entry allocation limit for values and generated declarations.
-
-`match` evaluates its enum operand once. Each arm exposes its payload bindings in that arm's block. A match must cover all cases or end with an `else` arm. A case may appear only once. `option<T>` and `result<T, E>` follow the same rules as user-defined enums. Inside a result-returning compile-time function, postfix `?` evaluates a result operand once. It yields the success payload or returns the original error from that function. The operand and function must have the same error type. Their success types may differ.
-
-Floating-point literals and operators use the result width inferred by the usual numeric rules. The evaluator supports `+`, unary and binary `-`, `*`, `/`, `==`, `!=`, `<`, `<=`, `>`, and `>=` for both widths. Literals round to nearest with ties to even, and a literal that overflows its type is a compile error. Each arithmetic operation rounds at its own width and follows IEEE 754 behavior for signed zero, subnormals, infinities, and NaNs. Compile-time floating-point division can produce infinities or NaNs. Embedding a floating-point result preserves the resulting bits. Runtime code needs no evaluator to use these values.
-
-`for index in (start, stop, step):` evaluates the bounds and step once, from left to right, and binds an immutable integer for the block. As at runtime, the stop is exclusive, the omitted step is one, and signed negative steps count down. A zero step is a compile error, even if the range is empty. Advancing past the integer type's limit ends the range. In compile-time `for` and `while` loops, `break` exits the innermost loop and `continue` starts its next iteration.
-
-`array.tryFilled(heap, length, value)` evaluates `length` and `value` once and creates an evaluator-owned array of copyable elements without borrowed storage. Allocation size overflow returns `result.err(allocError)`. The evaluator supports `.len()`, checked `array[index]`, and element writes through a mutable named array. As at runtime, element assignment evaluates the right-hand value before the index. `for item in items:` reads a named array in increasing index order and binds a copy of each element. The iteration borrows the array, so its body cannot move, replace, or write it. A named array or its owning result requires `move` when transferred to another binding, passed by value, returned from an evaluator function, or matched. Taking a `result.ok` arm or using `?` on an owned result transfers its success payload. A bounds error or use of a moved value on an executed path fails compilation.
-
-Each evaluation has a fresh 32,768-word arena shared by arrays, strings, derived views, and owning results. Scope exit, reassignment, loop control, and early returns end ownership of the relevant live values. Arena space counts against the evaluation until it finishes. Exceeding the arena limit produces a compile error. An array, string, or owning result may be returned to another evaluator function. At a `comptime(...)` boundary, return a copyable, reifiable value. The compiled program contains that value directly.
-
-Compile-time text uses the runtime UTF-8 literal and escape rules. `==` and `!=` compare bytes without normalization, and a named string operand can be borrowed for comparison. `byteLen()`, `scalarLen()`, `bytes()`, and `sliceBytes(first, stop)` follow the runtime rules, including UTF-8 boundary checks on both slicing offsets. A byte view supports `len()` and checked `usize` indexing. A byte index out of range fails compilation. A literal-backed text slice and its byte view can cross the phase boundary using a pointer into the original read-only literal with an offset and length. Decoded literals share a 65,536-byte budget for the compilation. Operations that scan or copy text count the bytes against the evaluation step budget.
-
-`string.tryCopy`, `string.tryConcat`, and `string.tryFromUtf8` create evaluator-owned strings. `tryFromUtf8` accepts byte views, including `asSlice()` on a named `array<u8>`, and reports malformed sequences as `textError.invalidUtf8` before allocating the string. Use `move` to transfer a named string. The text operations can borrow a named owner directly or through `asText()`. Non-byte array views and general references into evaluator storage remain outside this draft.
-
-Formatted literals `f"..."` also create evaluator-owned strings. They use the same escapes, field syntax, numeric formatting, and `.Nf` rounding as native formatted literals. An untyped leading numeric literal in a fixed-format field defaults to `f64`. Use a typed `f32` operand to format a binary32 value. Fields evaluate once from left to right, and each field's bytes are appended before the next field evaluates. A named string can be borrowed for a field. A `?` failure returns from the enclosing function before evaluating any later field. Interpolation and temporary owner cleanup require `heap`. Construction counts the bytes it appends and copies against the evaluation step budget, and its intermediate and final storage count against the evaluator arena. Excessive precision or output that exhausts these budgets produces a compile error. The ordinary phase-boundary rules apply to the resulting string and any borrowed view of it.
-
-A named compile-time view keeps its owner borrowed through the end of its block. Arguments borrow through the call, and a derived result keeps the same origin. The compiler rejects moving or replacing an owner with a live view and writing to a byte array with a live view. It also rejects return of a view into an owned local, including through a tuple, record, enum, or `?` propagation. A borrowed return may instead refer to a literal or derive from the function's sole borrowed input. Views into evaluator storage cannot be embedded in native code or generated constants.
-
-At module level, `comptime(expression)` must yield `unit`. `meta.require(condition, "message")` checks a compile-time assertion. In runtime function bodies, `comptime if condition:` selects an indented body before type checking it. An optional `else:` supplies the other body. The discarded block is skipped. Generic functions may declare explicitly supplied integer or Boolean parameters such as `const Limit: u32`. Place type parameters first, then constant parameters, then effect parameters. A const-generic function has a complete value signature. Its body is checked at specialization, and each const argument is a scalar literal or a compatible compile-time expression.
-
-`meta.sizeOf<T>()` and `meta.alignOf<T>()` report the Windows x64 target layout. `meta.fieldCount<T>()` counts visible record fields or tuple elements, and `meta.caseCount<T>()` counts enum cases. `meta.type<T>()` returns an opaque `meta.Type` handle. Use `==` and `!=` to compare canonical type identities. `meta.typeOf(expression)` checks the type of an expression whose value could be embedded in runtime code, without running the expression.
-
-On a type handle, `fields().typeAt(index)` returns the type of a visible field in declaration order. `cases().arityAt(index)` returns a case's payload count, and `cases().payloadAt(caseIndex, payloadIndex)` returns a payload type. `elements().typeAt(index)` queries tuples. `arguments().typeAt(index)` queries instantiated nominal type arguments. These collections have `len()`, use zero-based indices of type `usize`, and diagnose out-of-range access during compilation. Their handles stay in the evaluator.
-
-`fields().offsetAt(index)` and `elements().offsetAt(index)` return a visible record field or tuple element's byte offset for the target layout. Record indices count visible fields. Offsets include the space occupied by intervening fields and padding.
-
-```dahl
-comptime def actorFields(info: meta.Type) returns meta.Declarations:
-    return meta.code.constant("ActorFieldCount", info.fields().len())
-
-@derive(actorFields)
-record Actor:
-    id: u32
-    active: bool
-
-emit meta.code.constant("ActorBytes", meta.type<Actor>().size())
-```
-
-Derives on concrete records and enums run in declaration order, then module-level compile-time actions run in source order. `meta.code.constant` makes one module-local typed constant from a literal identifier and a supported scalar or literal-backed `text`. `meta.code.getter(name, type, index)` makes one module-local pure function over a shared reference to a concrete record. The zero-based index selects a visible numeric or Boolean field, and that field determines the function's result type. `emit` or a derive inserts the typed declaration subject to ordinary name-collision rules.
-
-`meta.code.concat(first, second)` combines two immutable `meta.Declarations` batches and inserts their declarations left to right. `meta.code.exported(batch)` requests public visibility for each declaration in a batch. An exported generated getter requires an exported nongeneric record defined in the emitting module. Module imports can refer to generated exports when their declarations are available in the required phase. Declaration batches can nest up to 64 levels and share the existing generated-declaration quota.
-
-### Typed scalar function quotations
-
-```dahl
-comptime def makeAdder(offset: i32) returns meta.Declarations:
-    return quote def addOffset(value: i32) returns i32:
-        return wrappingAdd(value, splice(offset))
-
-emit makeAdder(14)
-```
-
-`return quote def` in a compile-time function constructs an immutable declaration. Quoted parameters and results have explicit types. Results are numeric or Boolean. Parameters also accept shared references to nongeneric records. A body may contain local bindings, assignment, `if` with optional `elseif` and `else` blocks, `while`, integer `for` ranges, `break`, `continue`, `return`, `pass`, and statement splices. The body must return the declared type on every path that exits the function. Written blocks permit up to 64 statements and nest up to 32 levels. `const name = value` creates an immutable binding. A bare `name = value` assigns to a visible mutable binding or declares a mutable local when no binding exists. Parameters and range indices are immutable. An assignment preserves the binding's exact type. A `const` declaration can shadow an outer binding. Each initializer evaluates when its block executes.
-
-Quoted expressions support parameters, locals, scalar literals, arithmetic, comparisons, unary minus, `not`, and short-circuit Boolean operators. `splice(expression)` in an expression evaluates its operand in the generator's compile-time scope and inserts the resulting numeric or Boolean value. Generated locals and parameters have no effect on lookup inside `splice`.
-
-The compiler checks the generated expression's operand and result types. Runtime evaluation preserves checked arithmetic and short-circuit order. Emitting the quotation installs a pure runtime function in the receiving module under the ordinary visibility and collision rules. Quoted declarations can use `meta.code.concat` and `meta.code.exported` like other generated declarations.
-
-`meta.code.literal(value)` creates an immutable `meta.Expression` for a number or Boolean. `meta.code.wrappingAdd`, `wrappingSub`, `wrappingMul`, and `equal` combine two expression handles and check their types when the builder runs. Use `splice<T>(node)` to insert an expression handle under an explicit numeric, Boolean, or supported shared reference type. Use `splice<T>(functionHandle)(arguments...)` in a quotation, or `meta.code.call(functionHandle, nodes...)` in a builder, to generate a direct call to a resolved concrete synchronous function with an explicit pure bound. Argument and result types must match exactly. A handle introduced through `meta.function<name>()` uses the ordinary visibility rules at its lookup site.
-
-`quote:` followed by an indented block produces immutable `meta.Statements`. It may be returned, used as a compile-time local initializer, or assigned to a mutable compile-time local. A statement `splice(fragment)` inserts that fragment in a quotation. Names bind within the fragment, and locals introduced by a splice remain scoped to that fragment. Each insertion creates its own bindings, including repeated or nested insertions of the same template. Use `meta.code.parameter(index, meta.type<T>())` to make an expression handle for a zero-based parameter of the receiving function. The compiler checks its index and type against that function when expanding the quotation. Direct names from the receiving function are unavailable inside a fragment.
-
-```dahl
-comptime def makeTotal() returns meta.Declarations:
-    return quote def total(stop: i32) returns i32:
-        sum = 0
-        for index in (0, stop):
-            if index == 2:
-                continue
-            sum = sum + index
-        return sum
-
-emit makeTotal()
-```
-
-`while` reevaluates a Boolean condition on each iteration. An integer `for` range evaluates the start, exclusive stop, and optional step once in that order. The operands must have the same integer type. The default step is `1`. A negative signed step descends, a zero step traps before executing the body, and stepping past the integer limit ends the loop. The induction binding is visible only in the body. `break` and `continue` apply to the nearest enclosing loop, including when spliced from another fragment. A `while true` with no `break` targeting it has no fallthrough path. Local scalar writes add no effect to the generated function. The generated loops and locals lower directly to native control flow and scalar storage.
-
-| Statement builder | Generated code |
-| --- | --- |
-| `meta.code.empty()` | An empty fragment |
-| `meta.code.sequence(first, second)` | The two fragments in order |
-| `meta.code.branch(condition, yes, no)` | An `if` statement with a Boolean expression handle and two fragments |
-| `meta.code.returnValue(expression)` | A return of the supplied expression node |
-| `meta.code.evaluate(expression)` | Evaluation of the supplied expression node with its result discarded |
-| `meta.code.withLocal(binding, body)` | One evaluation of the initializer and a local scoped to `body` |
-| `meta.code.assign(binding, expression)` | An assignment to an in-scope mutable local of the same type |
-| `meta.code.whileLoop(condition, body)` | A `while` loop with a Boolean expression handle |
-| `meta.code.range(binding, stop, step, body)` | An integer range using an immutable `meta.code.local(start)` handle as its induction binding |
-| `meta.code.breakLoop()` | A `break` statement |
-| `meta.code.continueLoop()` | A `continue` statement |
-
-`meta.code.local(initializer)` and `meta.code.mutableLocal(initializer)` create handles for immutable and mutable `meta.Local` bindings respectively. The handles are immutable compile-time values. `meta.code.read(binding)` creates an expression that may be used within the matching `withLocal` or `range` body. Compilation rejects parameter mismatches, out-of-scope reads and assignments, loop control without an enclosing loop, invalid return paths, and unreachable statements after expansion. Expanded quotations have a 64-level nesting limit and a 65,536-node limit that counts every occurrence of a reused fragment. Validation also counts toward the evaluator step budget.
-
-### Shared record fields in quotations
-
-A quoted function can take a shared `ref Record` to a named nongeneric record. Use ordinary dot syntax to read a visible numeric or Boolean field. Reading an inline field whose type is another named nongeneric record produces a shared reference to that subrecord. You can chain the reads, bind the reference with `const`, or pass it to a resolved synchronous pure function returning a scalar. The reference derives from the original parameter and is valid for the call. Quote results and mutable locals are restricted to numeric and Boolean values. Callers borrow the record under the ordinary ownership rules. Public quoted functions require a public type for each record parameter.
-
-```dahl
-record Scores:
-    first: i32
-    second: i32
-
-comptime def makeTotal(info: meta.Type) returns meta.Declarations:
-    const scores = meta.code.parameter(0, info)
-    const first = meta.code.field(scores, 0)
-    return quote def total(scores: ref Scores) returns i32:
-        return wrappingAdd(splice<i32>(first), scores.second)
-
-emit makeTotal(meta.type<ref Scores>())
-```
-
-`meta.code.field(receiver, index)` resolves the zero-based `usize` index in the same visible field order as `fields().typeAt(index)`. Named fields use the quotation's lexical visibility. Builder indices use visibility at the builder's source site. Splicing preserves the resolved field identity. An invalid index or unsupported field type is a compile error. The resulting function reads the field directly through its input pointer using the record's native layout. Nested projections address the subrecord in place. Array iteration, exclusive borrows, and general ownership operations in quotations remain outside this draft.
-
-### Runtime type reflection
-
-Mark a nongeneric record or enum with `@reflect` to opt in to a runtime descriptor. `reflect<T>()` returns a copyable `typeInfo` handle in an ordinary runtime expression. The referenced type must be visible and marked with the attribute.
-
-The descriptor reports target size and alignment in bytes with `size()` and `align()`. A record reports its exported fields in declaration order through `fieldCount()`, `fieldName(index)`, and `fieldOffset(index)`. Offsets use the physical layout, including any padding or private fields that precede an exported field. An enum reports its cases in declaration order through `tagCount()`, `tagName(index)`, and `tagArity(index)`. Records have zero tags. Enums have zero fields. Indexed queries use zero-based `usize` indices and trap when out of bounds.
-
-Names are immutable program-lifetime `text`. Runtime descriptors live in read-only compiled data. Requesting and reading them requires no heap allocation, mutable state, or compile-time evaluator. Ordinary type declarations and compile-time metadata queries alone produce no runtime descriptors.
-
-### Build validation
-
-The selected executable or library entry module may contain one `comptime build:` block. After declaration generation and constant checks, this block registers post-check validators by calling `build.check(functionName)`. A validator is a concrete, zero-argument `comptime def` that returns `unit`. Registration is limited to the selected module. Blocks in imported modules remain dormant. Validators run in registration order after runtime type, ownership, and effect checking. An assertion failure prevents artifact publication.
-
-```dahl
-pure def double(value: u32) returns u32:
-    return wrappingAdd(value, value)
-
-comptime def verifyDouble():
-    const info = meta.function<double>()
-    meta.require(info.parameterAt(0) == meta.type<u32>(), "double must take u32")
-    meta.require(info.isPure(), "double must remain pure")
-
-comptime build:
-    build.check(verifyDouble)
-```
-
-In a validator, `meta.function<name>()` resolves a visible concrete runtime declaration. Its `meta.Function` handle exposes `arity()`, `parameterAt(index)`, `result()`, and `isPure()` after inference. `directCallCount()` counts the compiler's recorded distinct named call edges and is available to the function's defining module. `body()` gives that module a read-only `meta.Body` snapshot for an ordinary concrete pure function supported by the evaluator, including supported aggregate types. The snapshot exposes `nodeCount()`, `nodeTypeAt(index)`, `opcodeAt(index)`, and `calleeAt(index)`. Indices are zero-based, and `calleeAt` requires a named call node. Opcodes describe evaluator instructions and are specific to this draft. For example, literal, local read, named call, and return have opcodes 1, 3, 8, and 9 respectively. Validators inspect the original checked facts before any edit is applied.
-
-`isExported()` checks a function declaration's visibility. `uses<Label>()` tests its effective effect row for a built-in effect or a visible nominal effect family. Aliases resolve to the same family. `meta.module()` yields the current module and `meta.module<name>()` resolves a visible module or dependency library through its ordinary source spelling. Both yield an opaque `meta.Module` handle. `functionCount()` and `functionAt(index)` enumerate visible concrete runtime definitions in source order with generated definitions appended in generation order. Re-exported functions are accessible by name and are not included as new definitions. In the declaring module, `importCount()` and `importAt(index)` enumerate imports that refer to modules in source order.
-
-`meta.Function.line()` and `column()` locate the declaration's name token. `meta.Body.lineAt(index)` and `columnAt(index)` locate the source token associated with a checked instruction. Coordinates are one-based and relative to the source file that supplied the token. Body coordinates follow the same defining-module restriction as the other body queries.
-
-`module.bundle()` yields its canonical `meta.Bundle` handle. `hasLibrary()` reports whether a library module is available for this build, and `library()` returns that module or issues a compile error. Within the declaring bundle, `dependencyCount()` and `dependencyAt(index)` enumerate direct dependencies in manifest order. Module and bundle handles can be compared for canonical identity. Graph queries run only during post-check validation and use zero-based indices.
-
-`build.replace(target, implementation)` takes two function handles. A validator defined in the selected root module can replace one of that module's synchronous ordinary function bodies with a direct call to a checked implementation. `build.rewrite(target, implementation)` instead installs the handwritten implementation body and its lexical parameter names under the target's original signature. Both rewrite bodies must belong to the selected root module. The compiler rechecks changed bodies, any new specializations, and their effects after validation. Both edits preserve the target symbol and types and require the target's effect bound and kernel-totality guarantees to hold. The validator rejects duplicate edits, replacement cycles, and edits to bodies used by compile-time evaluation or a resumable frame.
-
-Inside the selected root module's `comptime build` block, `build.workspace("preview-check", "preview")` registers an isolated check of another executable declared in the same explicit `bundle.toml`. Both arguments are literals. After the parent validators pass, the compiler checks each child in registration order with a fresh module graph, symbol table, and compile-time state. Children can register further checks. The compiler rejects an attempt to select any active ancestor target. Each workspace can register up to 16 children with unique names and targets. One root build can run at most 64 child checks and nest up to eight levels below the root. Diagnostics include the slash-separated workspace path.
-
-`build.workspace("preview-check", "preview", 0)` sets the child's optimization level. The optional third argument is a compile-time `i32` expression from `0` through `3`. It applies in the child and is inherited by descendants that omit an override. Each sibling inherits its own parent's effective level. The command-line `--opt` sets the root level and defaults to `2`. `build.optimization()` returns the active workspace's effective level as an `i32` during registration and registered validation, including in helpers called by either phase.
-
-`build --workspace preview-check/inspect-check -o FILE` selects a child artifact by its case-sensitive path of registered labels. The compiler runs the full root and child validation tree before publishing the selected output. `--emit` chooses the output format. Optimized LLVM IR, assembly, objects, and native output use the selected workspace's effective level. `--emit llvm` writes raw LLVM IR. Without `--workspace`, the output belongs to the root target. A missing workspace or any validator error preserves the prior output.
-
-#### Publish several workspace artifacts
-
-An ordinary build can repeat `--artifact WORKSPACE FORMAT FILE` up to 64 times. Use `.` for the root or a slash-separated child workspace path. Each request names one output format from `llvm`, `optimized-llvm`, `asm`, `object`, and `native`. Several requests can use the same workspace with distinct destinations. Use this form by itself in place of `-o`, `--workspace`, and `--emit`. Optimization follows the selected workspace's effective level in each request.
-
-```powershell
-dahl build examples/build-workspaces --target game --opt 3 --artifact . native game.exe --artifact preview-check/inspect-check optimized-llvm inspect.ll
-```
-
-The driver checks the workspace tree once and rejects duplicate destinations using Windows path resolution and filename comparison. Each destination's parent directory must exist. The driver stages each output and backs up existing files before publishing any artifact. A validation or staging failure preserves the previous outputs. If publication fails, the driver restores replaced files and removes new files from that batch. If the filesystem blocks rollback, Dahl reports the affected file and leaves any backup available. Publication is atomic per file. The rollback covers failures handled by the compiler process. Native batch staging operates without the per-file build caches.
-
-#### Declare workspace inputs
-
-Use `build.input("relative/path")` in the selected root module's `comptime build` block to grant reads of a file in its explicit bundle. Each workspace declares its own inputs, up to 32 files. A child uses its own declarations. Paths are plain quoted literals with forward slashes and nonempty components containing ASCII letters, digits, underscores, hyphens, or internal dots. A component cannot begin or end with a dot. Windows case variants of an existing declaration are duplicates. Queries use the exact spelling in the declaration.
-
-```dahl
-comptime def verifyProfile():
-    const profile = build.readText("config/profile.txt")
-    meta.require(profile == "arcade\n", "expected the arcade build profile")
-
-comptime build:
-    build.input("config/profile.txt")
-    build.check(verifyProfile)
-```
-
-After the declaration has run, the build block and registered validators can query the file, including through compile-time helpers. The first query opens the file and checks that the resolved path stays inside its bundle root. Dahl reads the file through that same handle and holds read-only sharing while it captures an immutable snapshot. Each snapshot contains at most 16,384 bytes. All queries for the file in that workspace use the same snapshot for the rest of the build. An unused declaration leaves the file unopened.
-
-- `build.readBytes(path)` returns the snapshot as `slice<u8>`.
-- `build.readText(path)` validates UTF-8 and returns `text` with the original bytes, including line endings.
-- `build.inputDigest(path)` returns the lowercase SHA-256 digest of the snapshot as 64 ASCII characters of `text`.
-
-The usual compile-time evaluator text and byte budget applies. Build input views are compile-time values. A failed read or validator fails the build and preserves previous artifacts. Each new invocation captures fresh snapshots.
-
-Set `DAHL_BUILD_INPUT_TRACE=1` to print each consumed relative path and its digest to stderr in first-read order, with a workspace prefix for child inputs. The [build-input example](examples/build-inputs) queries all three views of one snapshot.
-
-#### Declare workspace outputs
-
-In an explicit bundle, the selected root module of each workspace may call `build.output("FORMAT", "relative/path")` during `comptime build`, including through a compile-time helper in that module. The two arguments are plain text literals. The call claims one artifact of the calling workspace in any of the same five formats as `--artifact`. Emission uses that workspace's finalized code and effective optimization level. Registered validators run after declaration. Imports alone cannot declare outputs.
-
-```dahl
-comptime build:
-    build.output("llvm", "game.ll")
-    build.workspace("preview", "preview", 0)
-
-def main():
-    print("Game ready")
-```
-
-Run the [complete bundle example](examples/declared-outputs) with an explicit output root.
-
-```powershell
-New-Item -ItemType Directory -Force out/tools | Out-Null
-dahl build examples/declared-outputs --target game --output-root out
-.\out\tools\report.exe
-```
-
-All declared paths are relative to the same existing directory granted by `--output-root`, including paths declared by children. Use forward slashes and nonempty components containing ASCII letters, digits, underscores, hyphens, or internal dots. A component cannot begin or end with a dot. Parent directories must already exist. The driver resolves existing ancestors and rejects a path that escapes the output root through a junction or symbolic link. An existing destination must be a regular file.
-
-The grandchild in the example declares a native executable at `tools/report.exe`. The root and child declare `game.ll` and `preview.ll`. The compiler rejects a reached declaration without an output root, and a batch must contain at least one declared or requested output. Declared outputs and optional `--artifact` requests share the same destination conflict checks, 64-artifact limit, and staged publication. Explicit command-line artifact paths use the caller's working directory for relative names. Use batch options without `-o`, `--workspace`, or `--emit`.
-
-#### Observe staged artifacts
-
-Use `build.observe(callback)` from the selected root module's `comptime build` to register an emission observer. The named callback must be a concrete zero-argument `comptime def` returning `unit`. Each workspace can register up to 256 distinct callbacks. Importing a module leaves its build block dormant.
-
-```dahl
-comptime def inspectReport():
-    meta.require(build.artifactCount() == 1, "expected exactly one report artifact")
-    meta.require(build.artifactFormat(0) == "native", "the report must be a native executable")
-    meta.require(build.artifactSize(0) > 0, "the report must contain machine code")
-
-comptime build:
-    build.observe(inspectReport)
-    build.output("native", "report.exe")
-```
-
-The compiler checks the entire workspace tree, applies accepted body edits, and stages all requested files before invoking observers. An observer sees only its own workspace's staged artifacts, in request order, including both command-line requests and output declarations. Workspaces run in order of their first requested artifact, and callbacks within each workspace run in registration order. A workspace with no artifact in the build does not run observers. This also applies to single-output builds, where only the selected workspace can observe its artifact.
-
-An observer and functions it calls can query the read-only snapshot with these operations.
-
-- `build.artifactCount()` returns the number of staged artifacts as `usize`.
-- `build.artifactFormat(index)` returns the format as `text`, using the same names as `--artifact`.
-- `build.artifactPath(index)` returns the resolved absolute destination as `text` in Windows path syntax.
-- `build.artifactSize(index)` returns the number of bytes staged as `usize`.
-- `build.optimization()` returns the current workspace's effective LLVM optimization level as `i32`.
-
-Artifact indexes are zero-based `usize` values. The compiler rejects an out-of-range index or a query outside an emission observer. Observers may use ordinary compile-time evaluation and assertions. They cannot register more build work, replace function bodies, or modify staged files. An observer error reports its source location and workspace path, removes staged files, and preserves all previous outputs. A single native build with an observer uses batch staging and skips per-file build caches.
-
-The [emission observer example](examples/emission-observers) observes root LLVM IR and a child executable in one invocation.
-
-### Mode annotations
-
-The form `Type @ mode mode` checks guarantees already implied by a value's type and Dahl ownership. For example, `slice<u32> @ local read` checks that a parameter is a borrowed read-only view. `mutableSlice<u32> @ local unique` checks that it is an exclusive borrowed view. Write `(def(u32) returns u32) @ once stateless` for a pure callable that can be called at most once. It participates in ownership checking. Invoking a once binding consumes it. Moving it to an ordinary reusable callable parameter is rejected.
-
-Available mode assertions include `local`, `global`, `unique`, `aliased`, `many`, `portable`, `uncontended`, `shared`, `contended`, `read`, `read_write`, `immutable`, `stateless`, `unyielding`, and `forkable`. Most assertions check guarantees implied by the type. For a text or shared slice binding or signature, `global` checks the backing storage and loans. `mutableSlice<T> @ write` narrows a mutable slice over supported copyable elements. Writing and `len()` are permitted. Reading, iterating, and borrowing its elements are rejected. Passing a write-only view as an ordinary readable mutable slice is rejected. The write-only view has the ordinary slice ABI.
-
-```dahl
-pure def forward<mode L: locality>(value: text @ L read) returns text @ L:
-    return value
-```
-
-Mode parameters follow the type, constant, and effect parameters in a synchronous function declaration and count toward its eight generic binders. Each mode parameter binds one top-level input. A `mode L: locality` on a borrowed input and result preserves the argument's lifetime. The same implementation accepts a local borrow or a program-lifetime value, and the origin checks still prevent a local borrow from escaping.
-
-```dahl
-def clearFirst<mode A: access>(buffer: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A uses mutation:
-    buffer[0] = 0
-    return move buffer
-```
-
-A `mode A: access` binds a readable or write-only concrete mutable slice. The body checks against write-only access. A `mode M: multiplicity` binds a concrete callable, which the body may invoke at most once. A signature can combine axes or bind separate parameters of the same axis. If the result shares an access or multiplicity mode, it must transfer the input bound by that particular mode directly. A direct call preserves that input's readability or callable reuse on the result. Every input still obeys ordinary lifetime and ownership checks. These modes add no runtime argument or wrapper. Other parameterized axes and broader mode inference remain future work.
-
-#### Program-lifetime text and shared slices
-
-`text @ global` and `slice<T> @ global` require program-lifetime backing without a local loan. These annotations are available on typed runtime locals and top-level parameters and results of synchronous Dahl functions. Text literals have program lifetime. A derived shared slice such as the result of `.bytes()` on global text keeps that lifetime. A view of an owned local string or array carries its ordinary shorter lifetime.
-
-```dahl
-pure def label(input: text @ global) returns slice<u8> @ global:
-    return input.bytes()
-
-def main():
-    const bytes: slice<u8> @ global = label("Dahl")
-    print(bytes.len())
-```
-
-An annotated local checks its initializer and each assignment. A global parameter requires that guarantee at each named call, including calls through a bundle import and named worker starts. Worker starts still obey the ordinary transfer and named-borrow rules. A global result checks every returning path and the caller receives the view without retaining a loan on the arguments. A function with a global result may accept multiple borrowed inputs. An ordinary borrowed result still permits at most one input with an unqualified lifetime.
-
-Functions with a global view contract use the ordinary text and slice ABI. Build replacements and rewrites preserve the contract. An implementation can accept a less restrictive input or promise a stronger result. Standalone borrowed-view field annotations, calls from the evaluator or a resumable path, and async or platform signatures remain outside this draft.
-
-#### Global view contracts on callables
-
-Callable types can carry `@ global` on their text and shared-slice inputs and results. A function value with a global view contract infers a callable type with the same qualifiers. A qualified callable can be stored, returned, or passed to another runtime function. The call checks the actual arguments against its callable type, and a global result carries no loan on the arguments.
-
-```dahl
-pure def bytesOf(input: text @ global) returns slice<u8> @ global:
-    return input.bytes()
-
-pure def measure(read: def(text @ global) returns slice<u8> @ global) returns usize:
-    return read("Dahl").len()
-
-def main():
-    const reader = bytesOf
-    print(measure(reader))
-```
-
-In a callable conversion, the implementation may accept a less restrictive input than the destination type requires. It may return a stronger lifetime guarantee. The destination type determines the guarantees visible after conversion. An ordinary borrowed result permits at most one borrowed input with an unqualified lifetime. Nested callable signatures retain matching locality contracts. Effect bounds and once-only usage are checked separately, and effect-row specialization and multiplicity changes preserve the qualifiers. These annotations are erased from the native ABI.
-
-### Bulk slice operations
-
-Direct `par` operations use shared input slices and caller-owned exclusive output slices over supported copyable array elements. Kernels have a closed empty effect row. Direct operations process indices in their defined order and preserve existing trap semantics. LLVM may vectorize legal loops. Direct operators make no implicit heap allocations.
-
-Map, zip and prefix fold require equal lengths. `filterInto` requires capacity for the full input, compacts stably, returns the number written, and leaves the unused tail intact. `gatherInto` permits repeated `usize` indexes and validates every index before writing any output. `fold` takes an initial value and performs an exact left fold. `prefixFoldInto` writes the corresponding inclusive prefixes using the same accumulator rule. Output writes contribute `mutation`. The aliases and lifetimes of the input and output—including views made from the same owner—must satisfy ordinary Dahl borrowing.
-
-`par.reduce(input, par.wrappingSum<u32>())` uses a certified associative operation and returns its identity for an empty input. `par.scanInto(input, move output, par.wrappingSum<u32>())` writes the inclusive prefixes to a same-length output. The supported unsigned-integer monoids are `wrappingSum`, `bitAnd`, `bitOr`, `bitXor`, `minimum`, and `maximum`. Their types must match the input element type. Use the ordered fold or prefix fold to preserve arbitrary callback order, including strict floating-point addition.
-
-`par.affineU32()` composes affine maps represented by `(u32, u32)` pairs. Combining `(a, b)` then `(c, d)` yields `(c * a, c * b + d)` with wrapping arithmetic, starting from the identity `(1, 0)`. The combination is associative and preserves operand order.
-
-`par.treeReduce(input, identity, combine, move scratch)` combines adjacent pairs left to right at each level, carries an odd trailing element, and repeats until one value remains. Empty input yields the identity. For input of two or more elements, supply readable scratch for the first level rounded up. `par.treeReduce(input, identity, combine)` accepts a named, provably total scalar kernel and computes the same grouping with a depth-first traversal. The depth-first form performs linear work, uses logarithmic stack depth, and requires no scratch, heap allocation, worker threads, or mutation effect of its own. The scratch form preserves level-by-level call order for a callback that might trap or diverge.
-
-`par.segmentedScanInto(input, offsets, move output, monoid)` performs an inclusive scan per segment, including empty segments. The offsets must start at zero, be nondecreasing, and end at the input length. It checks offsets and lengths before writing.
-
-`par.scatterInto(values, indexes, move destination, move scratch)` returns `result<unit, parError>`. Scratch is a `u8` slice with space for one marker per destination element. The operation validates equal input lengths, scratch capacity, and valid distinct indexes before writing the destination. Errors are `parError.length`, `parError.scratch`, `parError.bounds`, or `parError.duplicate`. A failed operation preserves the destination. Scratch contents are temporary.
-
-`par.mapIntoOn(pool, input, move output, kernel, grain)`, `par.mapInPlaceOn(pool, move output, kernel, grain)`, and `par.zipMapIntoOn(pool, first, second, move output, kernel, grain)` use an exclusive reference to a persistent worker pool. They check the grain, input/output shape, job count, and job payload size before submitting jobs. The scalar kernel must be provably total and have no effects. The operation waits for all disjoint ranges and contributes `threads` and `mutation`. It uses the pool's existing workers and slots. Nonempty map and zip batches require 24 and 32 bytes per slot, respectively.
-
-`par.filterIntoOn(pool, input, move output, predicate, grain, move mask, move counts)` returns the number of elements retained. Output capacity must be at least the input length. Supply a mutable `u8` mask with one byte per input element and a mutable `usize` count slice with one entry per chunk. For nonempty input the chunk count is the smaller of the worker count and `max(1, input.len() / grain)`. A nonempty filter batch requires 40 bytes per job slot. It validates all capacities before starting. Workers evaluate the predicate once per element and count each chunk's matches. Ordered chunk offsets give the copy jobs disjoint output ranges. The result preserves input order and leaves the unused output tail intact. The operation uses existing workers and caller-provided scratch, with no per-batch allocation.
-
-`par.reduceOn(pool, input, monoid, grain, move scratch)` and `par.scanIntoOn(pool, input, move output, monoid, grain, move scratch)` accept the certified unsigned or affine monoids. Supply one `usize` scratch entry per chunk and at least 48 bytes per job slot for nonempty work. Each chunk computes ordered prefixes or a subtotal. For a scan, the compiler's runtime combines the subtotals in input order and applies the resulting prefix to each disjoint chunk. Empty reductions return the identity. Empty scans leave the output untouched. Both operations contribute `threads` and `mutation` and reuse the caller's pool and scratch.
-
-`par.gatherIntoOn(pool, input, indexes, move output, grain)` validates lengths and every index before submitting a copy job. Repeated gather indexes are allowed. `par.scatterIntoOn(pool, values, indexes, move output, grain, move scratch)` uses the same `result<unit, parError>` preflight as serial scatter. Only valid, distinct destinations can reach dispatch. Both operations reuse the existing pool and need 40 bytes per job slot for nonempty work.
-
-`par.segmentedScanIntoOn(pool, input, offsets, move output, monoid, grain, move scratch)` has the same offset and length requirements as the serial segmented scan. It computes per-chunk prefixes and then carries prefixes across chunk boundaries within each continuing segment. It preserves operand order, including for affine composition. Supply one `usize` scratch entry per chunk and at least 72 bytes per job slot for nonempty work.
-
-`par.treeReduceOn(pool, input, identity, combine, grain, move firstScratch, move secondScratch)` uses the same fixed pairing order as the serial tree, independently of worker count or grain. `combine` must be a named, provably total scalar kernel. For at least two inputs, the first scratch slice needs `ceil(input.len() / 2)` entries. If that first level contains more than one element, the second scratch slice needs `ceil(firstLevelLength / 2)` entries. Levels alternate between the scratch slices. An odd trailing element advances unchanged. Empty input returns the identity and a singleton returns its element without dispatch. Nonempty batches with pairs need 24 bytes per job slot.
-
-`par.scratchNeeded(filter, length, workers, grain)` returns `result<(usize, usize), parError>` with byte size and alignment. It includes the filter mask padded to alignment 8 and one eight-byte count per chunk. With `reduce`, `scan`, or `segmentedScan`, it includes only the chunk entries. Empty input requires zero bytes. Invalid worker or grain counts and unrepresentable sizes return `parError.scratch`. The pooled operations still take separate typed scratch slices.
-
-Use `par.input`, `par.map`, and `par.zipMap` inline or bind them to immutable locals. Compose or reuse a named plan with `par.writeInto` or `par.reducePlan`. Its input loans remain live for the binding's scope. A plan stays inside the declaring function and cannot cross suspension. The compiler validates reachable shapes before execution and evaluates a shared node once per element per traversal, without intermediate arrays. Additional pooled operators and last-use loan shortening remain future work.
-
-### Total kernels for fusion, pools, and fixed trees
-
-Reorderable plans, pooled callback operations, and the scratch-free serial `treeReduce` require named, synchronous kernels with concrete signatures. Supported parameter and result types are integers, Booleans, `f32`, and `f64`, subject to the operation's supported slice element types. A kernel and every direct helper must have a closed empty effect row. The compiler checks typed bodies and their resolved call graph before emitting the operation. Scalar locals, assignment, branches, direct calls, wrapping integer arithmetic, comparisons, Boolean logic, and IEEE floating-point arithmetic can pass this check.
-
-```dahl
-pure def bump(value: u32) returns u32:
-    return wrappingAdd(value, 1)
-
-pure def adjust(value: u32) returns u32:
-    if value >= 10:
-        return value
-    return bump(value)
-
-def adjustedTotal(input: slice<u32>) returns u32:
-    return par.reducePlan(par.map(par.input(input), adjust), par.wrappingSum<u32>())
-```
-
-The proof rejects checked operations that may trap, unproved loops, cycles in the direct call graph, indirect calls, external calls, and runtime operations involving non-scalar values. The proof is conservative about checked arithmetic even when a preceding condition narrows an operand. It limits its recursive analysis to 128 call frames. When a kernel fails the proof, use the corresponding ordered direct operation or the serial `treeReduce` overload with scratch. Build replacements and rewrites must preserve the proof for every affected kernel, including edits to a transitive helper.
-
-#### Statically bounded integer ranges
-
-An integer `for` range can pass the kernel proof when its start, exclusive stop, and step are compile-time integer values. Use integer literals, named scalar constants, or a `comptime(...)` result. The omitted step is one. An explicit step must be nonzero even when the range would be empty. The induction variable is immutable and advances toward the endpoint or exits at the integer type's limit. The proof checks the whole body, including nested loops and direct calls. A `break` or `continue` can shorten the work within the existing range bound.
-
-```dahl
-constant Stop: u32 = 4
-
-pure def adjust(value: u32) returns u32:
-    total = value
-    for index in (0u32, Stop, 2u32):
-        total = wrappingAdd(total, wrappingAdd(index, 1))
-    return total
-
-def adjustedTotal(input: slice<u32>) returns u32:
-    return par.reducePlan(par.map(par.input(input), adjust), par.wrappingSum<u32>())
-```
-
-`while`, array and slice iteration, and ranges over runtime values still require the ordered path. Certification adds no runtime work. Floating arithmetic preserves the existing per-element evaluation rules, including NaNs and signed zero. Floating addition still uses ordered folds or the specified fixed pairing in tree reduction. More general termination and value-range proofs remain future work.
+For bulk work, use `array.mapInPlace`, a loop over the relevant slices, or named jobs on a persistent pool. Check all indexes before writing when an invalid index must leave the destination unchanged. Preserve the grouping of reductions when rounding or overflow makes it observable. [Runnable pool example](examples/core-pool.dahl)
 
 ## Design references
 

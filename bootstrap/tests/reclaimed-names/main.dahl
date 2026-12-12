@@ -1,0 +1,15 @@
+module par
+module meta
+
+constant reflect: i32 = 41
+
+pure def handle(value: i32) returns i32:
+    return par.bump(value)
+
+pure def comptime(value: i32) returns i32:
+    const descriptor = meta.Schema { count = handle(value) }
+    return descriptor.count
+
+def main():
+    if reflect < 41 or comptime(reflect) != 42:
+        return 1

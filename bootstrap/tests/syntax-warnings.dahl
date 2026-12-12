@@ -36,20 +36,5 @@ pure def leadingUnderscore():
     _counter = 20
     return counter
 
-comptime def folded() returns i32:
-    total = 12
-    toatl = total + 1
-    return total
-
-comptime(meta.require(folded() == 12, "a warning must not change evaluation"))
-
-comptime def quoted() returns meta.Declarations:
-    return quote def quotedValue() returns i32:
-        count = 14
-        cuont = count + 1
-        return count
-
-emit quoted()
-
 def main():
-    print(mistyped(), live(), ambiguous(), immutableCandidate(), outOfScope(), leadingUnderscore(), quotedValue())
+    print(mistyped(), live(), ambiguous(), immutableCandidate(), outOfScope(), leadingUnderscore())

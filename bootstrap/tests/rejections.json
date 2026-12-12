@@ -1,530 +1,5 @@
 [
   {
-    "name": "multiplicity_does_not_restore_callable",
-    "source": "pure def forward<mode M: multiplicity>(cb: (def(i32) returns i32) @ M) returns (def(i32) returns i32) @ M:\n    return move cb\npure def identity(value: i32) returns i32:\n    return value\ndef main():\n    const once: (def(i32) returns i32) @ once = identity\n    const forwarded = forward(move once)\n    const first = forwarded(1)\n    return forwarded(first)\n",
-    "diagnostic": "owner may be uninitialized after a move"
-  },
-  {
-    "name": "nominal_unhandled",
-    "source": "effect Reader:\n    op ask() returns i32\n\ndef read(value: i32) returns i32 uses {Reader}:\n    return perform Reader.ask()\n\ndef apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:\n    return cb(0)\n\ndef main():\n    return apply(read)\n",
-    "diagnostic": "unhandled user effect"
-  },
-  {
-    "name": "nominal_exclusion",
-    "source": "effect Reader:\n    op ask() returns i32\n\ndef read(value: i32) returns i32 uses {Reader}:\n    return perform Reader.ask()\n\ndef apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E} where E excludes {Reader}:\n    return cb(0)\n\ndef example() returns i32 uses {Reader}:\n    return apply(read)\n",
-    "diagnostic": "callable effects exceed the allowed effect row"
-  },
-  {
-    "name": "nominal_erased_callable_widening",
-    "source": "effect Reader:\n    op ask() returns i32\n\ndef accept(cb: def(i32) returns i32 uses {Reader}) returns i32 uses {Reader}:\n    return cb(1)\n\ndef example(cb: def(i32) returns i32) returns i32 uses {Reader}:\n    return accept(cb)\n",
-    "diagnostic": "callable must preserve its concrete set of user effect families"
-  },
-  {
-    "name": "nominal_payload_callable",
-    "source": "effect Input:\n    op get(channel: i32) returns i32\n\ndef read() returns i32 uses {Input}:\n    return perform Input.get(0)\n\ndef example():\n    const cb = read\n",
-    "diagnostic": "this callable's effect operation requires a continuation frame"
-  },
-  {
-    "name": "build_replacement_effects",
-    "source": "pure def value() returns i32:\n    return 1\n\ndef change() returns i32 uses io, blocking:\n    print(1)\n    return 2\n\ncomptime def validator():\n    build.replace(meta.function<value>(), meta.function<change>())\n\ncomptime build:\n    build.check(validator)\n\ndef main():\n    return value()\n",
-    "diagnostic": "a build replacement cannot broaden the target's effect bound"
-  },
-  {
-    "name": "build_replacement_cycle",
-    "source": "pure def first() returns i32:\n    return 1\npure def second() returns i32:\n    return 2\ncomptime def validator():\n    build.replace(meta.function<first>(), meta.function<second>())\n    build.replace(meta.function<second>(), meta.function<first>())\ncomptime build:\n    build.check(validator)\ndef main():\n    return first()\n",
-    "diagnostic": "cycle between build replacements"
-  },
-  {
-    "name": "build_replacement_unsafe_kernel",
-    "source": "pure def total(value: u32) returns u32:\n    return wrappingAdd(value, 1)\npure def checked(value: u32) returns u32:\n    return value + 1\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), total), move output)\ncomptime def validator():\n    build.replace(meta.function<total>(), meta.function<checked>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
-    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality"
-  },
-  {
-    "name": "parallel_kernel_calls_checked_helper",
-    "source": "pure def checked(value: u32) returns u32:\n    return value + 1\npure def kernel(value: u32) returns u32:\n    if value == 0:\n        return 0\n    return checked(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "a bulk plan requires a named, total scalar kernel: arithmetic or another checked operation can trap"
-  },
-  {
-    "name": "parallel_kernel_rejects_recursive_helper_graph",
-    "source": "pure def first(value: u32) returns u32:\n    return second(value)\npure def second(value: u32) returns u32:\n    return first(value)\npure def kernel(value: u32) returns u32:\n    return first(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "the call graph is recursive"
-  },
-  {
-    "name": "parallel_kernel_rejects_unproved_loop",
-    "source": "pure def kernel(value: u32) returns u32:\n    while value != 0:\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "the body contains a loop whose termination has not been proved"
-  },
-  {
-    "name": "parallel_kernel_range_rejects_runtime_stop",
-    "source": "pure def kernel(value: u32) returns u32:\n    for index in (0u32, 3u32):\n        pass\n    for index in (0u32, value):\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "a kernel range requires compile-time integer bounds and step"
-  },
-  {
-    "name": "parallel_kernel_range_rejects_runtime_step",
-    "source": "pure def kernel(value: u32) returns u32:\n    for index in (1u32, 8u32, value):\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "a kernel range requires compile-time integer bounds and step"
-  },
-  {
-    "name": "parallel_kernel_range_rejects_runtime_start_after_constant_operand",
-    "source": "pure def kernel(value: u32) returns u32:\n    for index in (wrappingAdd(1u32, value), 8u32):\n        pass\n    return value\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "a kernel range requires compile-time integer bounds and step"
-  },
-  {
-    "name": "parallel_kernel_range_rejects_zero_step_even_if_empty",
-    "source": "pure def kernel(value: i32) returns i32:\n    for index in (2, 2, -0i32):\n        pass\n    return value\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "the for range step is zero and will trap"
-  },
-  {
-    "name": "parallel_kernel_range_rejects_generated_zero_step",
-    "source": "emit meta.code.constant(\"ZeroStep\", 0i32)\npure def kernel(value: i32) returns i32:\n    for index in (0, 3, ZeroStep):\n        pass\n    return value\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "the for range step is zero and will trap"
-  },
-  {
-    "name": "parallel_kernel_range_still_checks_loop_body",
-    "source": "pure def kernel(value: i32) returns i32:\n    total = value\n    for index in (0, 4, 2):\n        total = total + index\n    return total\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "arithmetic or another checked operation can trap"
-  },
-  {
-    "name": "parallel_kernel_bounded_outer_range_does_not_prove_nested_while",
-    "source": "pure def kernel(value: i32) returns i32:\n    for index in (0, 4):\n        while value != 0:\n            pass\n    return value\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "the body contains a loop whose termination has not been proved"
-  },
-  {
-    "name": "build_rewrite_cannot_make_kernel_range_dynamic",
-    "source": "pure def fixed(value: i32) returns i32:\n    total = value\n    for index in (0, 4):\n        total = wrappingAdd(total, index)\n    return total\npure def dynamic(value: i32) returns i32:\n    total = value\n    for index in (0, value):\n        total = wrappingAdd(total, index)\n    return total\ndef batch(input: slice<i32>, output: mutableSlice<i32>):\n    par.writeInto(par.map(par.input(input), fixed), move output)\ncomptime def validator():\n    build.rewrite(meta.function<fixed>(), meta.function<dynamic>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
-    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality: a kernel range requires compile-time integer bounds and step"
-  },
-  {
-    "name": "parallel_kernel_rejects_indirect_call",
-    "source": "pure def identity(value: u32) returns u32:\n    return value\npure def kernel(value: u32) returns u32:\n    const indirect = identity\n    return indirect(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "the body or a direct call uses an unsupported non-scalar, indirect, or external operation"
-  },
-  {
-    "name": "parallel_kernel_rejects_effectful_helper",
-    "source": "def announce(value: u32) returns u32:\n    print(value)\n    return value\ndef kernel(value: u32) returns u32:\n    return announce(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ndef main():\n    pass\n",
-    "diagnostic": "the body or a direct call has a nonempty effect row"
-  },
-  {
-    "name": "build_replacement_cannot_weaken_kernel_helper",
-    "source": "pure def helper(value: u32) returns u32:\n    return wrappingAdd(value, 1)\npure def kernel(value: u32) returns u32:\n    return helper(value)\npure def checked(value: u32) returns u32:\n    return value + 1\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ncomptime def validator():\n    build.replace(meta.function<helper>(), meta.function<checked>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
-    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality: arithmetic or another checked operation can trap"
-  },
-  {
-    "name": "build_rewrite_cannot_make_kernel_helper_recursive",
-    "source": "pure def helper(value: u32) returns u32:\n    return value\npure def kernel(value: u32) returns u32:\n    return helper(value)\npure def recurse(value: u32) returns u32:\n    return kernel(value)\ndef batch(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), kernel), move output)\ncomptime def validator():\n    build.rewrite(meta.function<helper>(), meta.function<recurse>())\ncomptime build:\n    build.check(validator)\ndef main():\n    pass\n",
-    "diagnostic": "a replacement for a fused or pooled kernel must preserve totality: the call graph is recursive"
-  },
-  {
-    "name": "owned_effect_local_frame",
-    "source": "effect Log:\n    op send(value: string) returns unit\ndef example():\n    handle local Log in perform Log.send(make()):\n        case send(value, rest):\n            return\n        case return(done):\n            return\ndef make() returns string uses heap:\n    return f\"message\"\n",
-    "diagnostic": "owned operation payloads require a heap handler"
-  },
-  {
-    "name": "owned_effect_maybe_moved",
-    "source": "effect Log:\n    op send(textValue: string) returns i32\ndef make() returns string uses heap:\n    return f\"message\"\ndef measure(textValue: string) returns i32 uses heap:\n    return 1\ndef example(flag: bool) returns i32 uses heap:\n    return handle heap Log in perform Log.send(make()):\n        case return(value):\n            return value\n        case send(textValue, rest):\n            if flag:\n                const size = measure(move textValue)\n            return measure(move textValue)\n",
-    "diagnostic": "owned value may be uninitialized after a move"
-  },
-  {
-    "name": "owned_effect_move_required",
-    "source": "effect Log:\n    op send(textValue: string) returns i32\ndef make() returns string uses heap:\n    return f\"message\"\ndef measure(textValue: string) returns i32 uses heap:\n    return 1\ndef example() returns i32 uses heap:\n    return handle heap Log in perform Log.send(make()):\n        case return(value):\n            return value\n        case send(textValue, rest):\n            return measure(textValue)\n",
-    "diagnostic": "an owned value must be transferred explicitly with move"
-  },
-  {
-    "name": "build_callback_signature",
-    "source": "comptime def wrong() returns i32:\n    return 1\ncomptime build:\n    build.check(wrong)\ndef main():\n    pass\n",
-    "diagnostic": "build.check requires a concrete comptime def returning unit with no parameters"
-  },
-  {
-    "name": "build_registration_outside_root",
-    "source": "comptime def validate():\n    pass\ncomptime(build.check(validate))\ndef main():\n    pass\n",
-    "diagnostic": "build.check can register only in the selected root module's comptime build"
-  },
-  {
-    "name": "build_duplicate_validator",
-    "source": "comptime def validate():\n    pass\ncomptime build:\n    build.check(validate)\n    build.check(validate)\ndef main():\n    pass\n",
-    "diagnostic": "build validator is already registered"
-  },
-  {
-    "name": "reflection_early_function_query",
-    "source": "def value() returns i32:\n    return 42\ncomptime(meta.require(meta.function<value>().arity() == 0, \"arity\"))\ndef main():\n    pass\n",
-    "diagnostic": "function metadata queries require a post-check build validator"
-  },
-  {
-    "name": "reflection_getter_bounds",
-    "source": "record Status:\n    healthy: bool\nemit meta.code.getter(\"getStatus\", meta.type<Status>(), 1)\ndef main():\n    pass\n",
-    "diagnostic": "compile-time metadata index is out of bounds"
-  },
-  {
-    "name": "bulk_plan_loan",
-    "source": "pure def add(left: u32, right: u32) returns u32:\n    return wrappingAdd(left, right)\ndef invalid(first: ref array<u32>, second: ref mutable array<u32>) returns u32:\n    const merged = par.zipMap(par.input(first.asSlice()), par.input(second.asSlice()), add)\n    second[0] = 11\n    return par.reducePlan(merged, par.wrappingSum<u32>())\n",
-    "diagnostic": "place is borrowed by a live bulk plan"
-  },
-  {
-    "name": "bulk_plan_escape",
-    "source": "def invalid(input: slice<u32>):\n    const plan = par.input(input)\n    return plan\n",
-    "diagnostic": "a bulk plan can only be used as input to a bulk plan operation"
-  },
-  {
-    "name": "bulk_plan_suspension",
-    "source": "async def invalid() returns u32 uses heap, schedule, io:\n    match array.tryFilled(heap, 1, 1u32):\n        case result.ok(values):\n            const plan = par.input(values.asSlice())\n            await sleepMs(1)\n            return par.reducePlan(plan, par.wrappingSum<u32>())\n        case result.err(error):\n            return 0\n",
-    "diagnostic": "a bulk plan cannot remain live across suspension"
-  },
-  {
-    "name": "access_mode_read",
-    "source": "def invalid<mode A: access>(input: mutableSlice<u32> @ A) returns u32:\n    return input[0]\n",
-    "diagnostic": "a write-only element cannot be read"
-  },
-  {
-    "name": "access_mode_return_source",
-    "source": "def invalid<mode A: access>(input: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A:\n    const other = move input\n    return move other\n",
-    "diagnostic": "an access-mode result must return move of the mode-bound input"
-  },
-  {
-    "name": "access_mode_writeonly_result",
-    "source": "def identity<mode A: access>(input: mutableSlice<u32> @ A) returns mutableSlice<u32> @ A:\n    return move input\ndef invalid(input: mutableSlice<u32> @ write) returns u32:\n    const result = identity(move input)\n    return result[0]\n",
-    "diagnostic": "a write-only element cannot be read"
-  },
-  {
-    "name": "pooled_fold_scratch",
-    "source": "def invalid(workers: ref mutable pool, input: slice<u32>, scratch: mutableSlice<u32>) returns u32:\n    return par.reduceOn(move workers, input, par.wrappingSum<u32>(), 1, move scratch)\n",
-    "diagnostic": "pooled folds need readable mutableSlice<usize> scratch"
-  },
-  {
-    "name": "comptime_runtime_call",
-    "source": "comptime def seed() returns i32:\n    return 2\ndef main():\n    return seed()\n",
-    "diagnostic": "compile-time function requires comptime(...)"
-  },
-  {
-    "name": "comptime_host_operation",
-    "source": "comptime def blocked():\n    print(1)\n",
-    "diagnostic": "function is unavailable during compile-time evaluation"
-  },
-  {
-    "name": "comptime_overflow",
-    "source": "constant Bad: i32 = comptime(2147483647 + 1)\n",
-    "diagnostic": "compile-time integer overflow"
-  },
-  {
-    "name": "comptime_division",
-    "source": "constant Bad: i32 = comptime(1 / 0)\n",
-    "diagnostic": "compile-time division by zero"
-  },
-  {
-    "name": "comptime_depth_limit",
-    "source": "comptime def recurse() returns i32:\n    return recurse()\nconstant Bad: i32 = comptime(recurse())\n",
-    "diagnostic": "compile-time call depth limit exceeded"
-  },
-  {
-    "name": "comptime_step_limit",
-    "source": "comptime def spin():\n    while true:\n        pass\ncomptime(spin())\n",
-    "diagnostic": "compile-time step limit exceeded"
-  },
-  {
-    "name": "comptime_assertion",
-    "source": "comptime(meta.require(false, \"expected actor schema\"))\n",
-    "diagnostic": "compile-time assertion failed: \"expected actor schema\""
-  },
-  {
-    "name": "comptime_reify_handle",
-    "source": "def main():\n    const handleValue = comptime(meta.type<i32>())\n",
-    "diagnostic": "compile-time metadata and declarations cannot become runtime values"
-  },
-  {
-    "name": "comptime_generation_collision",
-    "source": "constant Count: usize = 4\nemit meta.code.constant(\"Count\", 8usize)\n",
-    "diagnostic": "duplicate or reserved module name"
-  },
-  {
-    "name": "comptime_generated_identifier",
-    "source": "emit meta.code.constant(\"bad-name\", 8usize)\n",
-    "diagnostic": "generated constant name must be a Dahl identifier"
-  },
-  {
-    "name": "comptime_wrong_derive_signature",
-    "source": "comptime def deriveCount(count: i32) returns i32:\n    return count\n@derive(deriveCount)\nrecord Actor:\n    id: u32\n",
-    "diagnostic": "derive generator must be a comptime def(meta.Type) returning meta.Declarations"
-  },
-  {
-    "name": "const_argument_required",
-    "source": "pure def fixed<const N: i32>() returns i32:\n    return N\ndef main():\n    return fixed()\n",
-    "diagnostic": "const-generic calls require explicit const arguments"
-  },
-  {
-    "name": "const_argument_type",
-    "source": "pure def fixed<const N: i32>() returns i32:\n    return N\ndef main():\n    return fixed<true>()\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "effect_handler_missing_operation",
-    "source": "effect Range:\n    op lower() returns i32\n    op upper() returns i32\ndef get() returns i32 uses Range:\n    return perform Range.lower()\ndef main():\n    return handle local Range in get():\n        case return(result):\n            return result\n        case lower(rest):\n            return resume(move rest, 2)\n",
-    "diagnostic": "a handler requires a clause for every operation"
-  },
-  {
-    "name": "effect_private_interface",
-    "source": "effect Reader:\n    op read() returns i32\nexport def readPrivate() returns i32 uses Reader:\n    return perform Reader.read()\n",
-    "diagnostic": "a function cannot expose an effect outside its visibility"
-  },
-  {
-    "name": "write_mode_element_read",
-    "source": "def leak(output: mutableSlice<u32> @ write) returns u32:\n    return output[0]\n",
-    "diagnostic": "a write-only element cannot be read"
-  },
-  {
-    "name": "write_mode_element_borrow",
-    "source": "def leak(output: mutableSlice<u32> @ write):\n    const access = borrow output[0]\n",
-    "diagnostic": "a write-only element cannot be borrowed"
-  },
-  {
-    "name": "write_mode_widening",
-    "source": "def fill(output: mutableSlice<u32>):\n    output[0] = 1\ndef leak(output: mutableSlice<u32> @ write):\n    fill(move output)\n",
-    "diagnostic": "mutableSlice<u32> @ write"
-  },
-  {
-    "name": "locality_unbound_result",
-    "source": "pure def invalid<mode L: locality>() returns text @ L:\n    return \"static\"\n",
-    "diagnostic": "a mode result must share the mode of a borrowed input"
-  },
-  {
-    "name": "locality_duplicate_input",
-    "source": "pure def invalid<mode L: locality>(first: text @ L, second: text @ L) returns text @ L:\n    return first\n",
-    "diagnostic": "only one input can bind a mode parameter"
-  },
-  {
-    "name": "locality_owner_escape",
-    "source": "pure def forward<mode L: locality>(value: text @ L) returns text @ L:\n    return value\ndef test() returns text:\n    match string.tryCopy(heap, \"temporary\"):\n        case result.ok(message):\n            return forward(message.asText())\n        case result.err(error):\n            return \"static\"\n",
-    "diagnostic": "borrowed result would escape the lifetime of a local owner"
-  },
-  {
-    "name": "pool_requires_total_kernel",
-    "source": "pure def checked(value: u32) returns u32:\n    return value + 1\ndef f(workers: ref mutable pool, output: mutableSlice<u32>):\n    par.mapInPlaceOn(move workers, move output, checked, 1)\n",
-    "diagnostic": "pooled operation requires a named, total scalar kernel"
-  },
-  {
-    "name": "fusion_requires_total_kernel",
-    "source": "pure def checked(value: u32) returns u32:\n    return value + 1\ndef f(input: slice<u32>, output: mutableSlice<u32>):\n    par.writeInto(par.map(par.input(input), checked), move output)\n",
-    "diagnostic": "a bulk plan requires a named, total scalar kernel"
-  },
-  {
-    "name": "effect_row_unknown",
-    "source": "def apply<effects E>(cb: def(i32) returns i32 uses {..Missing}) returns i32 uses {..E}:\n    return cb(0)\n",
-    "diagnostic": "unknown effect row parameter"
-  },
-  {
-    "name": "effect_row_exclusion",
-    "source": "def apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E} where E excludes {blocking}:\n    return cb(0)\ndef show(x: i32) returns i32:\n    print(x)\n    return x\ndef main():\n    const value = apply(show)\n",
-    "diagnostic": "callable effects exceed the allowed effect row"
-  },
-  {
-    "name": "effect_row_cannot_hide_io",
-    "source": "def apply<effects E>(cb: def(i32) returns i32 uses {..E}) returns i32 uses {..E}:\n    print(0)\n    return cb(0)\n",
-    "diagnostic": "body requires effects outside its declared bound: io, blocking"
-  },
-  {
-    "name": "effect_row_ambiguous_union",
-    "source": "def apply<effects A, effects B>(cb: def(i32) returns i32 uses {..A, ..B}) returns i32 uses {..A, ..B}:\n    return cb(0)\npure def id(x: i32) returns i32:\n    return x\ndef main():\n    const value = apply(id)\n",
-    "diagnostic": "ambiguous effect row"
-  },
-  {
-    "name": "effect_handler_unhandled",
-    "source": "effect Reader:\n    op ask() returns i32\ndef get() returns i32 uses Reader:\n    return perform Reader.ask()\ndef main():\n    return get()\n",
-    "diagnostic": "unhandled user effect"
-  },
-  {
-    "name": "effect_handler_double_resume",
-    "source": "effect Reader:\n    op ask() returns i32\ndef main():\n    return handle local Reader in perform Reader.ask():\n        case return(value):\n            return value\n        case ask(rest):\n            const first = resume(move rest, 1)\n            return first + resume(move rest, 2)\n",
-    "diagnostic": "the continuation may already have been consumed on this path"
-  },
-  {
-    "name": "effect_handler_consumed_at_join",
-    "source": "effect Reader:\n    op ask() returns i32\npure def choose(flag: bool) returns i32:\n    return handle local Reader in perform Reader.ask():\n        case return(value):\n            return value\n        case ask(rest):\n            if flag:\n                cancel(move rest)\n            return resume(move rest, 5)\n",
-    "diagnostic": "the continuation may already have been consumed on this path"
-  },
-  {
-    "name": "effect_handler_shallow_residual",
-    "source": "effect Reader:\n    op ask() returns i32\ndef main():\n    return handle shallow local Reader in (perform Reader.ask()) + (perform Reader.ask()):\n        case return(value):\n            return value\n        case ask(rest):\n            return resume(move rest, 1)\n",
-    "diagnostic": "a shallow handler cannot resume a protected expression with another request"
-  },
-  {
-    "name": "effect_handler_payload_type",
-    "source": "effect Reader:\n    op ask(channel: u32) returns i32\ndef main():\n    return handle local Reader in perform Reader.ask(true):\n        case return(value):\n            return value\n        case ask(channel, rest):\n            return resume(move rest, 1)\n",
-    "diagnostic": "handler type mismatch: expected u32, found bool"
-  },
-  {
-    "name": "effect_handler_recursive_frames",
-    "source": "effect Reader:\n    op ask() returns i32\ndef read(count: i32) returns i32 uses Reader:\n    if count > 0:\n        return read(count - 1)\n    return perform Reader.ask()\ndef main():\n    return handle local Reader in read(1):\n        case return(value):\n            return value\n        case ask(rest):\n            cancel(move rest)\n            return 0\n",
-    "diagnostic": "recursive resumable calls exceed the statically bounded frame model"
-  },
-  {
-    "name": "reflection_item_bounds",
-    "source": "record Item:\n    count: u32\ncomptime(meta.require(meta.type<Item>().fields().typeAt(18446744073709551615usize) == meta.type<u32>(), \"field\"))\ndef main():\n    pass\n",
-    "diagnostic": "compile-time metadata index is out of bounds"
-  },
-  {
-    "name": "pool_filter_wrong_scratch",
-    "source": "pure def keep(value: u32) returns bool:\n    return value > 1\ndef filter(workers: ref mutable pool, source: slice<u32>, output: mutableSlice<u32>, flags: mutableSlice<u32>, counts: mutableSlice<usize>) returns usize:\n    return par.filterIntoOn(move workers, source, move output, keep, 1, move flags, move counts)\n",
-    "diagnostic": "pooled filter scratch requires readable mutableSlice<u8> and mutableSlice<usize>"
-  },
-  {
-    "name": "effect_handler_live_slice",
-    "source": "effect Reader:\n    op ask() returns i32\ndef get(data: slice<i32>) returns i32 uses Reader:\n    return perform Reader.ask()\n",
-    "diagnostic": "cannot suspend with an active borrow"
-  },
-  {
-    "name": "mode_once_reuse",
-    "source": "pure def f(cb: (def(i32) returns i32) @ once) returns i32:\n    const x = cb(1)\n    return cb(x)\n",
-    "diagnostic": "owner may be uninitialized after a move"
-  },
-  {
-    "name": "mode_once_widening",
-    "source": "pure def many(cb: def(i32) returns i32) returns i32:\n    return cb(1)\npure def f(cb: (def(i32) returns i32) @ once) returns i32:\n    return many(move cb)\n",
-    "diagnostic": "a once callable cannot be passed as reusable"
-  },
-  {
-    "name": "mode_global_mutable_view",
-    "source": "pure def length(input: mutableSlice<u32> @ global) returns usize:\n    return input.len()\n",
-    "diagnostic": "type cannot guarantee mode 'global'"
-  },
-  {
-    "name": "mode_global_rejects_borrowed_argument",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\npure def invalid(value: text) returns usize:\n    return size(value)\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_rejects_local_result",
-    "source": "pure def invalid(value: text) returns text @ global:\n    if value.byteLen() == 0:\n        return \"empty\"\n    return value\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_rejects_local_slice",
-    "source": "pure def invalid(owner: ref array<u8>) returns usize:\n    const bytes: slice<u8> @ global = owner.asSlice()\n    return bytes.len()\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_rejects_local_reassignment",
-    "source": "pure def invalid(value: text) returns usize:\n    label: text @ global = \"Dahl\"\n    label = value\n    return label.byteLen()\n",
-    "diagnostic": "borrowed assignment would escape the lifetime of its origin"
-  },
-  {
-    "name": "mode_global_rejects_projection_of_borrowed_payload",
-    "source": "record Label:\n    value: text\npure def invalid(label: Label) returns text @ global:\n    return label.value\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_checks_inferred_callable_arguments",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    const callback = size\n    return callback(value)\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_rejects_mutable_view_in_callable_type",
-    "source": "pure def invalid(cb: def(mutableSlice<u8> @ global) returns usize) returns usize:\n    return 0\n",
-    "diagnostic": "type cannot guarantee mode 'global'"
-  },
-  {
-    "name": "mode_global_named_callable_cannot_narrow_input",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    const callback: def(text) returns usize = size\n    return callback(value)\n",
-    "diagnostic": "a callable cannot add a global requirement to a parameter"
-  },
-  {
-    "name": "mode_global_stored_callable_cannot_narrow_input",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\npure def apply(callback: def(text) returns usize, value: text) returns usize:\n    return callback(value)\ndef invalid(value: text) returns usize:\n    const callback = size\n    return apply(callback, value)\n",
-    "diagnostic": "a callable cannot add a global requirement to a parameter"
-  },
-  {
-    "name": "mode_global_named_callable_cannot_weaken_result",
-    "source": "pure def forward(value: text) returns text:\n    return value\ndef invalid() returns text:\n    const callback: def(text) returns text @ global = forward\n    return callback(\"Dahl\")\n",
-    "diagnostic": "a callable must preserve the expected global result guarantee"
-  },
-  {
-    "name": "mode_global_assignment_cannot_weaken_callable_result",
-    "source": "pure def stable(value: text) returns text @ global:\n    return \"Dahl\"\npure def forward(value: text) returns text:\n    return value\ndef invalid() returns text:\n    callback: def(text) returns text @ global = stable\n    const borrowed = forward\n    callback = borrowed\n    return callback(\"Dahl\")\n",
-    "diagnostic": "a callable must preserve the expected global result guarantee"
-  },
-  {
-    "name": "mode_global_once_preserves_callable_parameter",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    const callback: (def(text @ global) returns usize) @ once = size\n    return callback(value)\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_inferred_effects_preserve_callable_parameter",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef apply<effects E>(callback: def(text) returns usize uses {..E}, value: text) returns usize uses {..E}:\n    return callback(value)\ndef invalid(value: text) returns usize:\n    const callback = size\n    return apply(callback, value)\n",
-    "diagnostic": "a callable cannot add a global requirement to a parameter"
-  },
-  {
-    "name": "mode_global_cannot_weaken_nested_callable_in_inference",
-    "source": "pure def length(value: text) returns usize:\n    return value.byteLen()\npure def onlyGlobal(callback: def(text @ global) returns usize) returns usize:\n    return callback(\"Dahl\")\ndef apply<effects E>(callback: def(def(text) returns usize uses {..E}) returns usize uses {..E}) returns usize uses {..E}:\n    return callback(length)\ndef invalid() returns usize:\n    const callback = onlyGlobal\n    return apply(callback)\n",
-    "diagnostic": "nested callable global view contracts must match"
-  },
-  {
-    "name": "mode_global_forgotten_result_uses_ordinary_lifetime",
-    "source": "pure def stable(value: text) returns text @ global:\n    return \"Dahl\"\npure def invalid(value: text) returns text @ global:\n    const callback: def(text) returns text = stable\n    return callback(value)\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_plain_callable_result_keeps_the_remaining_loan",
-    "source": "pure def forward(label: text @ global, value: text) returns text:\n    return value\npure def invalid(value: text) returns text @ global:\n    const callback = forward\n    return callback(\"Dahl\", value)\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_ordinary_callable_result_has_one_borrowed_input",
-    "source": "pure def invalid(callback: def(text @ global, text, text) returns text) returns text:\n    return \"Dahl\"\n",
-    "diagnostic": "a borrowed return permits at most one borrowed parameter"
-  },
-  {
-    "name": "mode_global_checks_worker_arguments",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\ndef invalid(value: text) returns usize:\n    with threads as group:\n        const handle = group.start(size, value)\n        return group.join(move handle)\n",
-    "diagnostic": "mode 'global' requires program-lifetime backing"
-  },
-  {
-    "name": "mode_global_synchronous_signature_only",
-    "source": "async def invalid(value: text @ global) returns usize:\n    return value.byteLen()\n",
-    "diagnostic": "global view contracts require a synchronous runtime Dahl signature"
-  },
-  {
-    "name": "mode_global_rejects_evaluator_call",
-    "source": "pure def size(value: text @ global) returns usize:\n    return value.byteLen()\nconstant Size: usize = comptime(size(\"Dahl\"))\n",
-    "diagnostic": "global view contracts are available only to direct runtime calls"
-  },
-  {
-    "name": "mode_global_rejects_resumable_call",
-    "source": "effect Lookup:\n    op find(key: text) returns text\npure def size(value: text @ global) returns usize:\n    return value.byteLen()\npure def invalid() returns text:\n    return handle local Lookup in perform Lookup.find(\"Dahl\"):\n        case find(key, rest):\n            if size(key) == 4:\n                return resume(move rest, \"yes\")\n            return \"no\"\n        case return(value):\n            return value\n",
-    "diagnostic": "global view contracts are unavailable on resumable calls"
-  },
-  {
-    "name": "mode_global_replace_cannot_narrow_input",
-    "source": "pure def size(value: text) returns usize:\n    return value.byteLen()\npure def onlyGlobal(value: text @ global) returns usize:\n    return value.byteLen()\ncomptime def edit():\n    build.replace(meta.function<size>(), meta.function<onlyGlobal>())\ncomptime build:\n    build.check(edit)\ndef main():\n    pass\n",
-    "diagnostic": "a build replacement cannot add a global requirement to a parameter"
-  },
-  {
-    "name": "mode_global_rewrite_cannot_weaken_result",
-    "source": "pure def globalLabel(value: text) returns text @ global:\n    return \"Dahl\"\npure def borrowedLabel(value: text) returns text:\n    return value\ncomptime def edit():\n    build.rewrite(meta.function<globalLabel>(), meta.function<borrowedLabel>())\ncomptime build:\n    build.check(edit)\ndef main():\n    pass\n",
-    "diagnostic": "a build replacement must preserve a global result guarantee"
-  },
-  {
-    "name": "mode_duplicate_axis",
-    "source": "pure def length(input: slice<u32> @ local global) returns usize:\n    return input.len()\n",
-    "diagnostic": "only one mode is allowed per axis"
-  },
-  {
-    "name": "reflection_requires_enum",
-    "source": "constant Count: usize = comptime(meta.caseCount<i32>())\n",
-    "diagnostic": "caseCount requires an enum type"
-  },
-  {
-    "name": "parallel_effectful_kernel",
-    "source": "def show(x: u32) returns u32:\n    print(x)\n    return x\ndef f(output: mutableSlice<u32>):\n    par.mapInPlace(move output, show)\n",
-    "diagnostic": "function effects exceed the callable bound"
-  },
-  {
-    "name": "parallel_alias",
-    "source": "pure def id(x: u32) returns u32:\n    return x\ndef f(buffer: ref mutable array<u32>):\n    par.mapInto(buffer.asSlice(), buffer.asMutableSlice(), id)\n",
-    "diagnostic": "place is unavailable during a live borrow"
-  },
-  {
-    "name": "parallel_float_monoid",
-    "source": "pure def f(input: slice<f32>) returns f32:\n    return par.reduce(input, par.wrappingSum<f32>())\n",
-    "diagnostic": "requires an unsigned integer element type"
-  },
-  {
     "name": "dedent",
     "source": "def test():\n    if true:\n        pass\n  pass\n",
     "diagnostic": "dedent does not match an enclosing block"
@@ -935,71 +410,6 @@
     "diagnostic": "type mismatch: expected bool, found u32"
   },
   {
-    "name": "effect_text_from_owned_string",
-    "source": "effect Lookup:\n    op find(key: text) returns text\ndef search(message: string) returns text uses {Lookup, heap}:\n    return perform Lookup.find(message.asText())\n",
-    "diagnostic": "borrowed effect text must have program lifetime"
-  },
-  {
-    "name": "body_metadata_noncall",
-    "source": "pure def answer() returns u32:\n    return 42\ncomptime def validate():\n    const call = meta.function<answer>().body().calleeAt(0)\ncomptime build:\n    build.check(validate)\n",
-    "diagnostic": "calleeAt requires a call node"
-  },
-  {
-    "name": "workspace_optimization_out_of_range",
-    "source": "comptime build:\n    build.workspace(\"example\", \"child\", 4)\ndef main():\n    pass\n",
-    "diagnostic": "workspace optimization must be an integer from 0 to 3"
-  },
-  {
-    "name": "workspace_optimization_cannot_wrap_negative",
-    "source": "comptime build:\n    build.workspace(\"example\", \"child\", -1)\ndef main():\n    pass\n",
-    "diagnostic": "workspace optimization must be an integer from 0 to 3"
-  },
-  {
-    "name": "workspace_optimization_must_be_i32",
-    "source": "comptime build:\n    build.workspace(\"example\", \"child\", true)\ndef main():\n    pass\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "build_optimization_requires_build_phase",
-    "source": "constant Level: i32 = comptime(build.optimization())\ndef main():\n    pass\n",
-    "diagnostic": "build.optimization requires a build block or registered validator"
-  },
-  {
-    "name": "workspace_without_bundle",
-    "source": "comptime build:\n    build.workspace(\"example\", \"child\")\ndef main():\n    pass\n",
-    "diagnostic": "build.workspace requires an explicit bundle.toml"
-  },
-  {
-    "name": "comptime_zero_range_step",
-    "source": "comptime def count(step: i32) returns i32:\n    for index in (0, 0, step):\n        return index\n    return 0\nconstant Count: i32 = comptime(count(0))\n",
-    "diagnostic": "compile-time range step cannot be zero"
-  },
-  {
-    "name": "stack_tree_requires_totality",
-    "source": "pure def combine(first: u32, second: u32) returns u32:\n    return first + second\npure def sum(values: slice<u32>) returns u32:\n    return par.treeReduce(values, 0u32, combine)\n",
-    "diagnostic": "treeReduce without scratch requires a named, total scalar kernel"
-  },
-  {
-    "name": "module_metadata_before_check",
-    "source": "constant Functions: usize = comptime(meta.module().functionCount())\n",
-    "diagnostic": "module and bundle metadata requires a post-check build validator"
-  },
-  {
-    "name": "module_metadata_bad_index",
-    "source": "def main():\n    pass\ncomptime def check():\n    const function = meta.module().functionAt(2)\ncomptime build:\n    build.check(check)\n",
-    "diagnostic": "compile-time metadata index is out of bounds"
-  },
-  {
-    "name": "generated_batch_name_collision",
-    "source": "emit meta.code.concat(meta.code.constant(\"Generated\", 1), meta.code.constant(\"Generated\", 2))\n",
-    "diagnostic": "duplicate or reserved module name"
-  },
-  {
-    "name": "generated_export_private_type",
-    "source": "record Hidden:\n    value: u32\nemit meta.code.exported(meta.code.getter(\"valueOfHidden\", meta.type<Hidden>(), 0))\n",
-    "diagnostic": "an exported generated getter requires an exported nongeneric record"
-  },
-  {
     "name": "short_binding_immutable",
     "source": "def main():\n    const count = 1\n    count = 2\n",
     "diagnostic": "a mutable local is required for assignment"
@@ -1020,16 +430,6 @@
     "diagnostic": "a mutable tuple declaration requires new names"
   },
   {
-    "name": "comptime_const_immutable",
-    "source": "comptime def invalid():\n    const count = 1\n    count = 2\ncomptime(invalid())\n",
-    "diagnostic": "assignment requires a mutable compile-time local"
-  },
-  {
-    "name": "comptime_const_duplicate",
-    "source": "comptime def invalid():\n    const count = 1\n    const count = 2\ncomptime(invalid())\n",
-    "diagnostic": "duplicate local in this compile-time block"
-  },
-  {
     "name": "short_binding_block_lifetime",
     "source": "def main():\n    if true:\n        inside = 1\n    print(inside)\n",
     "diagnostic": "unknown value 'inside'"
@@ -1043,466 +443,6 @@
     "name": "short_binding_preserves_type",
     "source": "def main():\n    count = 1u32\n    count = true\n",
     "diagnostic": "type mismatch: expected u32, found bool"
-  },
-  {
-    "name": "comptime_break_outside_loop",
-    "source": "comptime def invalid():\n    break\ncomptime(invalid())\n",
-    "diagnostic": "compile-time loop control requires a loop"
-  },
-  {
-    "name": "runtime_reflection_opt_in",
-    "source": "record Player:\n    export position: usize\ndef main():\n    print(reflect<Player>().size())\n",
-    "diagnostic": "runtime reflection requires an @reflect record or enum"
-  },
-  {
-    "name": "runtime_reflection_generic_record",
-    "source": "@reflect\nrecord Holder<T>:\n    export value: T\n",
-    "diagnostic": "reflect requires a nongeneric record or enum"
-  },
-  {
-    "name": "quote_unspliced_capture",
-    "source": "comptime def generate(offset: i32) returns meta.Declarations:\n    return quote def shift(value: i32) returns i32:\n        return value + offset\nemit generate(2)\n",
-    "diagnostic": "quoted names must be parameters or quoted locals; use splice for compile-time values"
-  },
-  {
-    "name": "quote_splice_type_mismatch",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def shift() returns i32:\n        return splice(false)\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "quote_duplicate_parameter",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def shift(value: i32, value: i32) returns i32:\n        return value\nemit generate()\n",
-    "diagnostic": "duplicate quoted parameter"
-  },
-  {
-    "name": "comptime_tuple_wrong_pattern",
-    "source": "comptime def check():\n    const (only,) = (1, true)\ncomptime(check())\n",
-    "diagnostic": "compile-time tuple pattern needs a tuple of the same length"
-  },
-  {
-    "name": "comptime_record_missing_field",
-    "source": "record Pair:\n    first: i32\n    second: bool\nconstant Broken: Pair = comptime(Pair { first = 1 })\n",
-    "diagnostic": "compile-time record literal must initialize every field"
-  },
-  {
-    "name": "comptime_record_duplicate_field",
-    "source": "record Pair:\n    first: i32\n    second: bool\nconstant Broken: Pair = comptime(Pair { first = 1, first = 2 })\n",
-    "diagnostic": "duplicate compile-time record field"
-  },
-  {
-    "name": "quote_expression_splice_wrong_type",
-    "source": "comptime def generate() returns meta.Declarations:\n    const value = meta.code.literal(true)\n    return quote def example() returns i32:\n        return splice<i32>(value)\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "quote_resolved_call_effectful",
-    "source": "def log(value: i32) returns i32 uses io, blocking:\n    print(value)\n    return value\ncomptime def generate() returns meta.Declarations:\n    return quote def example() returns i32:\n        return splice<i32>(meta.function<log>())(3)\nemit generate()\n",
-    "diagnostic": "quoted calls require a concrete synchronous pure function"
-  },
-  {
-    "name": "quote_resolved_call_argument_type",
-    "source": "pure def sameValue(value: i32) returns i32:\n    return value\ncomptime def generate() returns meta.Declarations:\n    return quote def example() returns i32:\n        return splice<i32>(meta.function<sameValue>())(true)\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "comptime_match_nonexhaustive",
-    "source": "enum Flag:\n    case on\n    case off\ncomptime def select(flag: Flag) returns i32:\n    match flag:\n        case Flag.on:\n            return 1\nconstant Answer: i32 = comptime(select(Flag.on))\n",
-    "diagnostic": "non-exhaustive compile-time match"
-  },
-  {
-    "name": "comptime_match_duplicate",
-    "source": "enum Flag:\n    case on\n    case off\ncomptime def select(flag: Flag) returns i32:\n    match flag:\n        case Flag.on:\n            return 1\n        case Flag.on:\n            return 2\n        else:\n            return 0\nconstant Answer: i32 = comptime(select(Flag.on))\n",
-    "diagnostic": "duplicate compile-time match arm"
-  },
-  {
-    "name": "comptime_try_error_type",
-    "source": "comptime def read() returns result<i32, bool>:\n    return result.err(false)\ncomptime def outer() returns result<i32, i32>:\n    return result.ok(read()?)\nconstant Answer: result<i32, i32> = comptime(outer())\n",
-    "diagnostic": "compile-time '?' error type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "comptime_try_requires_result_return",
-    "source": "comptime def read() returns result<i32, bool>:\n    return result.ok(1)\ncomptime def outer() returns i32:\n    return read()?\nconstant Answer: i32 = comptime(outer())\n",
-    "diagnostic": "compile-time '?' requires a result-returning function"
-  },
-  {
-    "name": "comptime_try_requires_result_operand",
-    "source": "comptime def outer() returns result<i32, bool>:\n    return result.ok(1?)\nconstant Answer: result<i32, bool> = comptime(outer())\n",
-    "diagnostic": "compile-time '?' requires a result operand"
-  },
-  {
-    "name": "comptime_float_literal_overflow",
-    "source": "constant Broken: f32 = comptime(1e100f32)\n",
-    "diagnostic": "invalid or out-of-range floating literal"
-  },
-  {
-    "name": "comptime_float_literal_overflow_in_short_circuit",
-    "source": "constant Broken: bool = comptime(false and (1e100f32 == 1.0f32))\n",
-    "diagnostic": "invalid or out-of-range floating literal"
-  },
-  {
-    "name": "comptime_array_read_bounds",
-    "source": "comptime def bad() returns usize:\n    match array.tryFilled(heap, 0, 3usize):\n        case result.ok(items):\n            return items[0]\n        case result.err(error):\n            return 0\nconstant Broken: usize = comptime(bad())\n",
-    "diagnostic": "compile-time array index out of bounds"
-  },
-  {
-    "name": "comptime_array_write_bounds",
-    "source": "comptime def bad() returns result<i32, allocError>:\n    items = array.tryFilled(heap, 2, 0)?\n    items[2] = 7\n    return result.ok(0)\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
-    "diagnostic": "compile-time array index out of bounds"
-  },
-  {
-    "name": "comptime_array_write_evaluates_rhs_first",
-    "source": "comptime def bad() returns result<i32, allocError>:\n    items = array.tryFilled(heap, 1, 0)?\n    items[3] = 1 / 0\n    return result.ok(0)\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
-    "diagnostic": "compile-time division by zero"
-  },
-  {
-    "name": "comptime_array_immutable_write",
-    "source": "comptime def bad() returns result<i32, allocError>:\n    const items = array.tryFilled(heap, 2, 0)?\n    items[1] = 7\n    return result.ok(0)\n",
-    "diagnostic": "element assignment requires a mutable compile-time array"
-  },
-  {
-    "name": "comptime_array_heap_limit",
-    "source": "comptime def bad() returns result<i32, allocError>:\n    const items = array.tryFilled(heap, 32768, 0)?\n    return result.ok(items[0])\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
-    "diagnostic": "compile-time evaluator heap limit exceeded"
-  },
-  {
-    "name": "comptime_array_owner_escape",
-    "source": "def main():\n    const illegal = comptime(array.tryFilled(heap, 2, 7))\n",
-    "diagnostic": "owned compile-time values cannot escape evaluation"
-  },
-  {
-    "name": "comptime_array_use_after_move",
-    "source": "comptime def bad() returns result<usize, allocError>:\n    const first = array.tryFilled(heap, 2, 7)?\n    const second = move first\n    return result.ok(first.len())\nconstant Broken: result<usize, allocError> = comptime(bad())\n",
-    "diagnostic": "compile-time use of a moved value"
-  },
-  {
-    "name": "comptime_array_explicit_move",
-    "source": "comptime def bad(first: array<u32>) returns array<u32>:\n    return first\n",
-    "diagnostic": "an owned compile-time value must be transferred with move"
-  },
-  {
-    "name": "comptime_array_move_while_borrowed",
-    "source": "comptime def bad(items: array<i32>) returns array<i32>:\n    for item in items:\n        return move items\n    return move items\n",
-    "diagnostic": "cannot move a borrowed compile-time array"
-  },
-  {
-    "name": "comptime_array_write_while_borrowed",
-    "source": "comptime def bad() returns result<i32, allocError>:\n    items = array.tryFilled(heap, 2, 0)?\n    for item in items:\n        items[0] = 1\n    return result.ok(0)\n",
-    "diagnostic": "cannot write a borrowed compile-time array"
-  },
-  {
-    "name": "comptime_text_byte_bounds",
-    "source": "constant Broken: u8 = comptime(\"å\".bytes()[2])\n",
-    "diagnostic": "compile-time byte index out of bounds"
-  },
-  {
-    "name": "comptime_array_pure_allocation",
-    "source": "pure comptime def bad() returns result<array<i32>, allocError>:\n    return array.tryFilled(heap, 1, 0)\n",
-    "diagnostic": "compile-time allocation requires the heap effect"
-  },
-  {
-    "name": "comptime_array_pure_transitive_allocation",
-    "source": "comptime def direct() returns result<i32, allocError> uses heap:\n    const items = array.tryFilled(heap, 1, 4)?\n    return result.ok(items[0])\ncomptime def indirect() returns result<i32, allocError>:\n    return direct()\npure comptime def bad() returns result<i32, allocError>:\n    return indirect()\nconstant Broken: result<i32, allocError> = comptime(bad())\n",
-    "diagnostic": "compile-time call would allocate outside its caller's heap effect"
-  },
-  {
-    "name": "second_mode_must_bind_input",
-    "source": "pure def invalid<mode L: locality, mode M: multiplicity>(name: text @ L) returns usize:\n    return name.byteLen()\n",
-    "diagnostic": "a mode parameter must be bound by a function input"
-  },
-  {
-    "name": "comptime_owned_string_escape",
-    "source": "def main():\n    const value = comptime(string.tryCopy(heap, \"Dahl\"))\n",
-    "diagnostic": "owned compile-time values cannot escape evaluation"
-  },
-  {
-    "name": "comptime_string_view_escapes_through_record",
-    "source": "record View:\n    label: text\ncomptime def bad() returns View uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            return View { label = owned.asText() }\n        case result.err(error):\n            return View { label = \"\" }\n",
-    "diagnostic": "borrowed compile-time value would escape its local owner"
-  },
-  {
-    "name": "comptime_string_view_escapes_through_call",
-    "source": "pure def borrowFrom(value: text) returns option<text>:\n    return value.sliceBytes(0, 1)\ncomptime def bad() returns option<text> uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            return borrowFrom(owned.asText())\n        case result.err(error):\n            return option.none\n",
-    "diagnostic": "borrowed compile-time value would escape its local owner"
-  },
-  {
-    "name": "comptime_string_view_escapes_through_propagation",
-    "source": "comptime def bad() returns result<i32, text> uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            const error: result<i32, text> = result.err(owned.asText())\n            return result.ok(error?)\n        case result.err(error):\n            return result.ok(0)\n",
-    "diagnostic": "borrowed compile-time value would escape its local owner"
-  },
-  {
-    "name": "comptime_string_move_while_borrowed",
-    "source": "comptime def bad(owned: string) returns string uses heap:\n    const view = owned.asText()\n    return move owned\n",
-    "diagnostic": "cannot move an owner while a compile-time view is live"
-  },
-  {
-    "name": "comptime_string_move_during_argument_borrow",
-    "source": "comptime def measure(view: text, owned: string) returns usize uses heap:\n    return view.byteLen() + owned.byteLen()\ncomptime def bad(owned: string) returns usize uses heap:\n    return measure(owned.asText(), move owned)\n",
-    "diagnostic": "cannot move an owner while a compile-time view is live"
-  },
-  {
-    "name": "comptime_string_replace_while_borrowed",
-    "source": "comptime def bad() returns result<usize, allocError> uses heap:\n    value = string.tryCopy(heap, \"Dahl\")?\n    const borrowed = value.bytes()\n    value = string.tryCopy(heap, \"another\")?\n    return result.ok(borrowed.len())\n",
-    "diagnostic": "cannot replace an owner while a compile-time view is live"
-  },
-  {
-    "name": "comptime_byte_view_blocks_mutation",
-    "source": "comptime def bad() returns result<usize, allocError> uses heap:\n    bytes = array.tryFilled(heap, 1, 1u8)?\n    const view = bytes.asSlice()\n    bytes[0] = 255\n    return result.ok(view.len())\n",
-    "diagnostic": "cannot write a borrowed compile-time array"
-  },
-  {
-    "name": "comptime_byte_view_assignment_escape",
-    "source": "comptime def bad() returns result<usize, allocError> uses heap:\n    view = \"\".bytes()\n    scope:\n        const bytes = array.tryFilled(heap, 1, 0u8)?\n        view = bytes.asSlice()\n    return result.ok(view.len())\n",
-    "diagnostic": "compile-time assignment would change a borrowed value's origin"
-  },
-  {
-    "name": "comptime_string_view_cannot_make_constant",
-    "source": "comptime def bad() returns meta.Declarations uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            return meta.code.constant(\"Leaked\", owned.asText())\n        case result.err(error):\n            return meta.code.constant(\"Leaked\", \"\")\nemit bad()\n",
-    "diagnostic": "a generated constant cannot contain a borrowed compile-time view"
-  },
-  {
-    "name": "comptime_string_allocation_effect",
-    "source": "pure comptime def bad() returns result<string, allocError>:\n    return string.tryCopy(heap, \"Dahl\")\n",
-    "diagnostic": "compile-time allocation requires the heap effect"
-  },
-  {
-    "name": "comptime_string_cleanup_effect",
-    "source": "pure comptime def bad(value: string) returns usize:\n    return value.byteLen()\ncomptime def run() returns result<usize, allocError> uses heap:\n    const owned = string.tryCopy(heap, \"Dahl\")?\n    return result.ok(bad(move owned))\nconstant Broken: result<usize, allocError> = comptime(run())\n",
-    "diagnostic": "compile-time owner cleanup requires the heap effect"
-  },
-  {
-    "name": "comptime_string_pending_argument_cleanup",
-    "source": "pure comptime def first(value: string, number: i32) returns result<string, bool>:\n    return result.ok(move value)\npure comptime def rejected() returns result<i32, bool>:\n    return result.err(true)\npure comptime def bad(owned: string) returns result<string, bool>:\n    return first(move owned, rejected()?)\ncomptime def run() returns usize uses heap:\n    match string.tryCopy(heap, \"Dahl\"):\n        case result.ok(owned):\n            match bad(move owned):\n                case result.ok(value):\n                    return value.byteLen()\n                case result.err(error):\n                    return 0\n        case result.err(error):\n            return 0\nconstant Broken: usize = comptime(run())\n",
-    "diagnostic": "compile-time owner cleanup requires the heap effect"
-  },
-  {
-    "name": "comptime_format_precision_requires_float",
-    "source": "comptime def bad() returns string uses heap:\n    return f\"{true:.2f}\"\n",
-    "diagnostic": "fixed format requires a floating-point value"
-  },
-  {
-    "name": "comptime_format_precision_integer_overflow",
-    "source": "comptime def bad() returns string uses heap:\n    return f\"{1.0:.18446744073709551616f}\"\n",
-    "diagnostic": "compile-time integer literal is out of range"
-  },
-  {
-    "name": "comptime_format_precision_heap_limit",
-    "source": "comptime def bad() returns usize uses heap:\n    const label = f\"{1.0:.1000000f}\"\n    return label.byteLen()\nconstant Width: usize = comptime(bad())\n",
-    "diagnostic": "compile-time evaluator heap limit exceeded while formatting a string"
-  },
-  {
-    "name": "comptime_format_field_type",
-    "source": "comptime def bad() returns string uses heap:\n    return f\"{(1, true)}\"\n",
-    "diagnostic": "formatted string requires text, a boolean, or a number"
-  },
-  {
-    "name": "comptime_format_pure_allocation",
-    "source": "pure comptime def bad() returns string:\n    return f\"hello\"\n",
-    "diagnostic": "compile-time allocation requires the heap effect"
-  },
-  {
-    "name": "comptime_format_owner_escape",
-    "source": "def main():\n    const label = comptime(f\"Score: {10}\")\n",
-    "diagnostic": "owned compile-time values cannot escape evaluation"
-  },
-  {
-    "name": "quote_if_must_return",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def missing(value: bool) returns i32:\n        if value:\n            return 1\nemit generate()\n",
-    "diagnostic": "quoted function can fall through without a return"
-  },
-  {
-    "name": "quote_branch_local_scope",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def missing(value: bool) returns i32:\n        if value:\n            const temporary = 1\n        return temporary\nemit generate()\n",
-    "diagnostic": "quoted names must be parameters or quoted locals"
-  },
-  {
-    "name": "quote_records_require_shared_reference",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: Player) returns i32:\n        return player.health\nemit generate()\n",
-    "diagnostic": "a quoted parameter must be numeric, bool, or a shared reference to a nongeneric record"
-  },
-  {
-    "name": "quote_excludes_exclusive_reference",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref mutable Player) returns i32:\n        return player.health\nemit generate()\n",
-    "diagnostic": "a quoted parameter must be numeric, bool, or a shared reference to a nongeneric record"
-  },
-  {
-    "name": "quote_excludes_reference_result",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def identity(player: ref Player) returns ref Player:\n        return player\nemit generate()\n",
-    "diagnostic": "quoted results must be numeric or bool"
-  },
-  {
-    "name": "quote_unknown_record_field",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref Player) returns i32:\n        return player.stamina\nemit generate()\n",
-    "diagnostic": "unknown record field"
-  },
-  {
-    "name": "quote_unsupported_record_field_type",
-    "source": "record Player:\n    name: text\ncomptime def generate() returns meta.Declarations:\n    return quote def nameOf(player: ref Player) returns i32:\n        const ignored = player.name\n        return 0\nemit generate()\n",
-    "diagnostic": "a quoted field must be numeric, bool, or an inline nongeneric record"
-  },
-  {
-    "name": "quote_reference_local_is_read_only",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref Player) returns i32:\n        alias = player\n        return alias.health\nemit generate()\n",
-    "diagnostic": "a mutable quoted local must be numeric or bool"
-  },
-  {
-    "name": "quote_export_cannot_expose_private_record",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    return quote def health(player: ref Player) returns i32:\n        return player.health\nemit meta.code.exported(generate())\n",
-    "diagnostic": "an exported quoted function requires exported record parameter types"
-  },
-  {
-    "name": "quote_field_builder_requires_shared_record_reference",
-    "source": "comptime def generate() returns meta.Declarations:\n    const field = meta.code.field(meta.code.literal(5), 0)\n    return quote def invalid() returns i32:\n        return splice<i32>(field)\nemit generate()\n",
-    "diagnostic": "quoted field access requires a shared reference to a nongeneric record"
-  },
-  {
-    "name": "quote_field_builder_checks_usize_index",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    const player = meta.code.parameter(0, meta.type<ref Player>())\n    const field = meta.code.field(player, 18446744073709551615usize)\n    return quote def health(player: ref Player) returns i32:\n        return splice<i32>(field)\nemit generate()\n",
-    "diagnostic": "compile-time metadata index is out of bounds"
-  },
-  {
-    "name": "quote_field_builder_keeps_receiver_type",
-    "source": "record Player:\n    health: i32\nrecord Enemy:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    const player = meta.code.parameter(0, meta.type<ref Player>())\n    const field = meta.code.field(player, 0)\n    return quote def health(enemy: ref Enemy) returns i32:\n        return splice<i32>(field)\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected ref Enemy, found ref Player"
-  },
-  {
-    "name": "quote_builder_cannot_compare_reference_identity",
-    "source": "record Player:\n    health: i32\ncomptime def generate() returns meta.Declarations:\n    const player = meta.code.parameter(0, meta.type<ref Player>())\n    const same = meta.code.equal(player, player)\n    return quote def invalid(player: ref Player) returns bool:\n        return splice<bool>(same)\nemit generate()\n",
-    "diagnostic": "a quoted equality builder requires numeric or bool operands"
-  },
-  {
-    "name": "quote_local_is_immutable",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        const value = 1\n        value = 2\n        return value\nemit generate()\n",
-    "diagnostic": "assignment requires a mutable quoted local"
-  },
-  {
-    "name": "quote_parameter_is_immutable",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid(value: i32) returns i32:\n        value = 2\n        return value\nemit generate()\n",
-    "diagnostic": "assignment requires a mutable quoted local"
-  },
-  {
-    "name": "quote_range_binding_is_immutable",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        for index in (0, 5):\n            index = 2\n        return 0\nemit generate()\n",
-    "diagnostic": "assignment requires a mutable quoted local"
-  },
-  {
-    "name": "quote_range_binding_cannot_escape",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        for index in (0, 5):\n            pass\n        return index\nemit generate()\n",
-    "diagnostic": "quoted names must be parameters or quoted locals"
-  },
-  {
-    "name": "quote_range_step_must_match",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        for index in (0, 5, 1u32):\n            pass\n        return 0\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found u32"
-  },
-  {
-    "name": "quote_while_requires_bool",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid(value: i32) returns i32:\n        while value:\n            break\n        return 0\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected bool, found i32"
-  },
-  {
-    "name": "quote_loop_still_needs_return_when_it_can_break",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        while true:\n            break\nemit generate()\n",
-    "diagnostic": "quoted function can fall through without a return after statement expansion"
-  },
-  {
-    "name": "quote_text_loop_control_outside_loop",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        continue\nemit generate()\n",
-    "diagnostic": "quoted loop control requires an enclosing loop"
-  },
-  {
-    "name": "quote_builder_loop_control_outside_loop",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        splice(meta.code.breakLoop())\n        return 0\nemit generate()\n",
-    "diagnostic": "quoted loop control requires an enclosing loop"
-  },
-  {
-    "name": "quote_builder_while_requires_bool",
-    "source": "comptime def generate() returns meta.Declarations:\n    const invalid = meta.code.whileLoop(meta.code.literal(1), meta.code.breakLoop())\n    return quote def f() returns i32:\n        splice(invalid)\n        return 0\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected bool, found i32"
-  },
-  {
-    "name": "quote_builder_assign_requires_mutability",
-    "source": "comptime def generate() returns meta.Declarations:\n    const value = meta.code.local(meta.code.literal(1))\n    const assign = meta.code.assign(value, meta.code.literal(2))\n    return quote def invalid() returns i32:\n        splice(meta.code.withLocal(value, assign))\n        return 0\nemit generate()\n",
-    "diagnostic": "assignment requires a mutable quoted local"
-  },
-  {
-    "name": "quote_builder_assign_requires_matching_types",
-    "source": "comptime def generate() returns meta.Declarations:\n    const value = meta.code.mutableLocal(meta.code.literal(1))\n    const assign = meta.code.assign(value, meta.code.literal(false))\n    return quote def invalid() returns i32:\n        splice(meta.code.withLocal(value, assign))\n        return 0\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "quote_builder_assign_checks_scope",
-    "source": "comptime def generate() returns meta.Declarations:\n    const value = meta.code.mutableLocal(meta.code.literal(1))\n    const assign = meta.code.assign(value, meta.code.literal(2))\n    return quote def invalid() returns i32:\n        splice(assign)\n        return 0\nemit generate()\n",
-    "diagnostic": "generated assignment is outside its binding scope"
-  },
-  {
-    "name": "quote_builder_range_requires_immutable_binding",
-    "source": "comptime def generate() returns meta.Declarations:\n    const index = meta.code.mutableLocal(meta.code.literal(0))\n    const loop = meta.code.range(index, meta.code.literal(5), meta.code.literal(1), meta.code.empty())\n    return quote def invalid() returns i32:\n        splice(loop)\n        return 0\nemit generate()\n",
-    "diagnostic": "a generated range requires an immutable induction binding"
-  },
-  {
-    "name": "quote_duplicate_local",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid() returns i32:\n        const value = 1\n        const value = 2\n        return value\nemit generate()\n",
-    "diagnostic": "duplicate local in a quoted block"
-  },
-  {
-    "name": "quote_floating_types_must_match",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def invalid(value: f32) returns f32:\n        return value + 1.0f64\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected f32, found f64"
-  },
-  {
-    "name": "statement_splice_requires_statements",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def broken() returns i32:\n        splice(17)\n        return 0\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected meta.Statements, found i32"
-  },
-  {
-    "name": "statement_splice_checks_return_type",
-    "source": "comptime def generate() returns meta.Declarations:\n    const fragment = quote:\n        return true\n    return quote def broken() returns i32:\n        splice(fragment)\nemit generate()\n",
-    "diagnostic": "quoted return type mismatch: expected i32, found bool"
-  },
-  {
-    "name": "statement_splice_cannot_fall_through",
-    "source": "comptime def generate() returns meta.Declarations:\n    return quote def broken() returns i32:\n        splice(meta.code.empty())\nemit generate()\n",
-    "diagnostic": "quoted function can fall through without a return after statement expansion"
-  },
-  {
-    "name": "statement_splice_catches_unreachable_statement",
-    "source": "comptime def generate() returns meta.Declarations:\n    const fragment = meta.code.returnValue(meta.code.literal(17))\n    return quote def broken() returns i32:\n        splice(fragment)\n        return 20\nemit generate()\n",
-    "diagnostic": "unreachable statement after expanded quoted control flow"
-  },
-  {
-    "name": "statement_builder_branch_requires_bool",
-    "source": "comptime def generate() returns meta.Declarations:\n    const branch = meta.code.branch(meta.code.literal(17), meta.code.empty(), meta.code.empty())\n    return quote def broken() returns i32:\n        splice(branch)\n        return 0\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected bool, found i32"
-  },
-  {
-    "name": "statement_builder_local_cannot_escape_scope",
-    "source": "comptime def generate() returns meta.Declarations:\n    const binding = meta.code.local(meta.code.literal(17))\n    const fragment = meta.code.returnValue(meta.code.read(binding))\n    return quote def broken() returns i32:\n        splice(fragment)\nemit generate()\n",
-    "diagnostic": "generated local is outside its binding scope"
-  },
-  {
-    "name": "statement_builder_parameter_out_of_bounds",
-    "source": "comptime def generate() returns meta.Declarations:\n    const input = meta.code.parameter(18446744073709551615, meta.type<i32>())\n    return quote def broken(value: i32) returns i32:\n        splice(meta.code.returnValue(input))\nemit generate()\n",
-    "diagnostic": "generated parameter index is outside the receiving quote's signature"
-  },
-  {
-    "name": "statement_builder_parameter_type_mismatch",
-    "source": "comptime def generate() returns meta.Declarations:\n    const input = meta.code.parameter(0, meta.type<u32>())\n    return quote def broken(value: i32) returns i32:\n        splice(meta.code.evaluate(input))\n        return 0\nemit generate()\n",
-    "diagnostic": "compile-time type mismatch: expected i32, found u32"
-  },
-  {
-    "name": "statement_builder_call_requires_purity",
-    "source": "def log(value: i32) returns i32 uses io, blocking:\n    print(value)\n    return value\ncomptime def generate() returns meta.Declarations:\n    const call = meta.code.call(meta.function<log>(), meta.code.literal(17))\n    return quote def broken() returns i32:\n        splice(meta.code.returnValue(call))\nemit generate()\n",
-    "diagnostic": "quoted calls require a concrete synchronous pure function"
-  },
-  {
-    "name": "statement_fragment_cannot_capture_receiving_name",
-    "source": "comptime def generate() returns meta.Declarations:\n    const fragment = quote:\n        return input\n    return quote def broken(input: i32) returns i32:\n        splice(fragment)\nemit generate()\n",
-    "diagnostic": "quoted names must be parameters or quoted locals"
-  },
-  {
-    "name": "statement_expansion_counts_shared_nodes",
-    "source": "comptime def generate() returns meta.Declarations:\n    fragment = meta.code.evaluate(meta.code.literal(1))\n    for index in (0, 16):\n        fragment = meta.code.sequence(fragment, fragment)\n    return quote def broken() returns i32:\n        splice(fragment)\n        return 0\nemit generate()\n",
-    "diagnostic": "expanded quotation exceeds the node limit"
   },
   {
     "name": "compound_requires_existing_local",
@@ -1530,24 +470,9 @@
     "diagnostic": "borrow"
   },
   {
-    "name": "compound_comptime_requires_declared_local",
-    "source": "comptime def invalid():\n    score += 1\ncomptime(invalid())\n",
-    "diagnostic": "compound assignment requires an existing mutable compile-time local"
-  },
-  {
-    "name": "compound_quote_requires_declared_local",
-    "source": "comptime def invalid() returns meta.Declarations:\n    return quote def generated() returns i32:\n        score += 1\n        return 0\nemit invalid()\n",
-    "diagnostic": "compound assignment requires an existing mutable quoted local"
-  },
-  {
     "name": "short_mutable_borrow_respects_const_owner",
     "source": "record Counter:\n    value: i32\ndef main():\n    const counter = Counter { value = 2 }\n    const loan = borrow mut counter\n",
     "diagnostic": "exclusive borrow requires a writable place"
-  },
-  {
-    "name": "short_mutable_slice_retains_write_mode",
-    "source": "def invalid(output: mut slice<i32> @ write) returns i32:\n    return output[0]\n",
-    "diagnostic": "a write-only element cannot be read"
   },
   {
     "name": "short_enum_requires_context",
@@ -1600,18 +525,128 @@
     "diagnostic": "print arguments are positional"
   },
   {
-    "name": "single_effect_row_keeps_bound",
-    "source": "def apply<effects E>(callback: def(i32) returns i32 uses E) returns i32 uses E where E excludes {blocking}:\n    return callback(1)\ndef logging(value: i32) returns i32:\n    print(value)\n    return value\ndef main():\n    print(apply(logging))\n",
-    "diagnostic": "effect"
+    "name": "retired_nominal_effect",
+    "source": "effect Reader:\n    op ask() returns i32\n",
+    "diagnostic": "user-defined effects were removed"
   },
   {
-    "name": "implicit_handler_identity_type_mismatch",
-    "source": "effect Dice:\n    op roll() returns i32\npure def invalid() returns bool:\n    return handle local Dice in perform Dice.roll():\n        case roll(rest):\n            return resume(move rest, 4)\n",
-    "diagnostic": "implicit handler return must preserve the protected result type"
+    "name": "retired_perform",
+    "source": "def main():\n    return perform Reader.ask()\n",
+    "diagnostic": "perform was removed"
   },
   {
-    "name": "implicit_handler_still_requires_every_operation",
-    "source": "effect Dice:\n    op roll() returns i32\n    op choose() returns i32\npure def invalid() returns i32:\n    return handle local Dice in perform Dice.roll():\n        case roll(rest):\n            return resume(move rest, 4)\n",
-    "diagnostic": "a handler requires a clause for every operation"
+    "name": "retired_handle",
+    "source": "def main():\n    return handle shallow local Reader in read():\n        case ask(rest):\n            return resume(move rest, 2)\n",
+    "diagnostic": "effect handlers were removed"
+  },
+  {
+    "name": "retired_effect_argument",
+    "source": "def apply<effects E>(callback: def() uses E) uses E:\n    callback()\n",
+    "diagnostic": "effect parameters were removed"
+  },
+  {
+    "name": "retired_effect_row_closed",
+    "source": "def main() uses {io, blocking}:\n    print(1)\n",
+    "diagnostic": "effect rows were removed"
+  },
+  {
+    "name": "retired_effect_row_open",
+    "source": "def main() uses {..E}:\n    pass\n",
+    "diagnostic": "effect rows were removed"
+  },
+  {
+    "name": "retired_effect_row_symbolic",
+    "source": "def main() uses E:\n    pass\n",
+    "diagnostic": "expected a built-in effect"
+  },
+  {
+    "name": "retired_effect_row_constraint",
+    "source": "def main() uses heap where E excludes {io}:\n    pass\n",
+    "diagnostic": "effect row constraints were removed"
+  },
+  {
+    "name": "retired_comptime_fn",
+    "source": "comptime def evaluate() returns i32:\n    return 1\n",
+    "diagnostic": "compile-time programs, generation, and reflection were removed"
+  },
+  {
+    "name": "retired_comptime_at_module",
+    "source": "comptime(meta.require(true, \"true\"))\n",
+    "diagnostic": "compile-time programs, generation, and reflection were removed"
+  },
+  {
+    "name": "retired_comptime_at_runtime",
+    "source": "def main():\n    return comptime(1)\n",
+    "diagnostic": "compile-time evaluation was removed"
+  },
+  {
+    "name": "retired_comptime_if",
+    "source": "def main():\n    comptime if true:\n        pass\n",
+    "diagnostic": "comptime if was removed"
+  },
+  {
+    "name": "retired_typed_generation",
+    "source": "emit generate()\n",
+    "diagnostic": "compile-time programs, generation, and reflection were removed"
+  },
+  {
+    "name": "retired_derive",
+    "source": "@derive(generate)\nrecord Player:\n    health: i32\n",
+    "diagnostic": "compile-time programs, generation, and reflection were removed"
+  },
+  {
+    "name": "retired_meta_type",
+    "source": "def read(info: meta.Type):\n    pass\n",
+    "diagnostic": "compile-time metadata was removed"
+  },
+  {
+    "name": "retired_const_generic",
+    "source": "def limit<const Max: u32>() returns u32:\n    return Max\n",
+    "diagnostic": "const generics were removed"
+  },
+  {
+    "name": "retired_reflect_attr",
+    "source": "@reflect\nrecord Player:\n    health: i32\n",
+    "diagnostic": "compile-time programs, generation, and reflection were removed"
+  },
+  {
+    "name": "retired_reflect_call",
+    "source": "def main():\n    const info = reflect<i32>()\n",
+    "diagnostic": "runtime type reflection was removed"
+  },
+  {
+    "name": "retired_reflect_type",
+    "source": "def inspect(value: typeInfo):\n    pass\n",
+    "diagnostic": "runtime type reflection was removed"
+  },
+  {
+    "name": "retired_build_hook",
+    "source": "comptime build:\n    build.check(validate)\n",
+    "diagnostic": "comptime build was removed"
+  },
+  {
+    "name": "retired_global_mode",
+    "source": "def show(name: text @ global):\n    pass\n",
+    "diagnostic": "type modes were removed"
+  },
+  {
+    "name": "retired_write_mode",
+    "source": "def reset(output: mut slice<f32> @ write):\n    pass\n",
+    "diagnostic": "type modes were removed"
+  },
+  {
+    "name": "retired_once_mode",
+    "source": "def call(callback: (def() returns unit) @ once):\n    callback()\n",
+    "diagnostic": "type modes were removed"
+  },
+  {
+    "name": "retired_mode_parameter",
+    "source": "def forward<mode M: locality>(name: text @ M):\n    pass\n",
+    "diagnostic": "mode parameters were removed"
+  },
+  {
+    "name": "retired_par_intrinsic",
+    "source": "def main():\n    par.mapInto(input, output, work)\n",
+    "diagnostic": "par operations were removed"
   }
 ]

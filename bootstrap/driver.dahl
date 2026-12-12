@@ -14,12 +14,7 @@ external def GetFullPathNameA(name: pointer, capacity: u32, path: pointer, filen
 external def GetFinalPathNameByHandleA(handle: pointer, name: pointer, capacity: u32, flags: u32) returns u32
 external def GetTempFileNameA(directory: pointer, prefix: pointer, number: u32, filename: pointer) returns u32
 external def DeleteFileA(path: pointer) returns i32
-external def CopyFileA(source: pointer, destination: pointer, failIfExists: i32) returns i32
-external def GetLastError() returns u32
-external def MultiByteToWideChar(page: u32, flags: u32, input: pointer, bytes: i32, output: pointer, units: i32) returns i32
-external def CompareStringOrdinal(first: pointer, firstLength: i32, second: pointer, secondLength: i32, ignoreCase: i32) returns i32
 external def GetFileAttributesA(path: pointer) returns u32
-external def SetFileAttributesA(path: pointer, attributes: u32) returns i32
 external def GetFileAttributesExA(path: pointer, level: i32, info: pointer) returns i32
 external def GetModuleFileNameA(moduleValue: pointer, filename: pointer, size: u32) returns u32
 external def MoveFileExA(source: pointer, destination: pointer, flags: u32) returns i32
@@ -32,15 +27,7 @@ external def memcpy(dest: pointer, src: pointer, bytes: usize) returns pointer
 external def memset(dest: pointer, byte: i32, bytes: usize) returns pointer
 external def memcmp(a: pointer, b: pointer, bytes: usize) returns i32
 external def dahl_parse_float(source: pointer, length: usize, flags: i32, output: pointer) returns bool
-external def dahl_format_begin(builder: pointer)
-external def dahl_format_bool(builder: pointer, value: bool)
-external def dahl_format_i32(builder: pointer, value: i32)
-external def dahl_format_unsigned(builder: pointer, value: usize)
-external def dahl_format_f32(builder: pointer, value: f32, precision: usize, fixed: bool)
-external def dahl_format_f64(builder: pointer, value: f64, precision: usize, fixed: bool)
-external def dahl_native_free(data: pointer)
 external def dahl_m0_bootstrapCompile() returns i32
-external def dahl_m0_bootstrapObserve()
 external def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryName: pointer, previous: pointer, previousSize: usize, cache: bool, report: pointer) returns pointer
 external def dahl_link_archive(inputs: pointer, sizes: pointer, count: usize, report: pointer) returns pointer
 external def dahl_llvm_compile(filename: pointer, ir: pointer, size: usize, level: i32, mode: i32, report: pointer)
@@ -70,56 +57,7 @@ constant compilerMode: usize = 120
 constant paths: usize = 128
 constant pathCount: usize = 136
 constant diagnosticKind: usize = 144
-constant workspaceName: usize = 152
-constant workspaceParent: usize = 160
-constant workspaceSource: usize = 168
-constant workspaceBudget: usize = 176
-constant workspaceSelector: usize = 184
-constant selectedWorkspaceIR: usize = 192
-constant selectedWorkspaceSize: usize = 200
-constant workspaceOptimization: usize = 208
-constant selectedWorkspaceOptimization: usize = 216
-constant batchRequests: usize = 224
-constant batchCount: usize = 232
-constant activeArtifact: usize = 240
-constant artifactRoot: usize = 248
-constant hasBuildObservers: usize = 256
-constant selectedWorkspaceObserver: usize = 264
-constant observationRoot: usize = 272
-constant observedChildren: usize = 280
-constant nextObservedChild: usize = 288
-constant observationRows: usize = 296
-constant observationCount: usize = 304
-constant buildInputs: usize = 312
-constant buildInputCount: usize = 320
-constant stateSize: usize = 328
-constant inputName: usize = 0
-constant inputBundleRoot: usize = 8
-constant inputBytes: usize = 16
-constant inputSize: usize = 24
-constant inputDigest: usize = 32
-constant inputStride: usize = 96
-constant inputLimit: usize = 32
-constant inputSizeLimit: usize = 16384
-constant artifactSelection: usize = 0
-constant artifactMode: usize = 8
-constant artifactDestination: usize = 16
-constant artifactIR: usize = 24
-constant artifactSize: usize = 32
-constant artifactOptimization: usize = 40
-constant artifactLibrary: usize = 48
-constant artifactOwnsIR: usize = 56
-constant artifactTemporary: usize = 64
-constant artifactBackup: usize = 72
-constant artifactPublished: usize = 80
-constant artifactOwnsSelection: usize = 88
-constant artifactObserver: usize = 96
-constant artifactEmittedSize: usize = 104
-constant artifactPathUtf8: usize = 112
-constant artifactStride: usize = 120
-constant artifactLimit: usize = 64
-constant workspaceDepthLimit: usize = 8
-constant workspaceCheckLimit: usize = 64
+constant stateSize: usize = 152
 constant objectCacheMagic: usize = 3696136833669847364
 constant cacheLimit: usize = 33554432
 constant llvmAssembly: i32 = 0
@@ -196,35 +134,20 @@ def message(handle: pointer, value: text):
     const written = send(handle, z(value), value.byteLen())
 
 def cleanup():
-    context = state()
+    const context = state()
     if context == nil():
         return
-    const outer = ptr(context, observationRoot)
-    if outer != nil():
-        context = outer
-        rawStore(rawCounterBank(), outer)
     const output = ptr(context, outputFile)
     if output != nil():
         const closed = CloseHandle(output)
     closeBackend()
-    if ptr(context, activeArtifact) == nil():
-        release(ptr(context, outputMemory))
-    release(ptr(context, selectedWorkspaceIR))
+    release(ptr(context, outputMemory))
     const name = ptr(context, imageTemporary)
     if name != nil() and rawByte(name) != 0u8:
         const deleted = DeleteFileA(name)
-    cleanupBatch(context)
-    releaseBuildInputs(context)
-    child = ptr(context, observedChildren)
-    while child != nil():
-        const following = ptr(child, nextObservedChild)
-        releaseWorkspace(child)
-        child = following
-    release(ptr(context, artifactRoot))
 
 def fatal(reason: text):
     const errors = GetStdHandle(4294967284u32)
-    workspaceDiagnostic(errors)
     message(errors, "dahlc-native: ")
     message(errors, reason)
     message(errors, "\n")
@@ -327,21 +250,6 @@ def path(id: i32) returns pointer:
         fatal("invalid source path handle")
     return at(ptr(state(), paths), rawUsize(id) * pathStride)
 
-def workspacePath(errors: pointer, context: pointer):
-    const parent = ptr(context, workspaceParent)
-    if parent != nil() and ptr(parent, workspaceName) != nil():
-        workspacePath(errors, parent)
-        message(errors, "/")
-    const name = ptr(context, workspaceName)
-    const shown = send(errors, name, length(name))
-
-def workspaceDiagnostic(errors: pointer):
-    const context = state()
-    if context != nil() and ptr(context, workspaceName) != nil():
-        message(errors, "[workspace ")
-        workspacePath(errors, context)
-        message(errors, "] ")
-
 def sourceLocation(position: i32) returns (pointer, i32, i32):
     const context = state()
     origin = 0
@@ -368,7 +276,6 @@ def beginDiagnostic(position: i32, severity: i32):
     const (name, line, column) = sourceLocation(position)
     const context = state()
     const errors = GetStdHandle(4294967284u32)
-    workspaceDiagnostic(errors)
     const shown = send(errors, name, length(name))
     message(errors, ":")
     sendNumber(errors, line)
@@ -402,9 +309,6 @@ def parseFloatBits(start: i32, size: i32, flags: i32) returns usize:
         const failed = dahl_boot_fail(start, z(diagnostic), diagnostic.byteLen())
     return rawSize(result)
 
-export def dahl_boot_float_bits(start: i32, size: i32, flags: i32) returns usize:
-    return parseFloatBits(start, size, flags + 4)
-
 export def dahl_boot_float(start: i32, size: i32, flags: i32) returns u8:
     bits = parseFloatBits(start, size, flags)
     const out = rawStack(18)
@@ -414,83 +318,6 @@ export def dahl_boot_float(start: i32, size: i32, flags: i32) returns u8:
         rawStore(at(out, rawUsize(i)), rawByte(at(z("0123456789ABCDEF"), rawAnd(bits, 15usize))))
         bits = rawShiftRight(bits, 4)
     return dahl_boot_write(out, 18)
-
-def evaluateSingle(operation: i32, left: f32, right: f32) returns usize:
-    if operation == 0:
-        return rawUsize(left + right)
-    if operation == 1:
-        return rawUsize(left - right)
-    if operation == 2:
-        return rawUsize(left * right)
-    if operation == 3:
-        return rawUsize(left / right)
-    if operation == 4:
-        return rawUsize(left == right)
-    if operation == 5:
-        return rawUsize(left != right)
-    if operation == 6:
-        return rawUsize(left < right)
-    if operation == 7:
-        return rawUsize(left <= right)
-    if operation == 8:
-        return rawUsize(left > right)
-    return rawUsize(left >= right)
-
-def evaluateDouble(operation: i32, left: f64, right: f64) returns usize:
-    if operation == 0:
-        return rawUsize(left + right)
-    if operation == 1:
-        return rawUsize(left - right)
-    if operation == 2:
-        return rawUsize(left * right)
-    if operation == 3:
-        return rawUsize(left / right)
-    if operation == 4:
-        return rawUsize(left == right)
-    if operation == 5:
-        return rawUsize(left != right)
-    if operation == 6:
-        return rawUsize(left < right)
-    if operation == 7:
-        return rawUsize(left <= right)
-    if operation == 8:
-        return rawUsize(left > right)
-    return rawUsize(left >= right)
-
-export def dahl_boot_float_operation(operation: i32, single: bool, left: usize, right: usize) returns usize:
-    if single:
-        return evaluateSingle(operation, rawF32(rawU32(left)), rawF32(rawU32(right)))
-    return evaluateDouble(operation, rawF64(left), rawF64(right))
-
-def isFiniteScalarFormat(kind: i32, bits: usize) returns bool:
-    if kind == 3:
-        return rawAnd(rawShiftRight(bits, 23), 255) != 255
-    return rawAnd(rawShiftRight(bits, 52), 2047) != 2047
-
-export def dahl_boot_format_scalar(kind: i32, bits: usize, fixed: bool, precision: usize, destination: i32, stride: i32, limit: i32) returns i32:
-    if fixed and precision > rawUsize(limit) and isFiniteScalarFormat(kind, bits):
-        return -1
-    const builder = rawStack(24)
-    dahl_format_begin(builder)
-    if kind == 0:
-        dahl_format_bool(builder, bits != 0)
-    elseif kind == 1:
-        dahl_format_i32(builder, rawI32(bits))
-    elseif kind == 2:
-        dahl_format_unsigned(builder, bits)
-    elseif kind == 3:
-        dahl_format_f32(builder, rawF32(rawU32(bits)), precision, fixed)
-    else:
-        dahl_format_f64(builder, rawF64(bits), precision, fixed)
-    const bytes = rawPointer(builder)
-    const length = rawSize(at(builder, 8))
-    if length > rawUsize(limit):
-        dahl_native_free(bytes)
-        return -1
-    for i in (0usize, length):
-        const saved = dahl_boot_set(destination + rawI32(i) * stride, rawI32(rawByte(at(bytes, i))))
-    dahl_native_free(bytes)
-    return rawI32(length)
 
 export def dahl_boot_get(index: i32) returns i32:
     if index < 0:
@@ -758,723 +585,11 @@ export def dahl_boot_file(operation: i32, a: i32, b: i32, c: i32) returns i32:
         const name = path(a)
         const written = dahl_boot_write(name, length(name))
         return 0
-    if operation == 23:
-        return workspaceEligibility(path(a))
-    if operation == 24:
-        return checkWorkspace(a, b, c)
-    if operation == 25:
-        setPtr(context, workspaceSource, path(a))
-        return 0
-    if operation == 26:
-        const (name, line, column) = sourceLocation(a)
-        if b == 0:
-            return line
-        return column
-    if operation == 27:
-        return rawI32(number(context, workspaceOptimization))
-    if operation == 28:
-        return registerDeclaredOutput(a, b, c)
-    if operation == 29:
-        setNumber(context, hasBuildObservers, 1)
-        return 0
-    if operation == 30:
-        return rawI32(number(context, observationCount))
-    if operation == 31:
-        return observedArtifactField(context, a, b, c)
-    if operation == 32:
-        return registerInput(context, a, b, c)
-    if operation == 33:
-        return snapshotInput(context, a, b)
-    if operation == 34:
-        return buildInputField(context, a, b, c)
     fatal("unknown filesystem primitive")
     return -1
 
-def workspaceEligibility(source: pointer) returns i32:
-    ancestor = state()
-    depth = 0usize
-    const size = length(source)
-    while true:
-        const selected = ptr(ancestor, workspaceSource)
-        if selected != nil() and length(selected) == size and sameBytesFolded(source, selected, size):
-            return 1
-        const parent = ptr(ancestor, workspaceParent)
-        if parent == nil():
-            break
-        depth = depth + 1
-        ancestor = parent
-    if depth >= workspaceDepthLimit:
-        return 2
-    if number(ancestor, workspaceBudget) >= workspaceCheckLimit:
-        return 3
-    return 0
-
-def checkWorkspace(sourceId: i32, nameStart: i32, options: i32) returns i32:
-    const parent = state()
-    # The upper bits encode an optional optimization level plus one.
-    const override = options / 64
-    const nameLength = options - override * 64
-    if not validSpan(nameStart, nameLength) or nameLength < 1 or nameLength > 63 or override < 0 or override > 4:
-        fatal("invalid child workspace request")
-    const source = path(sourceId)
-    const eligible = workspaceEligibility(source)
-    if eligible != 0:
-        return eligible
-    outer = parent
-    while ptr(outer, workspaceParent) != nil():
-        outer = ptr(outer, workspaceParent)
-    setNumber(outer, workspaceBudget, number(outer, workspaceBudget) + 1)
-    const root = path(rawI32(number(parent, inputRoot)))
-    const label = rawStack(64)
-    const copied = memcpy(label, at(ptr(parent, sourcePtr), rawUsize(nameStart)), rawUsize(nameLength))
-    rawStore(at(label, rawUsize(nameLength)), 0u8)
-    const child = allocate(stateSize)
-    setPtr(child, workspaceName, label)
-    setPtr(child, workspaceParent, parent)
-    setPtr(child, sourceName, source)
-    level = number(parent, workspaceOptimization)
-    if override != 0:
-        level = rawUsize(override - 1)
-    setNumber(child, workspaceOptimization, level)
-    const selection = workspaceSelectionTail(ptr(parent, workspaceSelector), label, rawUsize(nameLength))
-    setPtr(child, workspaceSelector, selection)
-    setPtr(child, outputMemory, allocate(initialIRBytes))
-    setNumber(child, outputCapacity, initialIRBytes)
-    rawStore(rawCounterBank(), child)
-    setNumber(child, inputRoot, rawUsize(intern(root)))
-    const childSource = intern(source)
-    setNumber(child, inputPath, rawUsize(childSource))
-    setPtr(child, sourceName, path(childSource))
-    const result = dahl_m0_bootstrapCompile()
-    rawStore(rawCounterBank(), parent)
-    observedPath = nil()
-    if result == 0:
-        if ptr(outer, batchRequests) != nil():
-            const first = retainRequestedIR(outer, child)
-            if first != nil() and number(child, hasBuildObservers) != 0:
-                observedPath = ptr(first, artifactSelection)
-        elseif selection != nil() and rawByte(selection) == 0u8:
-            setPtr(outer, selectedWorkspaceIR, ptr(child, outputMemory))
-            setNumber(outer, selectedWorkspaceSize, number(child, outputPending))
-            setNumber(outer, selectedWorkspaceOptimization, level)
-            setPtr(child, outputMemory, nil())
-            if number(child, hasBuildObservers) != 0:
-                setPtr(outer, selectedWorkspaceObserver, child)
-                observedPath = ptr(outer, workspaceSelector)
-    if observedPath == nil():
-        releaseWorkspace(child)
-    else:
-        # The retained path is relative to the outer workspace and outlives this call.
-        setPtr(child, workspaceName, observedPath)
-        setPtr(child, workspaceParent, nil())
-        setPtr(child, nextObservedChild, ptr(outer, observedChildren))
-        setPtr(outer, observedChildren, child)
-    if result != 0:
-        return 4
-    return 0
-
-def releaseWorkspace(child: pointer):
-    releaseBuildInputs(child)
-    release(ptr(child, sourcePtr))
-    release(ptr(child, scratchPtr))
-    release(ptr(child, paths))
-    release(ptr(child, outputMemory))
-    release(child)
-
-def workspaceSelectionTail(selection: pointer, label: pointer, size: usize) returns pointer:
-    if selection == nil() or length(selection) < size or memcmp(selection, label, size) != 0:
-        return nil()
-    const tail = at(selection, size)
-    if rawByte(tail) == 47u8:
-        return at(tail, 1)
-    if rawByte(tail) == 0u8:
-        return tail
-    return nil()
-
-def validWorkspaceSelection(selection: pointer) returns bool:
-    depth = 1usize
-    part = 0usize
-    for i in (0usize, length(selection)):
-        const byte = rawByte(at(selection, i))
-        if byte == 47u8:
-            if part == 0 or depth == workspaceDepthLimit:
-                return false
-            depth = depth + 1
-            part = 0
-        else:
-            const letter = lower(byte)
-            if not ((letter >= 97u8 and letter <= 122u8) or (byte >= 48u8 and byte <= 57u8) or byte == 45u8 or byte == 95u8):
-                return false
-            part = part + 1
-            if part > 63:
-                return false
-    return part != 0
-
-def artifactRow(context: pointer, index: usize) returns pointer:
-    return at(ptr(context, batchRequests), index * artifactStride)
-
-def matchWorkspacePath(context: pointer, selection: pointer) returns pointer:
-    const parent = ptr(context, workspaceParent)
-    if parent == nil() or selection == nil():
-        return selection
-    const label = ptr(context, workspaceName)
-    return workspaceSelectionTail(matchWorkspacePath(parent, selection), label, length(label))
-
-def retainRequestedIR(root: pointer, context: pointer) returns pointer:
-    first = nil()
-    for index in (0usize, number(root, batchCount)):
-        const row = artifactRow(root, index)
-        const selection = ptr(row, artifactSelection)
-        const tail = matchWorkspacePath(context, selection)
-        const rootOutput = context == root and selection == nil()
-        if rootOutput or (tail != nil() and rawByte(tail) == 0u8):
-            retainArtifactIR(row, context)
-            if number(context, hasBuildObservers) != 0:
-                setPtr(row, artifactObserver, context)
-            if first == nil():
-                setNumber(row, artifactOwnsIR, 1)
-                first = row
-    if first != nil():
-        setPtr(context, outputMemory, nil())
-    return first
-
-def retainArtifactIR(row: pointer, context: pointer):
-    setPtr(row, artifactIR, ptr(context, outputMemory))
-    setNumber(row, artifactSize, number(context, outputPending))
-    setNumber(row, artifactOptimization, number(context, workspaceOptimization))
-    setNumber(row, artifactLibrary, number(context, libraryTarget))
-
-def selectWorkspaceArtifact(context: pointer):
-    const selection = ptr(context, workspaceSelector)
-    if selection == nil():
-        return
-    const artifact = ptr(context, selectedWorkspaceIR)
-    if artifact == nil():
-        fatal("workspace path was not registered in the selected build")
-    release(ptr(context, outputMemory))
-    setPtr(context, outputMemory, artifact)
-    setNumber(context, outputPending, number(context, selectedWorkspaceSize))
-    setNumber(context, workspaceOptimization, number(context, selectedWorkspaceOptimization))
-    setPtr(context, selectedWorkspaceIR, nil())
-    setNumber(context, libraryTarget, 0)
-    setPtr(context, workspaceName, selection)
-
 def validArtifactMode(mode: pointer) returns bool:
     return equals(mode, "llvm") or equals(mode, "optimized-llvm") or equals(mode, "asm") or equals(mode, "object") or equals(mode, "native")
-
-def outputAttributes(path: pointer) returns u32:
-    const attributes = GetFileAttributesA(path)
-    if attributes == 4294967295u32:
-        const error = GetLastError()
-        if error != 2u32 and error != 3u32:
-            fatal("could not inspect an artifact destination")
-    elseif rawAnd(rawUsize(attributes), 1040usize) != 0:
-        fatal("artifact destinations must be regular files")
-    return attributes
-
-def artifactPath(name: pointer, requireResolution: bool) returns pointer:
-    const absolute = rawStack(260)
-    const leafSlot = rawStack(8)
-    const size = canonical(name, absolute, leafSlot)
-    const leaf = rawPointer(leafSlot)
-    if leaf == nil() or rawByte(leaf) == 0u8:
-        fatal("expected an artifact filename")
-    const leafSize = length(leaf)
-    const final = rawByte(at(leaf, leafSize - 1))
-    if final == 32u8 or final == 46u8 or last(leaf, 58u8) != nil():
-        fatal("invalid artifact filename")
-    const destination = allocate(maxPath)
-    if outputAttributes(absolute) != 4294967295u32:
-        const resolved = resolvedPath(absolute, destination, requireResolution)
-        return destination
-    const first = rawByte(leaf)
-    rawStore(leaf, 0u8)
-    parentSize = resolvedPath(absolute, destination, requireResolution)
-    rawStore(leaf, first)
-    if parentSize + leafSize + 1 >= maxPath:
-        fatal("resolved artifact path is too long")
-    if rawByte(at(destination, parentSize - 1)) != 92u8:
-        rawStore(at(destination, parentSize), 92u8)
-        parentSize = parentSize + 1
-    const copied = memcpy(at(destination, parentSize), leaf, leafSize + 1)
-    return destination
-
-def sameArtifactPath(first: pointer, second: pointer) returns bool:
-    const wideFirst = rawStack(520)
-    const wideSecond = rawStack(520)
-    if MultiByteToWideChar(0u32, 0u32, first, -1, wideFirst, 260) == 0 or MultiByteToWideChar(0u32, 0u32, second, -1, wideSecond, 260) == 0:
-        fatal("could not compare artifact filenames")
-    return CompareStringOrdinal(wideFirst, -1, wideSecond, -1, 1) == 2
-
-def addArtifact(context: pointer, path: pointer, mode: pointer, name: pointer):
-    const root = equals(path, ".")
-    if not root and not validWorkspaceSelection(path):
-        fatal("expected a workspace path or . for the root artifact")
-    if not validArtifactMode(mode):
-        fatal("expected an artifact format of llvm, optimized-llvm, asm, object, or native")
-    const row = claimArtifact(context, mode, artifactPath(name, false))
-    if not root:
-        setPtr(row, artifactSelection, path)
-
-def claimArtifact(context: pointer, mode: pointer, destination: pointer) returns pointer:
-    const count = number(context, batchCount)
-    if count >= artifactLimit:
-        fatal("a build may request at most 64 artifacts")
-    for index in (0usize, count):
-        if sameArtifactPath(ptr(artifactRow(context, index), artifactDestination), destination):
-            fatal("duplicate artifact destination")
-    if ptr(context, batchRequests) == nil():
-        setPtr(context, batchRequests, allocate(artifactLimit * artifactStride))
-    const row = artifactRow(context, count)
-    setPtr(row, artifactMode, mode)
-    setPtr(row, artifactDestination, destination)
-    setNumber(context, batchCount, count + 1)
-    return row
-
-def outputRootPath(name: pointer) returns pointer:
-    const attributes = GetFileAttributesA(name)
-    if attributes == 4294967295u32 or rawAnd(rawUsize(attributes), 16usize) == 0:
-        fatal("--output-root requires an existing directory")
-    const root = allocate(maxPath)
-    const size = resolvedPath(name, root, true)
-    if rawByte(at(root, size - 1)) != 92u8:
-        if size + 1 >= maxPath:
-            fatal("resolved output root is too long")
-        rawStore(at(root, size), 92u8)
-        rawStore(at(root, size + 1), 0u8)
-    return root
-
-def copyWorkspaceSelection(context: pointer, output: pointer) returns usize:
-    const parent = ptr(context, workspaceParent)
-    if parent == nil():
-        return 0
-    size = copyWorkspaceSelection(parent, output)
-    if size != 0:
-        rawStore(at(output, size), 47u8)
-        size = size + 1
-    const label = ptr(context, workspaceName)
-    const labelSize = length(label)
-    const copied = memcpy(at(output, size), label, labelSize + 1)
-    return size + labelSize
-
-def declaredOutputMode(format: i32) returns pointer:
-    if format == 1:
-        return z("llvm")
-    if format == 2:
-        return z("optimized-llvm")
-    if format == 3:
-        return z("asm")
-    if format == 4:
-        return z("object")
-    if format == 5:
-        return z("native")
-    fatal("invalid declared build output format")
-    return nil()
-
-def registerDeclaredOutput(start: i32, size: i32, format: i32) returns i32:
-    const current = state()
-    outer = current
-    while ptr(outer, workspaceParent) != nil():
-        outer = ptr(outer, workspaceParent)
-    const root = ptr(outer, artifactRoot)
-    if root == nil():
-        return 1
-    if not validSpan(start, size) or size < 1:
-        fatal("invalid declared build output path")
-    const rootLength = length(root)
-    if rootLength + rawUsize(size) >= maxPath:
-        fatal("declared build output path is too long")
-    const filename = rawStack(260)
-    const copiedRoot = memcpy(filename, root, rootLength)
-    const copiedName = memcpy(at(filename, rootLength), at(ptr(current, sourcePtr), rawUsize(start)), rawUsize(size))
-    rawStore(at(filename, rootLength + rawUsize(size)), 0u8)
-    const destination = artifactPath(filename, true)
-    if length(destination) <= rootLength or memcmp(destination, root, rootLength) != 0:
-        fatal("declared build output resolves outside --output-root")
-    const row = claimArtifact(outer, declaredOutputMode(format), destination)
-    if current != outer:
-        const selection = rawStack(512)
-        const selectionSize = copyWorkspaceSelection(current, selection)
-        const saved = allocate(selectionSize + 1)
-        const copied = memcpy(saved, selection, selectionSize + 1)
-        setPtr(row, artifactSelection, saved)
-        setNumber(row, artifactOwnsSelection, 1)
-    return 0
-
-def cleanupBatch(context: pointer):
-    const count = number(context, batchCount)
-    for reverse in (0usize, count):
-        const row = artifactRow(context, count - 1 - reverse)
-        const destination = ptr(row, artifactDestination)
-        const backup = ptr(row, artifactBackup)
-        restored = true
-        if number(row, artifactPublished) != 0:
-            if backup == nil():
-                restored = DeleteFileA(destination) != 0
-            else:
-                restored = MoveFileExA(backup, destination, 9u32) != 0
-        if not restored:
-            const errors = GetStdHandle(4294967284u32)
-            message(errors, "could not roll back artifact ")
-            const shown = send(errors, destination, length(destination))
-            if backup != nil():
-                message(errors, ". Recover it from ")
-                const saved = send(errors, backup, length(backup))
-            message(errors, "\n")
-        elseif backup != nil():
-            const writable = SetFileAttributesA(backup, 128u32)
-            const removed = DeleteFileA(backup)
-        const temporary = ptr(row, artifactTemporary)
-        if temporary != nil():
-            const removed = DeleteFileA(temporary)
-            release(temporary)
-        if number(row, artifactOwnsIR) != 0:
-            release(ptr(row, artifactIR))
-        if number(row, artifactOwnsSelection) != 0:
-            release(ptr(row, artifactSelection))
-        release(ptr(row, artifactPathUtf8))
-        release(backup)
-        release(destination)
-    release(ptr(context, batchRequests))
-
-def emitBatch(context: pointer):
-    release(ptr(context, outputMemory))
-    setPtr(context, outputMemory, nil())
-    const count = number(context, batchCount)
-    for index in (0usize, count):
-        const row = artifactRow(context, index)
-        if ptr(row, artifactIR) == nil():
-            setPtr(context, workspaceName, ptr(row, artifactSelection))
-            fatal("workspace path was not registered in the selected build")
-    for index in (0usize, count):
-        const row = artifactRow(context, index)
-        setPtr(context, activeArtifact, row)
-        setPtr(context, workspaceName, ptr(row, artifactSelection))
-        setPtr(context, outputMemory, ptr(row, artifactIR))
-        setNumber(context, outputPending, number(row, artifactSize))
-        setNumber(context, libraryTarget, number(row, artifactLibrary))
-        setNumber(context, workspaceOptimization, number(row, artifactOptimization))
-        emitArtifact(context, ptr(row, artifactMode), ptr(row, artifactDestination))
-    setPtr(context, outputMemory, nil())
-    setPtr(context, activeArtifact, nil())
-    observeBatch(context)
-    for index in (0usize, count):
-        const row = artifactRow(context, index)
-        setPtr(context, workspaceName, ptr(row, artifactSelection))
-        const destination = ptr(row, artifactDestination)
-        if outputAttributes(destination) != 4294967295u32:
-            const backup = tempNextTo(destination, imageTemporary)
-            setPtr(row, artifactBackup, backup)
-            setPtr(context, imageTemporary, nil())
-            if CopyFileA(destination, backup, 0) == 0:
-                fatal("could not back up an artifact destination")
-    for index in (0usize, count):
-        const row = artifactRow(context, index)
-        setPtr(context, workspaceName, ptr(row, artifactSelection))
-        flags = 8u32
-        if ptr(row, artifactBackup) != nil():
-            flags = 9u32
-        if MoveFileExA(ptr(row, artifactTemporary), ptr(row, artifactDestination), flags) == 0:
-            fatal("could not publish artifact batch")
-        setNumber(row, artifactPublished, 1)
-    for index in (0usize, count):
-        setNumber(artifactRow(context, index), artifactPublished, 0)
-    setPtr(context, workspaceName, nil())
-
-def artifactUtf8Path(path: pointer) returns pointer:
-    const wide = rawStack(520)
-    const capacity = 1040
-    if MultiByteToWideChar(0u32, 0u32, path, -1, wide, 260) == 0:
-        fatal("could not decode the artifact path for build.observe")
-    const utf8 = rawStack(1040)
-    const size = WideCharToMultiByte(65001u32, 128u32, wide, -1, utf8, capacity, nil(), nil())
-    if size <= 0:
-        fatal("could not encode the artifact path for build.observe")
-    const copy = allocate(rawUsize(size))
-    const copied = memcpy(copy, utf8, rawUsize(size))
-    return copy
-
-def observeBatch(root: pointer):
-    const count = number(root, batchCount)
-    const rows = rawStack(512)
-    for index in (0usize, count):
-        const first = artifactRow(root, index)
-        const observer = ptr(first, artifactObserver)
-        if observer == nil() or number(observer, observationCount) != 0:
-            continue
-        available = 0usize
-        for item in (index, count):
-            const row = artifactRow(root, item)
-            if ptr(row, artifactObserver) == observer:
-                setPtr(row, artifactPathUtf8, artifactUtf8Path(ptr(row, artifactDestination)))
-                setPtr(rows, available * 8, row)
-                available = available + 1
-        if observer == root:
-            setPtr(root, workspaceName, nil())
-        else:
-            setPtr(observer, observationRoot, root)
-        setNumber(observer, workspaceOptimization, number(first, artifactOptimization))
-        setPtr(observer, observationRows, rows)
-        setNumber(observer, observationCount, available)
-        rawStore(rawCounterBank(), observer)
-        dahl_m0_bootstrapObserve()
-        rawStore(rawCounterBank(), root)
-        setPtr(observer, observationRows, nil())
-
-def observedArtifactField(context: pointer, index: i32, field: i32, offset: i32) returns i32:
-    const rows = ptr(context, observationRows)
-    if rows == nil() or index < 0 or rawUsize(index) >= number(context, observationCount):
-        fatal("invalid build artifact query")
-    const row = ptr(rows, rawUsize(index) * 8)
-    if field == 3:
-        const size = number(row, artifactEmittedSize)
-        # Pass unsigned sizes through the signed bootstrap file interface in 30-bit chunks.
-        if offset == 0:
-            return rawI32(rawAnd(size, 1073741823usize))
-        if offset == 1:
-            return rawI32(rawAnd(size / 1073741824usize, 1073741823usize))
-        return rawI32(size / 1152921504606846976usize)
-    value = ptr(row, artifactMode)
-    if field == 2:
-        value = ptr(row, artifactPathUtf8)
-    const size = rawI32(length(value))
-    if offset == -1:
-        return size
-    if offset < 0 or offset >= size:
-        fatal("invalid build artifact text offset")
-    return rawI32(rawByte(at(value, rawUsize(offset))))
-
-def buildInputRow(context: pointer, index: usize) returns pointer:
-    return at(ptr(context, buildInputs), index * inputStride)
-
-def releaseBuildInputs(context: pointer):
-    for index in (0usize, number(context, buildInputCount)):
-        const row = buildInputRow(context, index)
-        release(ptr(row, inputName))
-        release(ptr(row, inputBytes))
-    release(ptr(context, buildInputs))
-
-def findBuildInput(context: pointer, name: pointer, size: usize, folded: bool) returns i32:
-    for index in (0usize, number(context, buildInputCount)):
-        const registered = ptr(buildInputRow(context, index), inputName)
-        if length(registered) == size:
-            if folded and sameBytesFolded(registered, name, size):
-                return rawI32(index)
-            if not folded and memcmp(registered, name, size) == 0:
-                return rawI32(index)
-    return -1
-
-def registerInput(context: pointer, start: i32, size: i32, bundleRoot: i32) returns i32:
-    if not validSpan(start, size) or size < 1:
-        fatal("invalid declared build input path")
-    const name = at(ptr(context, sourcePtr), rawUsize(start))
-    if findBuildInput(context, name, rawUsize(size), true) >= 0:
-        return -1
-    const count = number(context, buildInputCount)
-    if count >= inputLimit:
-        return -2
-    if ptr(context, buildInputs) == nil():
-        setPtr(context, buildInputs, allocate(inputLimit * inputStride))
-    const row = buildInputRow(context, count)
-    const saved = allocate(rawUsize(size) + 1)
-    const copied = memcpy(saved, name, rawUsize(size))
-    setPtr(row, inputName, saved)
-    setNumber(row, inputBundleRoot, rawUsize(bundleRoot))
-    setNumber(context, buildInputCount, count + 1)
-    return 0
-
-def snapshotInput(context: pointer, start: i32, size: i32) returns i32:
-    if not validSpan(start, size) or size < 1:
-        fatal("invalid build input lookup")
-    const name = at(ptr(context, sourcePtr), rawUsize(start))
-    const index = findBuildInput(context, name, rawUsize(size), false)
-    if index < 0:
-        return -1
-    const row = buildInputRow(context, rawUsize(index))
-    if ptr(row, inputBytes) == nil():
-        const status = captureBuildInput(row)
-        if status != 0:
-            return status
-    return index
-
-def captureBuildInput(row: pointer) returns i32:
-    const root = path(rawI32(number(row, inputBundleRoot)))
-    const rootSize = length(root)
-    const relative = ptr(row, inputName)
-    const relativeSize = length(relative)
-    if rootSize + relativeSize + 1 >= maxPath:
-        return -2
-    const name = rawStack(260)
-    const copied = memcpy(name, root, rootSize)
-    start = rootSize
-    if rawByte(at(root, rootSize - 1)) != 92u8:
-        rawStore(at(name, start), 92u8)
-        start = start + 1
-    const suffix = memcpy(at(name, start), relative, relativeSize + 1)
-    # Resolve and read through the same handle. Hold a read-only share while making the snapshot.
-    const file = CreateFileA(name, 2147483648u32, 1u32, nil(), 3u32, 128u32, nil())
-    if file == invalidHandle():
-        return -2
-    const status = captureOpenBuildInput(file, name, start, row)
-    const closed = CloseHandle(file)
-    if status != 0:
-        return status
-    const trace = rawStack(8)
-    if GetEnvironmentVariableA(z("DAHL_BUILD_INPUT_TRACE"), trace, 8u32) == 1u32 and rawByte(trace) == 49u8:
-        const errors = GetStdHandle(4294967284u32)
-        workspaceDiagnostic(errors)
-        message(errors, "dahl build input: ")
-        const shown = send(errors, relative, relativeSize)
-        message(errors, " sha256=")
-        const printed = send(errors, at(row, inputDigest), 64)
-        message(errors, "\n")
-    return 0
-
-def captureOpenBuildInput(file: pointer, requested: pointer, rootSize: usize, row: pointer) returns i32:
-    const resolved = rawStack(260)
-    const resolvedSize = resolvedHandlePath(file, resolved)
-    if resolvedSize <= 0:
-        return -2
-    if rawUsize(resolvedSize) <= rootSize or memcmp(resolved, requested, rootSize) != 0:
-        return -3
-    const measure = rawStack(8)
-    if GetFileSizeEx(file, measure) == 0:
-        return -5
-    const size = rawSize(measure)
-    if size > inputSizeLimit:
-        return -4
-    const bytes = allocate(size + 1)
-    const received = rawStack(4)
-    cursor = 0usize
-    while cursor < size:
-        if ReadFile(file, at(bytes, cursor), rawU32(size - cursor), received, nil()) == 0 or rawWord(received) == 0u32:
-            release(bytes)
-            return -5
-        cursor = cursor + rawUsize(rawWord(received))
-    hashBuildInput(bytes, size, at(row, inputDigest))
-    setNumber(row, inputSize, size)
-    setPtr(row, inputBytes, bytes)
-    return 0
-
-def buildInputField(context: pointer, index: i32, field: i32, offset: i32) returns i32:
-    if index < 0 or rawUsize(index) >= number(context, buildInputCount):
-        fatal("invalid build input snapshot index")
-    const row = buildInputRow(context, rawUsize(index))
-    value = ptr(row, inputBytes)
-    size = rawI32(number(row, inputSize))
-    if field == 1:
-        value = at(row, inputDigest)
-        size = 64
-    if offset == -1:
-        return size
-    if offset < 0 or offset >= size:
-        fatal("invalid build input byte offset")
-    return rawI32(rawByte(at(value, rawUsize(offset))))
-
-pure def shaWord(words: pointer, index: usize) returns usize:
-    return rawUsize(rawWord(at(words, index * 4)))
-
-pure def storeShaWord(words: pointer, index: usize, value: usize):
-    rawStore(at(words, index * 4), rawU32(rawAnd(value, 4294967295usize)))
-
-pure def shaXor(left: usize, right: usize) returns usize:
-    return left + right - rawAnd(left, right) * 2
-
-pure def shaRotate(word: usize, distance: usize) returns usize:
-    return rawShiftRight(word, distance) + rawAnd(rawShiftLeft(word, 32 - distance), 4294967295usize)
-
-def loadShaWords(table: pointer, digits: text):
-    for index in (0usize, digits.byteLen() / 8):
-        word = 0usize
-        for place in (0usize, 8usize):
-            const byte = rawUsize(rawByte(at(z(digits), index * 8 + place)))
-            value = byte - 48
-            if byte >= 97:
-                value = byte - 87
-            word = word * 16 + value
-        storeShaWord(table, index, word)
-
-def extendShaSchedule(schedule: pointer, block: pointer):
-    for index in (0usize, 16usize):
-        word = 0usize
-        for byte in (0usize, 4usize):
-            word = word * 256 + rawUsize(rawByte(at(block, index * 4 + byte)))
-        storeShaWord(schedule, index, word)
-    for index in (16usize, 64usize):
-        const earlier = shaWord(schedule, index - 15)
-        const later = shaWord(schedule, index - 2)
-        const first = shaXor(shaXor(shaRotate(earlier, 7), shaRotate(earlier, 18)), rawShiftRight(earlier, 3))
-        const second = shaXor(shaXor(shaRotate(later, 17), shaRotate(later, 19)), rawShiftRight(later, 10))
-        storeShaWord(schedule, index, shaWord(schedule, index - 16) + first + shaWord(schedule, index - 7) + second)
-
-def compressShaBlock(hash: pointer, rounds: pointer, block: pointer):
-    const schedule = rawStack(256)
-    extendShaSchedule(schedule, block)
-    a = shaWord(hash, 0)
-    b = shaWord(hash, 1)
-    c = shaWord(hash, 2)
-    d = shaWord(hash, 3)
-    e = shaWord(hash, 4)
-    f = shaWord(hash, 5)
-    g = shaWord(hash, 6)
-    h = shaWord(hash, 7)
-    for index in (0usize, 64usize):
-        const sumE = shaXor(shaXor(shaRotate(e, 6), shaRotate(e, 11)), shaRotate(e, 25))
-        const choose = shaXor(rawAnd(e, f), rawAnd(4294967295usize - e, g))
-        const first = h + sumE + choose + shaWord(rounds, index) + shaWord(schedule, index)
-        const sumA = shaXor(shaXor(shaRotate(a, 2), shaRotate(a, 13)), shaRotate(a, 22))
-        const majority = shaXor(shaXor(rawAnd(a, b), rawAnd(a, c)), rawAnd(b, c))
-        h = g
-        g = f
-        f = e
-        e = rawAnd(d + first, 4294967295usize)
-        d = c
-        c = b
-        b = a
-        a = rawAnd(first + sumA + majority, 4294967295usize)
-    storeShaWord(hash, 0, shaWord(hash, 0) + a)
-    storeShaWord(hash, 1, shaWord(hash, 1) + b)
-    storeShaWord(hash, 2, shaWord(hash, 2) + c)
-    storeShaWord(hash, 3, shaWord(hash, 3) + d)
-    storeShaWord(hash, 4, shaWord(hash, 4) + e)
-    storeShaWord(hash, 5, shaWord(hash, 5) + f)
-    storeShaWord(hash, 6, shaWord(hash, 6) + g)
-    storeShaWord(hash, 7, shaWord(hash, 7) + h)
-
-def hashBuildInput(bytes: pointer, size: usize, digest: pointer):
-    const hash = rawStack(32)
-    const rounds = rawStack(256)
-    # SHA-256 initial words and round constants, in groups of eight words.
-    loadShaWords(hash, "6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19")
-    loadShaWords(at(rounds, 0), "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5")
-    loadShaWords(at(rounds, 32), "d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174")
-    loadShaWords(at(rounds, 64), "e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da")
-    loadShaWords(at(rounds, 96), "983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca635114292967")
-    loadShaWords(at(rounds, 128), "27b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85")
-    loadShaWords(at(rounds, 160), "a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa070")
-    loadShaWords(at(rounds, 192), "19a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3")
-    loadShaWords(at(rounds, 224), "748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2")
-    offset = 0usize
-    while size - offset >= 64:
-        compressShaBlock(hash, rounds, at(bytes, offset))
-        offset = offset + 64
-    const final = rawStack(128)
-    const zeroed = memset(final, 0, 128)
-    const copied = memcpy(final, at(bytes, offset), size - offset)
-    rawStore(at(final, size - offset), 128u8)
-    padding = 64usize
-    if size - offset >= 56:
-        padding = 128
-    for index in (0usize, 8usize):
-        rawStore(at(final, padding - 1 - index), rawU8(rawAnd(rawShiftRight(size * 8, index * 8), 255usize)))
-    compressShaBlock(hash, rounds, final)
-    if padding == 128:
-        compressShaBlock(hash, rounds, at(final, 64))
-    const hex = z("0123456789abcdef")
-    for index in (0usize, 8usize):
-        const word = shaWord(hash, index)
-        for digit in (0usize, 8usize):
-            rawStore(at(digest, index * 8 + digit), rawByte(at(hex, rawAnd(rawShiftRight(word, (7 - digit) * 4), 15usize))))
 
 def tempNextTo(dest: pointer, slot: usize) returns pointer:
     const absolute = rawStack(260)
@@ -1594,18 +709,11 @@ def writeArtifact(output: pointer, bytes: pointer, size: usize):
     setPtr(state(), outputFile, nil())
     if not ok or closed == 0:
         fatal("could not write output")
-    const row = ptr(state(), activeArtifact)
-    if row == nil():
-        publish(temporary, output)
-        release(temporary)
-    else:
-        setPtr(row, artifactTemporary, temporary)
-        setNumber(row, artifactEmittedSize, size)
+    publish(temporary, output)
+    release(temporary)
     setPtr(state(), imageTemporary, nil())
 
 def cacheEnabled() returns bool:
-    if ptr(state(), activeArtifact) != nil():
-        return false
     const value = rawStack(8)
     return GetEnvironmentVariableA(z("DAHL_CACHE"), value, 8u32) != 1u32 or rawByte(value) != 48u8
 
@@ -1782,9 +890,7 @@ def emitNative(destination: pointer, optimization: i32):
     release(cache)
 
 def usage(handle: pointer):
-    message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--workspace PATH] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
-    message(handle, "       dahlc-native build SOURCE.dahl|BUNDLE [--target NAME|--library] [--opt 0|1|2|3] --artifact WORKSPACE|. FORMAT FILE [--artifact ...]\n")
-    message(handle, "       dahlc-native build BUNDLE [--target NAME|--library] [--opt 0|1|2|3] --output-root DIR [--artifact ...]\n")
+    message(handle, "usage: dahlc-native build SOURCE.dahl|BUNDLE -o FILE [--target NAME|--library] [--emit llvm|optimized-llvm|asm|object|native] [--opt 0|1|2|3]\n")
     message(handle, "       dahlc-native link -o FILE --entry SYMBOL OBJECT|ARCHIVE ...\n")
     message(handle, "       dahlc-native archive -o FILE OBJECT ...\n")
 
@@ -1837,26 +943,14 @@ def build(argc: usize, args: pointer) returns i32:
         elseif equals(argument, "--target") and i + 1 < argc:
             i = i + 1
             setPtr(context, targetName, ptr(args, i * 8))
-        elseif equals(argument, "--workspace") and i + 1 < argc:
-            i = i + 1
-            const selection = ptr(args, i * 8)
-            if ptr(context, workspaceSelector) != nil() or not validWorkspaceSelection(selection):
-                fatal("expected one slash-separated workspace path")
-            setPtr(context, workspaceSelector, selection)
+        elseif equals(argument, "--workspace") or equals(argument, "--artifact") or equals(argument, "--output-root"):
+            fatal("programmable build outputs were removed; use --target, --emit, and -o in separate builds")
         elseif equals(argument, "-o") and i + 1 < argc:
             i = i + 1
             destination = ptr(args, i * 8)
         elseif equals(argument, "--emit") and i + 1 < argc:
             i = i + 1
             mode = ptr(args, i * 8)
-        elseif equals(argument, "--artifact") and i + 3 < argc:
-            addArtifact(context, ptr(args, (i + 1) * 8), ptr(args, (i + 2) * 8), ptr(args, (i + 3) * 8))
-            i = i + 3
-        elseif equals(argument, "--output-root") and i + 1 < argc:
-            if ptr(context, artifactRoot) != nil():
-                fatal("expected one --output-root directory")
-            i = i + 1
-            setPtr(context, artifactRoot, outputRootPath(ptr(args, i * 8)))
         elseif equals(argument, "--opt") and i + 1 < argc:
             i = i + 1
             const flag = ptr(args, i * 8)
@@ -1867,21 +961,12 @@ def build(argc: usize, args: pointer) returns i32:
             usage(GetStdHandle(4294967284u32))
             return 1
         i = i + 1
-    const batch = number(context, batchCount) != 0 or ptr(context, artifactRoot) != nil()
-    if batch:
-        if destination != nil() or mode != nil() or ptr(context, workspaceSelector) != nil():
-            fatal("use --artifact and --output-root without -o, --emit, or --workspace")
-        if number(context, compilerMode) != 0:
-            fatal("artifact batches require an ordinary Dahl build")
-    else:
-        if mode == nil():
-            mode = z("native")
-        if destination == nil() or not validArtifactMode(mode):
-            fatal("expected an output file and a valid emission mode")
-        if number(context, compilerMode) != 0 and equals(mode, "native"):
-            fatal("compile platform or compiler source to an object")
-    if number(context, compilerMode) != 0 and ptr(context, workspaceSelector) != nil():
-        fatal("workspace artifacts require an ordinary Dahl build")
+    if mode == nil():
+        mode = z("native")
+    if destination == nil() or not validArtifactMode(mode):
+        fatal("expected an output file and a valid emission mode")
+    if number(context, compilerMode) != 0 and equals(mode, "native"):
+        fatal("compile platform or compiler source to an object")
     if ptr(context, targetName) != nil() and (not bundle or number(context, libraryTarget) != 0):
         fatal("select a bundle executable or library")
     const sourceId = intern(source)
@@ -1903,38 +988,17 @@ def build(argc: usize, args: pointer) returns i32:
             if owner != 0:
                 root = owner
     setNumber(context, inputRoot, rawUsize(root))
-    setNumber(context, workspaceOptimization, rawUsize(optimization))
     const status = dahl_m0_bootstrapCompile()
     if status != 0:
         return 1
-    if batch:
-        if number(context, batchCount) == 0:
-            fatal("no build outputs were declared or requested")
-        const requested = retainRequestedIR(context, context)
-        emitBatch(context)
-        return 0
-    selectWorkspaceArtifact(context)
-    observer = ptr(context, selectedWorkspaceObserver)
-    if ptr(context, workspaceSelector) == nil() and number(context, hasBuildObservers) != 0:
-        observer = context
-    if observer == nil():
-        emitArtifact(context, mode, destination)
-    else:
-        const row = claimArtifact(context, mode, artifactPath(destination, false))
-        setPtr(row, artifactSelection, ptr(context, workspaceName))
-        setPtr(row, artifactObserver, observer)
-        retainArtifactIR(row, context)
-        setNumber(row, artifactOwnsIR, 1)
-        setPtr(context, outputMemory, nil())
-        emitBatch(context)
+    emitArtifact(context, mode, destination, optimization)
     return 0
 
-def emitArtifact(context: pointer, mode: pointer, destination: pointer):
-    const effectiveOptimization = rawI32(number(context, workspaceOptimization))
+def emitArtifact(context: pointer, mode: pointer, destination: pointer, optimization: i32):
     if equals(mode, "llvm"):
         writeArtifact(destination, ptr(context, outputMemory), number(context, outputPending))
     elseif equals(mode, "native"):
-        emitNative(destination, effectiveOptimization)
+        emitNative(destination, optimization)
     else:
         const backend = rawStack(260)
         const managed = backendPath(backend)
@@ -1944,7 +1008,7 @@ def emitArtifact(context: pointer, mode: pointer, destination: pointer):
             kind = llvmAssembly
         elseif equals(mode, "optimized-llvm"):
             kind = llvmOptimizedIR
-        generate(backend, report, kind, effectiveOptimization)
+        generate(backend, report, kind, optimization)
         writeArtifact(destination, ptr(report, 0), number(report, 8))
         closeBackend()
 

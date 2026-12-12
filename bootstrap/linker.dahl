@@ -290,7 +290,7 @@ def importDll(name: pointer) returns usize:
     if nameEquals(name, "CommandLineToArgvW"):
         return 1
     # These names constitute the Windows services used by the Dahl runtime and driver.
-    const definitions = rawTextPointer("AcquireSRWLockExclusive CloseHandle ConvertFiberToThread ConvertThreadToFiberEx CreateFiberEx CreateThread DeleteFiber GetProcessHeap GetStdHandle GetTickCount64 HeapAlloc HeapFree ReleaseSRWLockExclusive Sleep SleepConditionVariableSRW SwitchToFiber WaitForSingleObject WakeAllConditionVariable WakeConditionVariable WriteFile ExitProcess CreateFileA ReadFile GetFileSizeEx GetFullPathNameA GetFinalPathNameByHandleA GetModuleFileNameA GetFileAttributesA GetFileAttributesExA GetTempFileNameA DeleteFileA MoveFileExA GetEnvironmentVariableA HeapReAlloc GetCommandLineW WideCharToMultiByte LocalFree LoadLibraryExA GetProcAddress GetLastError CopyFileA SetFileAttributesA MultiByteToWideChar CompareStringOrdinal")
+    const definitions = rawTextPointer("AcquireSRWLockExclusive CloseHandle ConvertFiberToThread ConvertThreadToFiberEx CreateFiberEx CreateThread DeleteFiber GetProcessHeap GetStdHandle GetTickCount64 HeapAlloc HeapFree ReleaseSRWLockExclusive Sleep SleepConditionVariableSRW SwitchToFiber WaitForSingleObject WakeAllConditionVariable WakeConditionVariable WriteFile ExitProcess CreateFileA ReadFile GetFileSizeEx GetFullPathNameA GetFinalPathNameByHandleA GetModuleFileNameA GetFileAttributesA GetFileAttributesExA GetTempFileNameA DeleteFileA MoveFileExA GetEnvironmentVariableA HeapReAlloc GetCommandLineW WideCharToMultiByte LocalFree LoadLibraryExA GetProcAddress GetLastError MultiByteToWideChar")
     const size = length(name)
     cursor: usize = 0
     while rawByte(at(definitions, cursor)) != 0u8:

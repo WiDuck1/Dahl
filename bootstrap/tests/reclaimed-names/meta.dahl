@@ -1,0 +1,2 @@
+export record Schema:
+    export count: i32

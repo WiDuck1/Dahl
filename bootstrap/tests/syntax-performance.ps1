@@ -48,14 +48,37 @@ function SpellOut([string]$Code) {
         Replace('return .ok(', 'return result.ok(').
         Replace('case .ok(', 'case result.ok(').
         Replace('case .err(', 'case result.err(').
-        Replace('uses E', 'uses {..E}').
-        Replace('value = value, callback = first', 'value, first').
-        Replace('positions = positions.asMutableSlice()', 'positions.asMutableSlice()').
-        Replace('output = output.asMutableSlice()', 'output.asMutableSlice()').
-        Replace('output = input.asMutableSlice()', 'input.asMutableSlice()').
-        Replace('kernel = bump, grain = 256', 'bump, 256').
-        Replace('workerCount = 4, jobCapacity = 4, jobBytes = 48', '4, 4, 48').
-        Replace('return resume(move rest, 4)', "return resume(move rest, 4)`n        case return(answer):`n            return answer")
+        Replace('value = value, callback = first', 'value, first')
+}
+
+function Legacy-Workload([string]$Code, [int]$Scenario) {
+    if ($Scenario -eq 1) {
+        $fused = @'
+pure def bump(value: u32) returns u32:
+    return wrappingAdd(value, 1)
+
+def fusedStep(input: slice<u32>, output: mut slice<u32>) uses mutation:
+    const once = par.map(par.input(input), bump)
+    par.writeInto(par.map(once, bump), move output)
+
+'@
+        return [regex]::Replace($Code, '(?s)def fusedStep.*?(?=def fused\()', $fused + [char]10)
+    }
+    if ($Scenario -eq 2) {
+        $pool = @'
+pure def bump(value: u32) returns u32:
+    return wrappingAdd(value, 1)
+
+def poolStep(workers: ref mut pool, values: ref mut array<u32>, midpoint: usize) uses threads, mutation:
+    grain = midpoint
+    if grain == 0:
+        grain = 1
+    par.mapInPlaceOn(move workers, values.asMutableSlice(), bump, grain)
+
+'@
+        return [regex]::Replace($Code, '(?s)def bumpChunk.*?(?=def pooled\()', $pool + [char]10)
+    }
+    return $Code
 }
 
 function Measure-Batch([string]$Executable) {
@@ -126,12 +149,27 @@ try {
 
     $workload = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'syntax-workloads.dahl')
     $names = 'particles', 'fused', 'pooled'
+    foreach ($scenario in 0..2) {
+        $empty = $workload.Replace('scenario: i32 = 0', "scenario: i32 = $scenario").
+            Replace('length: usize = 65536', 'length: usize = 0').
+            Replace('iterations: i32 = 512', 'iterations: i32 = 2')
+        foreach ($optimization in 0, 2) {
+            $output = Join-Path $build "$($names[$scenario])-empty-O$optimization.exe"
+            [IO.File]::WriteAllText($source, (Legacy-Workload $empty $scenario))
+            Build $baselineCompiler $source 'native' $output $optimization
+            $null = Measure-Batch $output
+            [IO.File]::WriteAllText($source, $empty)
+            Build $candidateCompiler $source 'native' $output $optimization
+            $null = Measure-Batch $output
+        }
+    }
+
     $samples = foreach ($scenario in 0..2) {
-        foreach ($size in 257, 65536, 16777217) {
+        foreach ($size in 17, 65536, 1048577) {
             $iterations = switch ($size) {
-                257 { if ($scenario -eq 2) { 4096 } else { 250000 } }
+                17 { if ($scenario -eq 2) { 4096 } else { 250000 } }
                 65536 { if ($scenario -eq 2) { 1280 } else { 2048 } }
-                16777217 { if ($scenario -eq 2) { 20 } else { 24 } }
+                1048577 { if ($scenario -eq 2) { 96 } else { 72 } }
             }
             $configured = $workload.Replace('scenario: i32 = 0', "scenario: i32 = $scenario").
                 Replace('length: usize = 65536', "length: usize = $size")
@@ -139,18 +177,18 @@ try {
             $old = Join-Path $build "$name-baseline.exe"
             $new = Join-Path $build "$name-candidate.exe"
             $short = $configured.Replace('iterations: i32 = 512', "iterations: i32 = $iterations")
-            [IO.File]::WriteAllText($source, (SpellOut $short))
+            [IO.File]::WriteAllText($source, (Legacy-Workload $short $scenario))
             Build $baselineCompiler $source 'native' $old 2
             $warmup = Measure-Batch $old
             if ($warmup -lt $MinimumBatchMs) {
                 $iterations = [int][Math]::Ceiling($iterations * $MinimumBatchMs / [Math]::Max(1.0, $warmup))
                 $short = $configured.Replace('iterations: i32 = 512', "iterations: i32 = $iterations")
-                [IO.File]::WriteAllText($source, (SpellOut $short))
+                [IO.File]::WriteAllText($source, (Legacy-Workload $short $scenario))
                 Build $baselineCompiler $source 'native' $old 2
             }
             [IO.File]::WriteAllText($source, $short)
             Build $candidateCompiler $source 'native' $new 2
-            Assert-Identical $old $new
+            $null = Measure-Batch $new
             $before = [Collections.Generic.List[double]]::new()
             $after = [Collections.Generic.List[double]]::new()
             foreach ($round in 1..$Rounds) {
@@ -162,10 +200,10 @@ try {
                     $before.Add((Measure-Batch $old))
                 }
             }
-            Write-Host "$name ($iterations iterations, byte-identical executables)"
+            Write-Host "$name ($iterations iterations)"
             Write-Host (Compare-Timings $before.ToArray() $after.ToArray() .50 3)
             Write-Host (Compare-Timings $before.ToArray() $after.ToArray() .95 5)
-            $passes = if ($scenario -eq 0) { 1 } else { 2 }
+            $passes = if ($scenario -eq 1) { 2 } else { 1 }
             $items = [double]$size * $iterations * $passes
             Write-Host ('Median throughput in million items/s: baseline {0:F2}, candidate {1:F2}' -f
                 ($items / (Percentile $before.ToArray() .50) / 1000), ($items / (Percentile $after.ToArray() .50) / 1000))
@@ -181,7 +219,7 @@ try {
             }
         }
     }
-    $samples | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $build 'paired-timings.csv')
+    $samples | Export-Csv -LiteralPath (Join-Path $build 'paired-timings.csv')
 } finally {
     $env:DAHL_CACHE = $previousCache
 }

@@ -1,0 +1,20 @@
+def nudgeChunk(positions: mut slice<f32>, dx: f32) uses mutation:
+    for index in (0, positions.len()):
+        positions[index] = positions[index] + dx
+
+def step(workers: ref mut pool, positions: ref mut array<f32>, midpoint: usize, dx: f32) uses threads, mutation:
+    with positions.splitAt(midpoint) as left, right:
+        with workers.jobs(2) as jobs:
+            jobs.start(nudgeChunk, move left, dx)
+            jobs.start(nudgeChunk, move right, dx)
+
+def main():
+    match array.tryFilled(heap, 4, 1.0f32):
+        case .ok(values):
+            positions = move values
+            workers = pool.new(heap, workerCount = 2, jobCapacity = 2, jobBytes = 64)
+            step(borrow mut workers, borrow mut positions, midpoint = 2, dx = 0.25)
+            step(borrow mut workers, borrow mut positions, midpoint = 2, dx = 0.25)
+            print(positions[0], positions[3])
+        case .err(error):
+            return 1

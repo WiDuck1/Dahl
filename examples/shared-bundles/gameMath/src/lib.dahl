@@ -2,20 +2,16 @@ module vector
 export import root.vector.vec2
 export import root.vector.horizontal
 
-comptime def axisMetadata(info: meta.Type) returns meta.Declarations:
-    const count = meta.code.constant("AxisCount", info.fields().len())
-    const getter = meta.code.getter("axisValue", info, 0)
-    return meta.code.exported(meta.code.concat(count, getter))
-
-@derive(axisMetadata)
 export record Axis:
     export value: u32
 
-comptime def fixedBonus(bonus: u32) returns meta.Declarations:
-    return quote def addBonus(score: u32) returns u32:
-        return wrappingAdd(score, splice(bonus))
+export constant AxisCount: usize = 1
 
-emit meta.code.exported(fixedBonus(2))
+export pure def axisValue(axis: ref Axis) returns u32:
+    return axis.value
+
+export pure def addBonus(score: u32) returns u32:
+    return wrappingAdd(score, 2)
 
 export record Weights:
     hidden: bool
@@ -24,14 +20,11 @@ export record Weights:
 export pure def makeWeights(sample: i32) returns Weights:
     return Weights { hidden = true, sample = sample }
 
-comptime def weightsEnabled() returns meta.Declarations:
-    return quote def readEnabled(weights: ref Weights) returns bool:
-        return weights.hidden
+export pure def readEnabled(weights: ref Weights) returns bool:
+    return weights.hidden
 
-emit meta.code.exported(weightsEnabled())
-
-export pure def displayName(name: text @ global) returns text @ global:
+export pure def displayName(name: text) returns text:
     return name
 
-export pure def checkedName(format: def(text @ global) returns text @ global) returns text @ global:
+export pure def checkedName(format: def(text) returns text) returns text:
     return format("Cavern")

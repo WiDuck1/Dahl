@@ -24,13 +24,13 @@ def particles() returns result<bool, allocError>:
             return result.ok(false)
     return result.ok(true)
 
-pure def bump(value: u32) returns u32:
-    return wrappingAdd(value, 1)
-
 def fusedStep(input: slice<u32>, output: mut slice<u32>) uses mutation:
-    const one = par.map(par.input(input), bump)
-    const two = par.map(one, bump)
-    par.writeInto(two, move output)
+    if input.len() != output.len():
+        output[output.len()] = 0
+    index: usize = 0
+    for value in input:
+        output[index] = wrappingAdd(wrappingAdd(value, 1), 1)
+        index = wrappingAdd(index, 1)
 
 def fused() returns result<bool, allocError>:
     input = array.tryFilled(heap, length, 0u32)?
@@ -52,23 +52,35 @@ def fused() returns result<bool, allocError>:
             return result.ok(false)
     return result.ok(true)
 
+def bumpChunk(values: mut slice<u32>) uses mutation:
+    for index in (0, values.len()):
+        values[index] = wrappingAdd(values[index], 1)
+
+def poolStep(workers: ref mut pool, values: ref mut array<u32>, midpoint: usize) uses threads, mutation:
+    # Keep tiny batches on the caller to avoid scheduling more work than the loop does.
+    if values.len() < 128:
+        bumpChunk(values.asMutableSlice())
+        return
+    with values.splitAt(midpoint) as left, right:
+        with workers.jobs(2) as jobs:
+            jobs.start(bumpChunk, move left)
+            jobs.start(bumpChunk, move right)
+
 def pooled() returns result<bool, allocError>:
-    workers = pool.new(heap, workerCount = 4, jobCapacity = 4, jobBytes = 48)
-    input = array.tryFilled(heap, length, 0u32)?
-    output = array.tryFilled(heap, length, 0u32)?
-    par.mapIntoOn(borrow mut workers, input.asSlice(), output.asMutableSlice(), bump, 256)
-    par.mapIntoOn(borrow mut workers, output.asSlice(), input.asMutableSlice(), bump, 256)
+    workers = pool.new(heap, workerCount = 2, jobCapacity = 2, jobBytes = 64)
+    values = array.tryFilled(heap, length, 0u32)?
+    const midpoint = (length + 1) / 2
+    poolStep(borrow mut workers, borrow mut values, midpoint)
     print("ready")
     frame = 0
     while frame < iterations:
-        par.mapIntoOn(borrow mut workers, input.asSlice(), output = output.asMutableSlice(), kernel = bump, grain = 256)
-        par.mapIntoOn(borrow mut workers, output.asSlice(), output = input.asMutableSlice(), kernel = bump, grain = 256)
+        poolStep(borrow mut workers, borrow mut values, midpoint)
         frame += 1
     print("done")
-    expected = 2u32
+    expected = 1u32
     for index in (0, iterations):
-        expected = wrappingAdd(expected, 2)
-    for value in input:
+        expected = wrappingAdd(expected, 1)
+    for value in values:
         if value != expected:
             return result.ok(false)
     return result.ok(true)

@@ -1,9 +1,0 @@
-comptime def verifyReport():
-    meta.require(build.optimization() == 0, "report inherits the preview optimization level")
-
-comptime build:
-    build.check(verifyReport)
-    build.output("native", "tools/report.exe")
-
-def main():
-    print("Report ready")
