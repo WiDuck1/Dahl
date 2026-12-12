@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.65 language book. Learn effect handlers, compile-time reflection, modes, pooled operations, and the native compiler.">
+  <meta name="description" content="The Dahl 0.66 language book. Learn Dahl syntax, ownership and effects, worker pools, bundles, and the native compiler.">
   <meta name="theme-color" content="#f8f9f5">
   <title>The Dahl book</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
-  <link rel="stylesheet" href="../assets/site-0.62.css">
-  <script defer src="../assets/site-0.65.js"></script>
+  <link rel="stylesheet" href="../assets/site-0.66.css">
+  <script defer src="../assets/site-0.66.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#book-content">Skip to the book</a>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.65 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.66 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -51,18 +51,6 @@
                 <li><a href="#memory">Arrays and frame storage</a></li>
                 <li><a href="#concurrency">Threads, pools, and tasks</a></li>
                 <li><a href="#packages">Bundles and modules</a></li>
-                <li>
-                  <details class="chapter-group" id="advanced-chapters">
-                    <summary>Advanced features</summary>
-                    <ul class="doc-subindex">
-                      <li><a href="#effect-rows">Effect polymorphism</a></li>
-                      <li><a href="#tail-handlers">Effect handlers</a></li>
-                      <li><a href="#compile-time">Compile-time reflection</a></li>
-                      <li><a href="#reflection-modes">Modes</a></li>
-                      <li><a href="#bulk-slices">Data-parallel operations</a></li>
-                    </ul>
-                  </details>
-                </li>
                 <li><a href="#compiler">Native compiler</a></li>
                 <li><a href="#implementation">Implementation status</a></li>
               </ul>
@@ -294,6 +282,13 @@ pure def keepBuffer(items: array&lt;u32&gt;):
               <tr><td><code>blocking</code></td><td>Blocking I/O or driving a task to completion with <code>run</code>.</td></tr>
             </tbody></table>
           </div>
+          <h3 id="callback-effects"><a href="#callback-effects">Effects on callable types</a></h3>
+          <p>A callable type without <code>uses</code> requires a pure callback. To accept an effectful callback, put a fixed comma-separated list of effects in the callable type.</p>
+          <div class="code-block"><div class="code-header"><span>callbacks.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="callbacks">pure def apply(value: i32, callback: def(i32) returns i32) returns i32:
+    return callback(value)
+
+def report(value: i32, callback: def(i32) uses io, blocking) uses io, blocking:
+    callback(value)</code></pre></div>
           <div class="doc-note"><p>Effect checks run at compile time. A pure function can still trap or run forever.</p></div>
         </section>
 
@@ -335,6 +330,29 @@ def onWorker(value):
           <h3 id="worker-pools"><a href="#worker-pools">Worker pools and locks</a></h3>
           <p><code>pool.new(heap, workerCount, jobCapacity, jobBytes)</code> starts workers and allocates argument storage up front. Open a batch with <code>with workerPool.jobs(limit) as jobs</code>. A pooled worker returns <code>unit</code> and excludes <code>threads</code>, <code>schedule</code>, and <code>blocking</code>. A job batch can reuse those preallocated slots across frames. Use <code>splitAt</code> to hand disjoint mutable slices of an array to separate workers.</p>
           <p><code>mutex.new(heap, value)</code> creates a protected owner. <code>with lock shared as value</code> grants exclusive access in the block. Calls inside the block cannot introduce <code>threads</code>, <code>schedule</code>, <code>sync</code>, or <code>blocking</code>.</p>
+          <h3 id="pool-frame"><a href="#pool-frame">Update two slices on a worker pool</a></h3>
+          <p>Create the pool during startup and reuse it for each frame. Split the array into two exclusive slices, then pass each slice to a named job. Leaving the job group waits for both jobs.</p>
+          <div class="code-block"><div class="code-header"><span>core-pool.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="core-pool" data-executable>def nudgeChunk(positions: mut slice&lt;f32&gt;, dx: f32) uses mutation:
+    for index in (0, positions.len()):
+        positions[index] = positions[index] + dx
+
+def step(workers: ref mut pool, positions: ref mut array&lt;f32&gt;, midpoint: usize, dx: f32) uses threads, mutation:
+    with positions.splitAt(midpoint) as left, right:
+        with workers.jobs(2) as jobs:
+            jobs.start(nudgeChunk, move left, dx)
+            jobs.start(nudgeChunk, move right, dx)
+
+def main():
+    match array.tryFilled(heap, 4, 1.0f32):
+        case .ok(values):
+            positions = move values
+            workers = pool.new(heap, workerCount = 2, jobCapacity = 2, jobBytes = 64)
+            step(borrow mut workers, borrow mut positions, midpoint = 2, dx = 0.25)
+            step(borrow mut workers, borrow mut positions, midpoint = 2, dx = 0.25)
+            print(positions[0], positions[3])
+        case .err(error):
+            return 1</code></pre></div>
+          <p>The example prints <code>1.5 1.5</code> after two updates. The <code>step</code> function declares a bound of <code>threads, mutation</code>, so allocating or freeing heap storage inside it is a compile error. For tiny batches, a loop on the calling thread can cost less than submitting jobs.</p>
           <h3 id="async"><a href="#async">Cooperative tasks</a></h3>
           <p>Use <code>async def</code> for functions that can suspend. A synchronous caller drives one with <code>run</code>. Inside an async function, <code>await</code> suspends as needed and <code>with tasks as group</code> scopes concurrent tasks. <code>sleepMs</code> suspends on a timer. The current runtime uses Windows fibers on the calling thread.</p>
           <div class="code-block"><div class="code-header"><span>timers.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="timers">async def delayed(value: i32, milliseconds: u32) returns i32 uses schedule, heap, io:
@@ -381,484 +399,6 @@ def main() returns i32:
 .\bundles.exe</code></pre></div>
         </section>
 
-        <section class="doc-section" id="advanced-features">
-          <h2><a href="#advanced-features">Advanced features in draft 0.65</a></h2>
-          <h3 id="effect-rows"><a href="#effect-rows">Propagate a callback’s effects</a></h3>
-          <p>A function can declare an effect parameter such as <code>effects E</code> and use <code>uses E</code> to forward its callback’s effects. Use braces for mixed rows such as <code>uses {io, ..E}</code>. A call through a pure callback can stay pure. A call through a printing callback requires <code>io</code> and <code>blocking</code>.</p>
-          <div class="code-block"><div class="code-header"><span>effect-rows.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="effect-rows">def apply&lt;effects E&gt;(value: i32, callback: def(i32) returns i32 uses E) returns i32 uses E:
-    return callback(value)
-
-pure def twice(value: i32) returns i32:
-    return wrappingAdd(value, value)
-
-pure def answer() returns i32:
-    return apply(21, callback = twice)</code></pre></div>
-          <p>Rows can also carry a named effect family. A callback with argument-free scalar operations forwards them to an enclosing tail handler. Imports and aliases preserve the family's identity.</p>
-          <div class="code-block"><div class="code-header"><span>nominal-row.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="nominal-row">effect Reader:
-    op ask() returns i32
-
-def read() returns i32 uses {Reader}:
-    return perform Reader.ask()
-
-def call&lt;effects E&gt;(callback: def() returns i32 uses {..E}) returns i32 uses {..E}:
-    return callback()
-
-pure def answer() returns i32:
-    return handle local Reader in call(read):
-        case ask(rest):
-            return resume(move rest, 42)</code></pre></div>
-          <h3 id="tail-handlers"><a href="#tail-handlers">Effect handlers and continuations</a></h3>
-          <p>An <code>effect</code> declares operations with typed payloads and results. A named function lists the families it can <code>perform</code> in its <code>uses</code> clause. A handler gives each operation its own case and takes the continuation as that case’s last parameter. Omit <code>case return(value):</code> to return the protected computation’s value directly. Use an explicit return case to transform that value.</p>
-          <div class="code-block"><div class="code-header"><span>continuations.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="continuations">effect Reader:
-    op ask(channel: i32) returns i32
-
-def readNumber(channel: i32) returns i32 uses Reader:
-    return perform Reader.ask(channel)
-
-pure def answer() returns i32:
-    return handle local Reader in readNumber(2):
-        case return(value):
-            return value + 3
-        case ask(channel, rest):
-            const value = resume(move rest, 20 + channel)
-            return value * 2    # 50</code></pre></div>
-          <p><code>resume(move rest, value)</code> consumes the continuation and returns to the case after the protected computation yields an answer. A deep handler also handles later requests. A shallow handler resumes without reinstalling itself and yields the protected computation’s raw result. Use <code>cancel(move rest)</code> to discard the rest of a computation, or return from the case to cancel implicitly.</p>
-          <p>Deep <code>handle heap</code> supports recursion and <code>while</code> loops. Its native dispatcher grows continuation storage as needed. An outer tail handler can supply later requests after shallow resumption. A clause can also perform an argument-free scalar operation in an outer tail handler.</p>
-          <p>Heap handlers can move owned strings and arrays into operations, through <code>resume</code>, and out as the handler’s answer. The operation case owns its payload. Cancellation releases live owners in the suspended frames.</p>
-          <p>Program-lifetime <code>text</code>, such as a string literal, can cross a suspension in a local handler without allocation. A view borrowed from an owned string cannot cross suspension.</p>
-          <div class="code-block"><div class="code-header"><span>borrowed-handler-text.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="borrowed-handler-text">effect Lookup:
-    op find(key: text) returns text
-
-pure def answer() returns text:
-    return handle local Lookup in perform Lookup.find("initial"):
-        case find(key, rest):
-            return resume(move rest, "42")
-        case return(value):
-            return value</code></pre></div>
-          <p>Both <code>f32</code> and <code>f64</code> can pass through a continuation as payloads, resume values, and results. Ordinary floating-point rules apply inside the handler.</p>
-          <div class="code-block"><div class="code-header"><span>floating-handler.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="floating-handler">effect Sample:
-    op adjust(value: f64) returns f64
-
-pure def calibrated():
-    return handle local Sample in perform Sample.adjust(40.0):
-        case adjust(value, rest):
-            return resume(move rest, value + 2.0)
-        case return(value):
-            return value</code></pre></div>
-          <h3 id="compile-time"><a href="#compile-time">Compile-time execution and typed generation</a></h3>
-          <p><code>@derive</code> runs a generator on a type as the compiler builds the program. This generator creates a getter for the second field of <code>Player</code>. The program prints <code>84</code>.</p>
-          <div class="code-block"><div class="code-header"><span>derive-getter.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="derive-getter" data-executable>comptime def healthGetter(info: meta.Type) returns meta.Declarations:
-    return meta.code.getter("getHealth", info, 1)
-
-@derive(healthGetter)
-record Player:
-    visible: bool
-    health: i32
-
-def main():
-    const player = Player { visible = true, health = 84 }
-    print(getHealth(borrow player))</code></pre></div>
-          <p>Use <code>comptime(...)</code> to evaluate an expression or call before native code generation. The evaluator handles integers, floats, Booleans, text, and tuples, records, and enums built from supported values. It can also allocate temporary arrays. A <code>comptime def</code> runs during compilation. A function with a <code>const</code> parameter specializes on its explicit argument, and <code>comptime if</code> selects a block during compilation.</p>
-          <div class="code-block"><div class="code-header"><span>comptime.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime">comptime def twice(value: i32) returns i32:
-    return value + value
-
-constant Score: i32 = comptime(twice(21))
-
-pure def currentScore():
-    return Score</code></pre></div>
-          <p>Compile-time functions can use integer <code>for</code> ranges and <code>while</code> loops with <code>break</code> and <code>continue</code>. An omitted range step means one, the stop is exclusive, and a negative signed step counts down.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-range.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-range">comptime def countdownTotal() returns i32:
-    sum = 0
-    for value in (10, 0, -3):
-        sum = sum + value
-    return sum
-
-constant Total: i32 = comptime(countdownTotal())</code></pre></div>
-          <p>Build a record or tuple at compile time and use the result as an ordinary runtime value. Inside evaluation, you can project fields or destructure a tuple.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-aggregates.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-aggregates">record Spawn:
-    position: (i32, i32)
-    active: bool
-
-comptime def start() returns Spawn:
-    const (x, y) = (3, 8)
-    return Spawn { position = (x, y), active = true }
-
-pure def startingPoint():
-    return comptime(start())</code></pre></div>
-          <p>Match an enum at compile time to read the payload of the selected case. Use <code>?</code> inside a compile-time function returning <code>result</code> to pass an error back to its caller. Both results must use the same error type.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-enums.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-enums" data-executable>enum Failure:
-    case missing
-
-comptime def lookup(available: bool) returns result&lt;i32, Failure&gt;:
-    if available:
-        return result.ok(21)
-    return result.err(Failure.missing)
-
-comptime def score(available: bool) returns result&lt;i32, Failure&gt;:
-    const value = lookup(available)?
-    return result.ok(value + value)
-
-comptime def displayScore(score: result&lt;i32, Failure&gt;) returns i32:
-    match score:
-        case result.ok(value):
-            return value
-        case result.err(error):
-            return 0
-
-constant Score: i32 = comptime(displayScore(score(true)))
-
-def main():
-    print(Score) # 42</code></pre></div>
-          <p>Compile-time arithmetic rounds to <code>f32</code> or <code>f64</code> after each operation, using IEEE 754 rules. The compiled program receives the resulting value directly.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-floats.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-floats" data-executable>comptime def ratio(value: f32) returns f32:
-    return value / 4.0
-
-constant Half: f32 = comptime(ratio(2.0))
-
-def main():
-    print(Half) # 0.5</code></pre></div>
-          <p>Use <code>array.tryFilled</code> for a temporary array during evaluation. Read elements with a checked index or iterate over a named array. To change an element, use a mutable binding. A named array requires <code>move</code> when you pass ownership to another function. Return the computed value from <code>comptime(...)</code> to use it in the program.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-arrays.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-arrays" data-executable>comptime def total() returns i32 uses heap:
-    match array.tryFilled(heap, 3, 7):
-        case result.ok(items):
-            sum = 0
-            for item in items:
-                sum = sum + item
-            return sum
-        case result.err(error):
-            return 0
-
-constant Total: i32 = comptime(total())
-
-def main():
-    print(Total) # 21</code></pre></div>
-          <p>Text operations work on decoded UTF-8 during evaluation. <code>sliceBytes</code> returns <code>option.none</code> if a bound falls in the middle of a Unicode scalar. A successful slice can be used directly in the program as a view of the original read-only literal.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-text.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-text" data-executable>comptime def shortTitle() returns text:
-    match "åDahl".sliceBytes(2, 6):
-        case option.some(title):
-            return title
-        case option.none:
-            return ""
-
-constant Title: text = comptime(shortTitle())
-
-def main():
-    print(Title) # Dahl</code></pre></div>
-          <p>Use <code>string.tryCopy</code>, <code>string.tryConcat</code>, or <code>string.tryFromUtf8</code> to construct strings during evaluation. A named view borrows the string until the end of its block. Return a computed value such as its scalar count to use it in the compiled program.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-strings.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-strings" data-executable>comptime def greetingWidth() returns usize uses heap:
-    match string.tryConcat(heap, "Hei, ", "Dahl!"):
-        case result.ok(greeting):
-            const view = greeting.asText()
-            return view.scalarLen()
-        case result.err(error):
-            return 0
-
-constant Width: usize = comptime(greetingWidth())
-
-def main():
-    print(Width) # 10</code></pre></div>
-          <p>Formatted strings work during evaluation too. Fields are formatted once from left to right, and <code>.Nf</code> uses the same rounding as native formatting. The resulting string stays in the evaluator. Return a computed scalar such as its byte count to embed that value in the program.</p>
-          <div class="code-block"><div class="code-header"><span>comptime-interpolation.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="comptime-interpolation" data-executable>comptime def labelWidth(value: f64) returns usize uses heap:
-    const label = f"Value: {value:.2f}"
-    return label.byteLen()
-
-constant Width: usize = comptime(labelWidth(3.14159))
-
-def main():
-    print(Width) # 11</code></pre></div>
-          <p>Use <code>meta.type&lt;Player&gt;()</code> for a compile-time type handle. Query members with <code>fields().typeAt(index)</code>, <code>cases().payloadAt(caseIndex, payloadIndex)</code>, <code>elements().typeAt(index)</code>, or <code>arguments().typeAt(index)</code>. <code>fields().offsetAt(index)</code> and <code>elements().offsetAt(index)</code> give byte offsets in the target layout. Indices start at zero. <code>meta.typeOf(expression)</code> checks the type of a compile-time expression whose value could be used at runtime. Use <code>meta.code.constant</code> to generate a typed constant or <code>meta.code.getter</code> to generate a pure accessor for a visible numeric or Boolean record field.</p>
-          <p>Combine declarations with <code>meta.code.concat(first, second)</code>. Wrap the batch in <code>meta.code.exported(batch)</code> to make the declarations available to importers. An exported getter takes an exported nongeneric record defined in the emitting module.</p>
-          <h3 id="quotation"><a href="#quotation">Quote a typed function</a></h3>
-          <p>A compile-time function can return a <code>quote def</code> with locals, branches, loops, and returns. Its result has an explicit numeric or Boolean type. Parameters also accept shared references to records. <code>splice</code> evaluates a scalar in the generator and inserts that value in the new function.</p>
-          <div class="code-block"><div class="code-header"><span>quotation.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="quotation">comptime def makeAdder(offset: i32) returns meta.Declarations:
-    return quote def addOffset(value: i32) returns i32:
-        return wrappingAdd(value, splice(offset))
-
-emit makeAdder(14)
-
-pure def answer():
-    return addOffset(28)</code></pre></div>
-          <div class="code-block"><div class="code-header"><span>quoted-statements.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="quoted-statements" data-executable>comptime def makeScale(factor: f32) returns meta.Declarations:
-    return quote def scale(value: f32) returns f32:
-        const factor = splice(factor)
-        if value &lt; 0.0:
-            return 0.0
-        return value * factor
-
-emit makeScale(2.0f32)
-
-def main():
-    print(scale(21.0)) # 42</code></pre></div>
-          <p>Build expression nodes with <code>meta.code.literal</code> and <code>meta.code.wrappingAdd</code>. Insert a node with <code>splice&lt;Type&gt;(node)</code>. Appending arguments after a spliced function handle generates a direct call to the resolved pure function.</p>
-          <div class="code-block"><div class="code-header"><span>quoted-call.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="quoted-call">pure def add(left: i32, right: i32) returns i32:
-    return wrappingAdd(left, right)
-
-comptime def makeAdder(helper: meta.Function) returns meta.Declarations:
-    const bias = meta.code.wrappingAdd(meta.code.literal(8), meta.code.literal(6))
-    return quote def addOffset(value: i32) returns i32:
-        return splice&lt;i32&gt;(helper)(value, splice&lt;i32&gt;(bias))
-
-emit makeAdder(meta.function&lt;add&gt;())</code></pre></div>
-          <p>Use <code>quote:</code> to create a reusable <code>meta.Statements</code> fragment. Put <code>splice(fragment)</code> on its own line to insert it into a quotation. A fragment keeps its own local scope. To read a parameter of the receiving function, build an explicit parameter reference by index and type.</p>
-          <div class="code-block"><div class="code-header"><span>statement-splices.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="statement-splices" data-executable>comptime def zeroGuard(input: meta.Expression) returns meta.Statements:
-    return quote:
-        if splice&lt;i32&gt;(input) == 0:
-            return -1
-
-comptime def makeDivision() returns meta.Declarations:
-    const input = meta.code.parameter(0, meta.type&lt;i32&gt;())
-    const guard = zeroGuard(input)
-    return quote def divide(divisor: i32) returns i32:
-        splice(guard)
-        return 42 / divisor
-
-emit makeDivision()
-
-def main():
-    print(divide(0), divide(2)) # -1 21</code></pre></div>
-          <p>For programmatic generation, combine fragments with <code>meta.code.sequence</code>, make a branch with <code>meta.code.branch</code>, or return an expression node with <code>meta.code.returnValue</code>. <code>meta.code.withLocal</code> gives a generated local its own scope. The compiler checks return paths, parameter types, and local scope after expansion.</p>
-          <h3 id="quoted-loops"><a href="#quoted-loops">Generate a loop</a></h3>
-          <p>Inside a quotation, <code>sum = 0</code> declares a mutable local when that name is new. Later assignments update the binding. Use <code>const name = value</code> to create an immutable binding.</p>
-          <div class="code-block"><div class="code-header"><span>quoted-loops.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="quoted-loops" data-executable>comptime def makeTotal() returns meta.Declarations:
-    return quote def total(stop: i32) returns i32:
-        sum = 0
-        for index in (0, stop):
-            if index == 2:
-                continue
-            sum = sum + index
-        return sum
-
-emit makeTotal()
-
-def main():
-    print(total(5)) # 8</code></pre></div>
-          <p>Quoted <code>while</code> loops reevaluate a Boolean condition on each iteration. Quoted <code>for</code> loops take integers of the same type, stop before the endpoint, and use a step of <code>1</code> when omitted. A negative signed step counts down and a zero step traps. <code>break</code> and <code>continue</code> target the nearest enclosing loop, including when inserted by a statement splice.</p>
-          <p>To build the same code programmatically, use <code>meta.code.mutableLocal(initializer)</code> with <code>withLocal</code>, then read or assign that binding with <code>meta.code.read</code> and <code>meta.code.assign</code>. Use <code>meta.code.whileLoop(condition, body)</code> for a Boolean loop or <code>meta.code.range(binding, stop, step, body)</code> with an immutable <code>meta.code.local(start)</code> binding. <code>meta.code.breakLoop()</code> and <code>meta.code.continueLoop()</code> build loop-control fragments. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/quoted-loops.dahl">Run the complete quoted-loop example</a></p>
-          <h3 id="quoted-fields"><a href="#quoted-fields">Read a record field in a quotation</a></h3>
-          <p>Pass a shared <code>ref Record</code> to a quoted function and read a visible field with dot syntax. To select a field while generating the function, use <code>meta.code.field(receiver, index)</code>. Its zero-based index follows the same visible field order as <code>fields().typeAt(index)</code>.</p>
-          <div class="code-block"><div class="code-header"><span>quoted-fields.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="quoted-fields" data-executable>record Scores:
-    first: i32
-    second: i32
-
-comptime def makeTotal() returns meta.Declarations:
-    const scores = meta.code.parameter(0, meta.type&lt;ref Scores&gt;())
-    const first = meta.code.field(scores, 0)
-    return quote def total(scores: ref Scores) returns i32:
-        return wrappingAdd(splice&lt;i32&gt;(first), scores.second)
-
-emit makeTotal()
-
-def main():
-    scores = Scores { first = 11, second = 31 }
-    print(total(borrow scores)) # 42</code></pre></div>
-          <p>Quotations support numeric and Boolean fields on nongeneric records. An inline nongeneric record field yields a shared reference, so you can read a nested field in place. Quoted functions still return a scalar. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/quoted-fields.dahl">Run the example that combines nested reads and reflection</a></p>
-          <h3 id="runtime-reflection"><a href="#runtime-reflection">Runtime reflection</a></h3>
-          <p>Mark a nongeneric record or enum with <code>@reflect</code> to embed its read-only descriptor. <code>reflect&lt;Type&gt;()</code> returns a <code>typeInfo</code> value with layout, exported field names and offsets, or enum tag names and payload counts. The names have program lifetime.</p>
-          <div class="code-block"><div class="code-header"><span>runtime-reflection.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="runtime-reflection">@reflect
-record Player:
-    export alive: bool
-    stamina: u32
-    export x: f32
-
-pure def firstField():
-    info = reflect&lt;Player&gt;()
-    return info.fieldName(0)</code></pre></div>
-          <h3 id="build-validation"><a href="#build-validation">Validate a build</a></h3>
-          <p>A <code>comptime build</code> block in the selected target’s entry module can register validators with <code>build.check</code>. Validators run after type and effect checking and before Dahl publishes an artifact. Build blocks in imported modules stay dormant.</p>
-          <div class="code-block"><div class="code-header"><span>build-validation.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="build-validation">pure def double(value):
-    return wrappingMul(value, 2u32)
-
-comptime def verifyDouble():
-    const info = meta.function&lt;double&gt;()
-    meta.require(info.parameterAt(0) == meta.type&lt;u32&gt;(), "double must take u32")
-    meta.require(info.isPure(), "double must remain pure")
-    meta.require(info.body().nodeCount() &gt; 0, "double must have a checked scalar body")
-
-comptime build:
-    build.check(verifyDouble)</code></pre></div>
-          <p>In the defining module, <code>info.body()</code> exposes a read-only snapshot of a checked pure function supported by the evaluator. Use <code>nodeTypeAt(index)</code> to query an instruction’s type and <code>calleeAt(index)</code> to identify the function called by a call instruction. <code>lineAt(index)</code> and <code>columnAt(index)</code> locate its source token.</p>
-          <p>Use <code>meta.module()</code> for the current module or <code>meta.module&lt;alias&gt;()</code> for a visible module. <code>functionAt(index)</code> lists visible concrete functions. <code>module.bundle()</code> gives you the containing bundle and its library. In your own bundle, <code>dependencyAt(index)</code> follows manifest order. A reflected function’s <code>uses&lt;Label&gt;()</code> tests for a built-in or visible nominal effect.</p>
-          <p>A root validator can use <code>build.replace(target, implementation)</code> to forward a function to a checked implementation. Use <code>build.rewrite(target, implementation)</code> to install and recheck a handwritten body from the same module under the target’s original signature. The compiler rejects broader effects, conflicting edits, and changes that break a fused or pooled kernel’s totality.</p>
-          <p>When an explicit <code>bundle.toml</code> declares a second executable target, register <code>build.workspace("preview-check", "preview")</code> in the parent’s <code>comptime build</code> block. Children can register further isolated checks. Use <code>--workspace</code> with a slash-separated path of registered labels to publish a child artifact after the full build passes validation. A failed check preserves the existing output.</p>
-          <h3 id="workspace-optimization"><a href="#workspace-optimization">Set optimization for a workspace</a></h3>
-          <p>The optional third argument in <code>build.workspace("preview-check", "preview", 0)</code> sets an optimization level from 0 to 3. Children without an override inherit their parent’s effective level. In this example, <code>--opt 3</code> sets the root level and <code>inspect-check</code> inherits level 0 from <code>preview-check</code>.</p>
-          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\build-workspaces --target game --opt 3 --workspace preview-check/inspect-check -o inspect.exe
-.\inspect.exe</code></pre></div>
-          <p>Use <code>build.optimization()</code> in a build block or registered validator to read the current workspace's effective level.</p>
-          <div class="code-block"><div class="code-header"><span>build-optimization.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="build-optimization" data-executable>comptime def verifyLevel():
-    level = build.optimization()
-    meta.require(level &gt;= 0 and level &lt;= 3, "expected an LLVM optimization level")
-
-comptime build:
-    build.check(verifyLevel)
-
-def main():
-    print("Build settings checked")</code></pre></div>
-          <p>The selected workspace’s level controls optimized IR, assembly, objects, and native output. Use <code>--emit llvm</code> to inspect raw IR. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/build-workspaces/game.dahl">See the workspace registration example</a></p>
-          <h3 id="workspace-artifacts"><a href="#workspace-artifacts">Publish several artifacts from one build</a></h3>
-          <p>Repeat <code>--artifact WORKSPACE FORMAT FILE</code> to choose several outputs. Use <code>.</code> for the root, and give each output a distinct filename. Each request uses its workspace’s optimization level.</p>
-          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\build-workspaces --target game --opt 3 --artifact . native game.exe --artifact preview-check/inspect-check optimized-llvm inspect.ll
-.\game.exe</code></pre></div>
-          <p>Dahl validates the workspace tree and stages all requested files before publishing them. A build or staging failure preserves the existing files. If publication fails, Dahl rolls back outputs already published by that batch.</p>
-          <h3 id="workspace-inputs"><a href="#workspace-inputs">Read declared bundle inputs</a></h3>
-          <p>Declare a file with <code>build.input</code> in the workspace’s <code>comptime build</code> block. Use paths relative to the directory containing <code>bundle.toml</code>. The first read captures a snapshot that stays fixed throughout that workspace’s build.</p>
-          <div class="code-block"><div class="code-header"><span>game.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl">comptime def verifyProfile():
-    const profile = build.readText("config/profile.txt")
-    meta.require(profile == "arcade\n", "expected the arcade build profile")
-
-comptime build:
-    build.input("config/profile.txt")
-    build.check(verifyProfile)</code></pre></div>
-          <p>Use <code>build.readBytes</code> for binary data and <code>build.inputDigest</code> for a lowercase SHA-256 digest. Build blocks and validators can use these queries. Child workspaces declare their own inputs, and paths must resolve inside the bundle. Each file can contain up to 16 KiB.</p>
-          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>$env:DAHL_BUILD_INPUT_TRACE = '1'
-.\bin\dahl.ps1 build examples\build-inputs --target game -o game.exe
-.\game.exe</code></pre></div>
-          <p>The trace prints each consumed path and digest once per workspace. The executable prints <code>Build profile checked</code>. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/build-inputs/bundle.toml">See the complete bundle</a></p>
-          <h3 id="workspace-outputs"><a href="#workspace-outputs">Declare workspace outputs in Dahl</a></h3>
-          <p>In a bundle’s <code>comptime build</code> block, <code>build.output</code> declares a file to emit from the current workspace. Children can declare their own files and use their own optimization levels. Every declaration uses the output directory supplied with <code>--output-root</code>.</p>
-          <div class="code-block"><div class="code-header"><span>game.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl">comptime build:
-    build.output("llvm", "game.ll")
-    build.workspace("preview", "preview", 0)
-
-def main():
-    print("Game ready")</code></pre></div>
-          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>New-Item -ItemType Directory -Force out/tools | Out-Null
-.\bin\dahl.ps1 build examples\declared-outputs --target game --output-root out
-.\out\tools\report.exe</code></pre></div>
-          <p>This creates <code>out/game.ll</code>, <code>out/preview.ll</code>, and <code>out/tools/report.exe</code>. Create parent directories first. Use forward slashes in the declared names. A path that resolves outside the output root or duplicates another destination fails the build. You can add <code>--artifact</code> requests to the same batch. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/declared-outputs/bundle.toml">See the complete bundle</a></p>
-          <h3 id="emission-observers"><a href="#emission-observers">Inspect staged artifacts before publication</a></h3>
-          <p>Register a zero-argument compile-time callback with <code>build.observe</code>. The callback runs after every requested output has been staged and before any published file is replaced. It sees the artifacts for its own workspace. If an assertion fails, Dahl keeps the previous outputs.</p>
-          <div class="code-block"><div class="code-header"><span>report.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl">comptime def inspectReport():
-    meta.require(build.artifactCount() == 1, "expected exactly one report artifact")
-    meta.require(build.artifactFormat(0) == "native", "the report must be a native executable")
-    meta.require(build.artifactSize(0) &gt; 0, "the report must contain machine code")
-
-comptime build:
-    build.observe(inspectReport)
-    build.output("native", "report.exe")</code></pre></div>
-          <p>Use <code>build.artifactPath(index)</code> to get the resolved destination and <code>build.optimization()</code> to get the workspace’s effective level. Artifact indexes start at zero and follow request order within the workspace.</p>
-          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>New-Item -ItemType Directory -Force out | Out-Null
-.\bin\dahl.ps1 build examples\emission-observers --target game --output-root out
-.\out\report.exe</code></pre></div>
-          <p>The example checks the root’s LLVM IR and the child workspace’s executable in one build. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/emission-observers/bundle.toml">See the complete bundle</a></p>
-          <h3 id="reflection-modes"><a href="#reflection-modes">Modes</a></h3>
-          <p>Annotate a shared slice with <code>@ local read</code> or a mutable destination with <code>@ write</code>. A write-only slice supports writes and <code>len()</code>. An <code>@ once</code> callable binding is consumed by its first call.</p>
-          <div class="code-block"><div class="code-header"><span>locality.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="locality">pure def forward&lt;mode L: locality&gt;(value: text @ L read) returns text @ L:
-    return value</code></pre></div>
-          <p>One borrowed input binds <code>L</code>. Putting <code>@ L</code> on the result ties its lifetime to that input. A call can pass text borrowed from a local owner or text with program lifetime.</p>
-          <p>With <code>mode A: access</code>, the body treats a mutable slice as write-only. A result annotated with <code>@ A</code> must move the bound input back to the caller. A direct call preserves whether the caller's slice was readable.</p>
-          <p>With <code>mode M: multiplicity</code>, the body can call the bound callable at most once. A result that directly moves that same callable back to the caller preserves its once-only or reusable mode.</p>
-          <p>A single signature can bind multiple mode parameters. The result refers to the specific input whose mode it shares.</p>
-          <div class="code-block"><div class="code-header"><span>multiple-modes.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="multiple-modes">def writeFirst&lt;mode A: access, mode M: multiplicity&gt;(
-    buffer: mutableSlice&lt;u32&gt; @ A,
-    callback: (def(u32) returns u32) @ M
-) returns mutableSlice&lt;u32&gt; @ A uses mutation:
-    buffer[0] = callback(21)
-    return move buffer</code></pre></div>
-          <h3 id="global-views"><a href="#global-views">Use program-lifetime views</a></h3>
-          <p>Use <code>text @ global</code> or <code>slice&lt;T&gt; @ global</code> when every value must point to program-lifetime backing. Text literals qualify, and their byte slices keep the same lifetime. Views borrowed from a local string or array retain that owner's lifetime.</p>
-          <div class="code-block"><div class="code-header"><span>global-views.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="global-views" data-executable>pure def label(input: text @ global) returns slice&lt;u8&gt; @ global:
-    return input.bytes()
-
-def main():
-    const bytes: slice&lt;u8&gt; @ global = label("Dahl")
-    print(bytes.len()) # 4</code></pre></div>
-          <p>The compiler checks global locals at initialization and assignment, global parameters at named calls, and global results on each return path. A global result can outlive the ordinary borrowed arguments of the call. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/global-views.dahl">Run the example with local strings and a worker</a></p>
-          <h3 id="global-callables"><a href="#global-callables">Pass a callback with a lifetime guarantee</a></h3>
-          <p>Put <code>@ global</code> on a text or shared-slice parameter or result inside a callable type. A local such as <code>reader = bytesOf</code> infers the qualifiers from the function. Indirect calls check the same lifetime guarantees as named calls.</p>
-          <div class="code-block"><div class="code-header"><span>global-callables.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="global-callables" data-executable>pure def bytesOf(input: text @ global) returns slice&lt;u8&gt; @ global:
-    return input.bytes()
-
-pure def measure(read: def(text @ global) returns slice&lt;u8&gt; @ global) returns usize:
-    return read("Dahl").len()
-
-def main():
-    reader = bytesOf
-    print(measure(reader)) # 4</code></pre></div>
-          <p>A callback can accept a broader set of argument values than its destination type requires or return a stronger lifetime guarantee. The destination type controls what callers can rely on. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/global-callables.dahl">Run the example with generics, records, and once-only callbacks</a></p>
-          <h3 id="bulk-slices"><a href="#bulk-slices">Bulk slice operations</a></h3>
-          <p>Start with <code>par.mapInto</code> to apply one kernel to an input slice and store the results in a destination you provide. Use a fused plan to combine transforms in one traversal. Use a persistent worker pool when a large batch can benefit from CPU threads.</p>
-          <div class="code-block"><div class="code-header"><span>bulk-map.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="bulk-map">pure def bump(value: u32) returns u32:
-    return wrappingAdd(value, 1)
-
-def direct(input: slice&lt;u32&gt;, output: mut slice&lt;u32&gt;) uses mutation:
-    par.mapInto(input, move output, bump)
-
-def fused(input: slice&lt;u32&gt;, output: mut slice&lt;u32&gt;) uses mutation:
-    const first = par.map(par.input(input), bump)
-    const second = par.map(first, bump)
-    par.writeInto(second, move output)
-
-def pooled(workers: ref mut pool, input: slice&lt;u32&gt;, output: mut slice&lt;u32&gt;) uses threads, mutation:
-    par.mapIntoOn(move workers, input, output = move output, kernel = bump, grain = 64)</code></pre></div>
-          <p>The direct and pooled calls add one per element. The fused call adds two without creating an intermediate array. Create the worker pool during setup and reuse it between calls.</p>
-          <p>Use <code>par.scatterInto</code> for checked writes to distinct indexes, <code>par.segmentedScanInto</code> for prefixes within each segment, or <code>par.treeReduce</code> for fixed pairwise reduction. You supply the destination and any required scratch.</p>
-          <p>A named, provably total scalar kernel can use <code>par.treeReduce(input, identity, combine)</code> with no scratch. Dahl uses a depth-first traversal with logarithmic stack depth and the same fixed pairing. Pass scratch explicitly if the kernel can trap or diverge.</p>
-          <div class="code-block"><div class="code-header"><span>tree-reduction.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="tree-reduction">pure def difference(left: u32, right: u32) returns u32:
-    return wrappingSub(left, right)
-
-pure def fixedDifference(values: slice&lt;u32&gt;):
-    return par.treeReduce(values, 0u32, difference)</code></pre></div>
-          <p>Bind <code>par.input</code>, <code>par.map</code>, and <code>par.zipMap</code> to immutable locals or compose them inline. <code>par.writeInto</code> and <code>par.reducePlan</code> fuse the reachable plan into one traversal. Named plans retain their input borrows for the binding’s scope.</p>
-          <div class="code-block"><div class="code-header"><span>stored-plan.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="stored-plan">pure def add(left: u32, right: u32) returns u32:
-    return wrappingAdd(left, right)
-
-pure def totalTwice(input: slice&lt;u32&gt;):
-    const source = par.input(input)
-    const doubled = par.zipMap(source, source, add)
-    return par.reducePlan(doubled, par.wrappingSum&lt;u32&gt;())</code></pre></div>
-          <p>A pooled filter retains input order and leaves the unused output tail intact. Supply the existing pool, input and output slices, a total predicate, a positive grain size, a byte mask with one entry per input element, and a count slice with space for one <code>usize</code> per worker. Nonempty filter batches need 40 bytes per job slot.</p>
-          <p>Use <code>par.reduceOn</code> and <code>par.scanIntoOn</code> with a certified monoid and an existing pool. Nonempty batches need 48 bytes per job slot and scratch with space for one <code>usize</code> per worker. The <code>par.affineU32()</code> monoid composes <code>(u32, u32)</code> pairs in input order, even when jobs finish out of order.</p>
-          <p><code>par.gatherIntoOn</code> and <code>par.scatterIntoOn</code> validate indexes before dispatch. A failed scatter leaves the destination intact. Both use 40 bytes per job slot. Use <code>par.scratchNeeded(filter, length, workers, grain)</code> to ask for scratch bytes and alignment for a pooled filter. The query also accepts <code>scan</code>, <code>reduce</code>, and <code>segmentedScan</code>.</p>
-          <p><code>par.segmentedScanIntoOn</code> preserves segment boundaries even when segments cross worker chunks. Nonempty scans need 72 bytes per job slot and a <code>usize</code> scratch entry per chunk. <code>par.treeReduceOn</code> combines the same adjacent pairs at every worker count. Its nonempty batches with pairs need 24 bytes per job slot and two caller-supplied scratch slices for alternating tree levels.</p>
-          <h3 id="total-kernels"><a href="#total-kernels">Write a kernel for fusion or pooled execution</a></h3>
-          <p>A total kernel always returns for its supported inputs. Dahl checks the typed function and its direct helpers before using it in a fused plan, a pool operation, or a tree reduction without scratch. The proof accepts scalar branches, wrapping arithmetic, and ordinary <code>f32</code> and <code>f64</code> arithmetic.</p>
-          <div class="code-block"><div class="code-header"><span>total-kernels.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="total-kernels" data-executable>pure def bump(value):
-    return wrappingAdd(value, 1u32)
-
-pure def adjust(value):
-    if value &gt;= 10u32:
-        return value
-    return bump(value)
-
-def compute() returns result&lt;u32, allocError&gt;:
-    const input = array.tryFilled(heap, 4, 7u32)?
-    const plan = par.map(par.input(input.asSlice()), adjust)
-    return result.ok(par.reducePlan(plan, par.wrappingSum&lt;u32&gt;()))
-
-def main():
-    match compute():
-        case result.ok(total):
-            print(total) # 32
-        case result.err(error):
-            return 1</code></pre></div>
-          <p>Use the corresponding ordered operation when a kernel contains a checked operation that could trap, an unproved loop, or an indirect call. For a serial tree reduction, pass scratch to preserve the defined call order. A build replacement or rewrite must preserve totality through every helper. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/parallel-total-kernels.dahl">Run the fusion, pool, and tree example</a></p>
-          <h3 id="bounded-kernel-ranges"><a href="#bounded-kernel-ranges">Use a bounded range in a kernel</a></h3>
-          <p>In a total kernel, an integer <code>for</code> range can use literals, named constants, or <code>comptime(...)</code> results for its bounds and step. The step defaults to <code>1</code> and must be nonzero. The same proof checks nested loops and operations in the body.</p>
-          <div class="code-block"><div class="code-header"><span>bounded-kernel.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl" data-verify="bounded-kernel" data-executable>constant Stop: u32 = 4
-
-pure def adjust(value):
-    total = value
-    for index in (0u32, Stop, 2u32):
-        total = wrappingAdd(total, wrappingAdd(index, 1))
-    return total
-
-def compute() returns result&lt;u32, allocError&gt;:
-    const input = array.tryFilled(heap, 4, 7u32)?
-    const plan = par.map(par.input(input.asSlice()), adjust)
-    return result.ok(par.reducePlan(plan, par.wrappingSum&lt;u32&gt;()))
-
-def main():
-    match compute():
-        case result.ok(total):
-            print(total) # 44
-        case result.err(error):
-            return 1</code></pre></div>
-          <p>Use an ordered operation for a range with runtime bounds or a <code>while</code> loop. <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/parallel-bounded-kernels.dahl">Run the nested-range and integer-limit example</a></p>
-          <p>Try the runnable examples for <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/comptime-aggregates.dahl">compile-time records and tuples</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/comptime-enums.dahl">compile-time enums and errors</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/comptime-floats.dahl">compile-time floating-point arithmetic</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/comptime-arrays.dahl">compile-time arrays</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/comptime-text.dahl">compile-time text</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/comptime-strings.dahl">compile-time strings</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/comptime-interpolation.dahl">compile-time interpolation</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/quotation.dahl">typed quotations</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/quoted-statements.dahl">quoted statements</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/statement-splices.dahl">statement splicing</a>, <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/write-mode.dahl">inferred modes</a>, and <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/examples/parallel-tree.dahl">fixed-tree reductions</a>.</p>
-          <p>The broader design still includes higher-order resumable callbacks, general borrowed payloads, unrestricted typed quotation, broader mode inference, and build-tool execution with declared inputs and outputs.</p>
-        </section>
-
         <section class="doc-section" id="compiler">
           <h2><a href="#compiler">Native compiler</a></h2>
           <p>The Dahl front end parses source, resolves types and effects, and checks ownership. It emits LLVM IR into memory and calls the bundled LLVM 20.1.2 C API in the compiler process. LLVM generates Windows x64 COFF bytes in memory. Dahl’s linker reads those bytes, writes the PE executable and its Windows DLL imports, or creates a static archive. Native builds create no intermediate IR or object files. The driver, LLVM bindings, linker, runtime, and startup are written in Dahl.</p>
@@ -878,14 +418,15 @@ def main():
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.65.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/de48f11c0022af98d54c0f4e8d15656f2da26fe6/dahl-language-spec-0.65.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.66.</p>
+          <p>Draft 0.66 uses fixed or inferred effects, ordinary ownership and borrows, and explicit worker jobs. For code that used Draft 0.65’s experimental features, see <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/dahl-language-spec-0.66.md#11-updating-code-written-for-draft-065">the migration notes in the specification</a>.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/dahl-language-spec-0.66.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>

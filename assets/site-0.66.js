@@ -82,12 +82,9 @@ if (search) {
   const searchStatus = search.querySelector("#search-status");
   const menu = document.querySelector("#chapter-menu");
   const sidebar = menu.closest(".doc-sidebar");
-  const advanced = menu.querySelector("#advanced-chapters");
-  const advancedSummary = advanced.querySelector("summary");
-  const chapters = [...menu.querySelectorAll(".doc-index a, #advanced-chapters > summary")].map((entry) => ({
+  const chapters = [...menu.querySelectorAll(".doc-index a")].map((entry) => ({
     entry,
-    target: document.getElementById(entry === advancedSummary ? "advanced-features" : entry.hash.slice(1)),
-    advanced: advanced.contains(entry)
+    target: document.getElementById(entry.hash.slice(1))
   }));
   const narrow = window.matchMedia("(max-width: 680px)");
   const articles = [];
@@ -109,7 +106,7 @@ if (search) {
   }
 
   function markChapter() {
-    const entry = current.advanced && !advanced.open ? advancedSummary : current.entry;
+    const entry = current.entry;
     if (marked === entry) return;
     marked?.removeAttribute("aria-current");
     entry.setAttribute("aria-current", "location");
@@ -124,7 +121,6 @@ if (search) {
   }
 
   function selectChapter(chapter) {
-    if (chapter.advanced && !current.advanced) advanced.open = true;
     current = chapter;
     markChapter();
   }
@@ -160,7 +156,6 @@ if (search) {
     );
     anchorY = chapter ? window.scrollY : null;
     if (chapter) {
-      if (chapter.advanced && chapter.entry !== advancedSummary) advanced.open = true;
       selectChapter(chapter);
     } else {
       queueReadingPosition();
@@ -235,7 +230,6 @@ if (search) {
     heading.focus({ preventScroll: true });
     markLocation();
   });
-  advanced.addEventListener("toggle", markChapter);
   window.addEventListener("scroll", queueReadingPosition, { passive: true });
   window.addEventListener("resize", () => {
     anchorY = null;

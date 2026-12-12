@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#f8f9f5">
   <title>Dahl Programming Language</title>
   <link rel="icon" type="image/png" href="assets/dahl-avatar-daylight.png">
-  <link rel="stylesheet" href="assets/site-0.62.css">
-  <script defer src="assets/site-0.65.js"></script>
+  <link rel="stylesheet" href="assets/site-0.66.css">
+  <script defer src="assets/site-0.66.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -29,7 +29,7 @@
   <main id="main">
     <section class="shell hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <a class="release-link" href="docs/index.html#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.65 draft <span aria-hidden="true">↗</span></a>
+        <a class="release-link" href="docs/index.html#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.66 draft <span aria-hidden="true">↗</span></a>
         <h1 id="hero-title">Functional at heart</h1>
         <p>Dahl is a general-purpose language for games, simulations, desktop apps, services, and CLI tools. Its functional abstractions are designed to match the performance of equivalent imperative code.</p>
         <div class="actions">
@@ -75,39 +75,6 @@
         return 0
     return health - damage</code></pre>
         </div>
-      </div>
-    </section>
-
-    <section class="shell overview advanced-features" aria-labelledby="advanced-features-title">
-      <div class="section-head">
-        <h2 id="advanced-features-title">Advanced features</h2>
-      </div>
-      <div class="feature-grid">
-        <article class="feature">
-          <h3>Effect polymorphism</h3>
-          <p>Inspired by Koka, effect rows let a function track the effects of its callback. A pure callback can keep the whole call pure.</p>
-          <a class="text-link" href="docs/index.html#effect-rows">Effect rows <span aria-hidden="true">↗</span></a>
-        </article>
-        <article class="feature">
-          <h3>Effect handlers</h3>
-          <p>Inspired by OCaml, handlers give user-defined operations a local implementation. A one-shot continuation lets the handler resume or cancel the suspended computation.</p>
-          <a class="text-link" href="docs/index.html#tail-handlers">Handlers and continuations <span aria-hidden="true">↗</span></a>
-        </article>
-        <article class="feature">
-          <h3>Compile-time reflection</h3>
-          <p>JAI-style reflection lets Dahl code inspect types and layouts, generate typed declarations, and validate a build.</p>
-          <a class="text-link" href="docs/index.html#compile-time">Compile-time execution <span aria-hidden="true">↗</span></a>
-        </article>
-        <article class="feature">
-          <h3>Modes</h3>
-          <p>Inspired by OxCaml, modes express how a value can be used. Specify a write-only slice, a callback you can call once, or a view with program lifetime.</p>
-          <a class="text-link" href="docs/index.html#reflection-modes">Mode annotations <span aria-hidden="true">↗</span></a>
-        </article>
-        <article class="feature">
-          <h3>Data-parallel operations</h3>
-          <p>Inspired by Futhark, Dahl can fuse compatible operations over slices without allocating intermediate arrays. Supported operations can also run on a caller-supplied worker pool.</p>
-          <a class="text-link" href="docs/index.html#bulk-slices">Bulk slice operations <span aria-hidden="true">↗</span></a>
-        </article>
       </div>
     </section>
 
