@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Dahl 0.66 language book. Learn Dahl syntax, ownership and effects, worker pools, bundles, and the native compiler.">
+  <meta name="description" content="The Dahl 0.67 language book. Learn Dahl syntax, ownership and effects, worker pools, bundles, and the native compiler.">
   <meta name="theme-color" content="#f8f9f5">
   <title>The Dahl book</title>
   <link rel="icon" type="image/png" href="../assets/dahl-avatar-daylight.png">
   <link rel="stylesheet" href="../assets/site-0.66.css">
-  <script defer src="../assets/site-0.66.js"></script>
+  <script defer src="../assets/site-0.67.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#book-content">Skip to the book</a>
@@ -22,7 +22,7 @@
 
   <main class="shell">
     <header class="doc-masthead">
-      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.66 draft</a>
+      <a class="release-link" href="#implementation"><span class="release-dot" aria-hidden="true"></span> Dahl 0.67 draft</a>
       <h1>The Dahl book</h1>
       <p>A guide to writing Dahl and understanding how its native compiler checks and<br>
         builds your code.</p>
@@ -51,6 +51,7 @@
                 <li><a href="#memory">Arrays and frame storage</a></li>
                 <li><a href="#concurrency">Threads, pools, and tasks</a></li>
                 <li><a href="#packages">Bundles and modules</a></li>
+                <li><a href="#native-libraries">Native libraries and games</a></li>
                 <li><a href="#compiler">Native compiler</a></li>
                 <li><a href="#implementation">Implementation status</a></li>
               </ul>
@@ -399,6 +400,27 @@ def main() returns i32:
 .\bundles.exe</code></pre></div>
         </section>
 
+        <section class="doc-section" id="native-libraries">
+          <h2><a href="#native-libraries">Native libraries and games</a></h2>
+          <p>The Windows x64 compiler links declared native DLL imports directly. Bindings give the C signature and effects, call native functions in an <code>unsafe:</code> block, and expose ordinary Dahl functions and move-only resources to the game.</p>
+          <h3 id="sdl3-game"><a href="#sdl3-game">Run the SDL3 sprite</a></h3>
+          <p>Extract <code>SDL3.dll</code> from <code>SDL3-3.4.4/lib/x64</code> in the SDL development archive and put it beside <code>sprite.exe</code>. From the portable Dahl directory, build and run the example. Move the sprite with the arrow keys or A and D. <a href="https://github.com/libsdl-org/SDL/releases/tag/release-3.4.4">SDL 3.4.4 release</a></p>
+          <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\sdl3 --target sprite -o sprite.exe
+.\sprite.exe</code></pre></div>
+          <p>Build <code>examples\sdl3\headless</code> to test the same fixed-step movement without a DLL. The <code>smoke</code> target exercises native creation, rendering, and cleanup. <a href="https://github.com/WiDuck1/Dahl/blob/e148206fe4bf5e119857c3b0f5f43f036721edb6/examples/sdl3/README.md">Example guide</a></p>
+          <h3 id="foreign-calls"><a href="#foreign-calls">Declare a DLL import</a></h3>
+          <p>Map an alias to a DLL basename in <code>bundle.toml</code>. The compiled executable imports the named functions and the operating system loads the DLL when the program starts.</p>
+          <div class="code-block"><div class="code-header"><span>bundle.toml</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>[native.windows-x64]
+sdl = "SDL3.dll"</code></pre></div>
+          <div class="code-block"><div class="code-header"><span>clock.dahl</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code class="language-dahl">foreign "sdl":
+    def SDL_GetTicksNS as ticks() returns u64 uses io
+
+def monotonicTime() returns u64 uses io:
+    unsafe:
+        return ticks()</code></pre></div>
+          <p>Use a <code>resource</code> declaration with a private destructor for an owned native handle. Moves transfer cleanup and normal scope exit performs it. Keep pointers and native lifetime assertions inside the wrapper. An unsafe block still checks ordinary moves, borrows, indexing, and effects.</p>
+        </section>
+
         <section class="doc-section" id="compiler">
           <h2><a href="#compiler">Native compiler</a></h2>
           <p>The Dahl front end parses source, resolves types and effects, and checks ownership. It emits LLVM IR into memory and calls the bundled LLVM 20.1.2 C API in the compiler process. LLVM generates Windows x64 COFF bytes in memory. Dahl’s linker reads those bytes, writes the PE executable and its Windows DLL imports, or creates a static archive. Native builds create no intermediate IR or object files. The driver, LLVM bindings, linker, runtime, and startup are written in Dahl.</p>
@@ -418,15 +440,15 @@ def main() returns i32:
           <div class="code-block"><div class="code-header"><span>PowerShell</span><button class="copy-button" type="button" hidden>Copy</button></div><pre><code>.\bin\dahl.ps1 build examples\hello.dahl --emit llvm -o hello.ll</code></pre></div>
           <h3 id="bootstrap"><a href="#bootstrap">Self-hosting and verification</a></h3>
           <p>The shipped compiler rebuilds the front end, driver, LLVM bindings, linker, runtime, and startup. Each generation links the next with Dahl’s linker. The bootstrap compares the LLVM IR from successive generations, and the verification report describes the backend and incremental link tests.</p>
-          <p><a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/bootstrap/runtime.dahl">Runtime source</a></p>
+          <p><a href="https://github.com/WiDuck1/Dahl/blob/e148206fe4bf5e119857c3b0f5f43f036721edb6/bootstrap/VERIFICATION.md">Verification report</a> · <a href="https://github.com/WiDuck1/Dahl/blob/e148206fe4bf5e119857c3b0f5f43f036721edb6/bootstrap/compiler.dahl">Compiler source</a> · <a href="https://github.com/WiDuck1/Dahl/blob/e148206fe4bf5e119857c3b0f5f43f036721edb6/bootstrap/llvm.dahl">LLVM bindings</a> · <a href="https://github.com/WiDuck1/Dahl/blob/e148206fe4bf5e119857c3b0f5f43f036721edb6/bootstrap/runtime.dahl">Runtime source</a></p>
         </section>
 
         <section class="doc-section" id="implementation">
           <h2><a href="#implementation">Implementation status</a></h2>
           <p>This snapshot targets Windows x64. The borrow checker tracks one origin per value and conservatively rejects some borrowed reassignments and overlapping places. Worker entry points need concrete signatures. Nested assignment paths and recursive owned destructors have limited support.</p>
-          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. A public foreign-function interface and game-specific host APIs are outside draft 0.66.</p>
-          <p>Draft 0.66 uses fixed or inferred effects, ordinary ownership and borrows, and explicit worker jobs. For code that used Draft 0.65’s experimental features, see <a href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/dahl-language-spec-0.66.md#11-updating-code-written-for-draft-065">the migration notes in the specification</a>.</p>
-          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/224a97c638806ed1160f90a470bdf5647186a3ca/dahl-language-spec-0.66.md">Read the full specification <span aria-hidden="true">↗</span></a>
+          <p>The manifest reader handles the local bundle forms used by the examples. Dahl aggregates use the compiler’s own calling convention. The LLVM bindings are private to the compiler. Draft 0.67 supports fixed-signature DLL imports on Windows x64. The SDL3 examples cover platform access. Linux x64 and source-level debugging remain planned.</p>
+          <p>Draft 0.67 uses fixed or inferred effects, ordinary ownership and borrows, and explicit worker jobs. For code that used Draft 0.65’s experimental features, see <a href="https://github.com/WiDuck1/Dahl/blob/e148206fe4bf5e119857c3b0f5f43f036721edb6/dahl-language-spec-0.67.md#11-updating-code-written-for-draft-065">the migration notes in the specification</a>.</p>
+          <a class="button button-outline" href="https://github.com/WiDuck1/Dahl/blob/e148206fe4bf5e119857c3b0f5f43f036721edb6/dahl-language-spec-0.67.md">Read the full specification <span aria-hidden="true">↗</span></a>
         </section>
       </article>
     </div>
