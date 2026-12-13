@@ -40,6 +40,10 @@ constant linkImportDirectory: usize = 88
 constant linkIat: usize = 96
 constant linkIatSize: usize = 104
 constant linkImageSize: usize = 112
+constant linkDllNames: usize = 120
+constant linkDllCount: usize = 128
+constant maxDlls: usize = 32
+constant directoryBytes: usize = 1024
 constant inputBytes: usize = 0
 constant inputSections: usize = 8
 constant inputCount: usize = 16
@@ -313,18 +317,34 @@ def needsImport(ctx: pointer, name: pointer):
     if refAt(slot, 0) != nil():
         return
     plain = importName(name)
-    const dll = importDll(plain)
-    if dll == 3:
-        const written = rawStack(4)
-        const printed = WriteFile(GetStdHandle(4294967284u32), name, rawU32(length(name)), written, nil())
-        dahl_link_error(" unresolved external symbol")
+    dll: usize = 0
+    if length(plain) > 12 and memcmp(plain, rawTextPointer("__dahl_ffi$"), 11) == 0:
+        const start = at(plain, 11)
+        size: usize = 0
+        while rawByte(at(start, size)) != 36u8 and rawByte(at(start, size)) != 0u8:
+            const ch = lowerAscii(rawByte(at(start, size)))
+            if not ((ch >= 97 and ch <= 122) or (ch >= 48 and ch <= 57) or ch == 46 or ch == 45 or ch == 95):
+                dahl_link_error("invalid native import DLL name")
+            size = size + 1
+        if size <= 4 or size > 120 or rawByte(at(start, size)) == 0u8 or rawByte(at(start, size + 1)) == 0u8 or not sameDllSuffix(start, size):
+            dahl_link_error("invalid native import symbol")
+        const dllFile = alloc(size + 1)
+        const copied = memcpy(dllFile, start, size)
+        dll = dllId(ctx, dllFile)
+        plain = at(start, size + 1)
+    else:
+        dll = importDll(plain)
+        if dll == 3:
+            const written = rawStack(4)
+            const printed = WriteFile(GetStdHandle(4294967284u32), name, rawU32(length(name)), written, nil())
+            dahl_link_error(" unresolved external symbol")
     if nameEquals(plain, "___chkstk_ms"):
         plain = rawTextPointer("__chkstk")
     index: usize = 0
     const imports = refAt(ctx, linkImports)
     while index < read(ctx, linkImportCount):
         const old = refAt(imports, index * 32)
-        if length(old) == length(plain) and memcmp(old, plain, length(plain)) == 0:
+        if read(imports, index * 32 + 8) == dll and length(old) == length(plain) and memcmp(old, plain, length(plain)) == 0:
             break
         index = index + 1
     if index == read(ctx, linkImportCount):
@@ -335,6 +355,9 @@ def needsImport(ctx: pointer, name: pointer):
         put(ctx, linkImportCount, index + 1)
     setRef(slot, 0, name)
     put(slot, 16, index * 2 + rawUsize(name != importName(name)))
+
+def sameDllSuffix(name: pointer, size: usize) returns bool:
+    return rawByte(at(name, size - 4)) == 46u8 and lowerAscii(rawByte(at(name, size - 3))) == 100u8 and lowerAscii(rawByte(at(name, size - 2))) == 108u8 and lowerAscii(rawByte(at(name, size - 1))) == 108u8
 
 def visitReferences(ctx: pointer, input: pointer):
     index: usize = 0
@@ -349,11 +372,10 @@ def makeImports(ctx: pointer):
     const count = read(ctx, linkImportCount)
     if count == 0:
         return
-    const directory = rawStack(96)
-    for i in (0usize, 12usize):
-        put(directory, i * 8, 0)
+    const directory = alloc(directoryBytes + 8)
+    const providerCount = read(ctx, linkDllCount)
     dllCount: usize = 0
-    for dll in (0usize, 3usize):
+    for dll in (0usize, providerCount):
         total: usize = 0
         for i in (0usize, count):
             if read(imports, i * 32 + 8) == dll:
@@ -364,14 +386,13 @@ def makeImports(ctx: pointer):
     const descriptionSize = (dllCount + 1) * 20
     cursor = aligned(descriptionSize, 8)
     const iatOffset = cursor
-    for dll in (0usize, 3usize):
+    for dll in (0usize, providerCount):
         const total = read(directory, dll * 32)
         if total != 0:
             put(directory, dll * 32 + 8, cursor)
             cursor = cursor + (total + 1) * 8
     put(ctx, linkIatSize, cursor - iatOffset)
-    const iatEnd = cursor
-    for dll in (0usize, 3usize):
+    for dll in (0usize, providerCount):
         const total = read(directory, dll * 32)
         if total != 0:
             put(directory, dll * 32 + 16, cursor)
@@ -379,27 +400,47 @@ def makeImports(ctx: pointer):
     for i in (0usize, count):
         const entry = at(imports, i * 32)
         put(entry, 24, i * 8)
-    # The import section is sized before assigning image addresses.
-    const maxBytes = cursor + 48 + count * 2
-    bytes = maxBytes
-    for i in (0usize, count):
-        bytes = bytes + length(refAt(imports, i * 32)) + 2
-    put(group(ctx, importGroup), 0, bytes)
+    const names = cursor
+    for dll in (0usize, providerCount):
+        if read(directory, dll * 32) != 0:
+            cursor = cursor + length(dllName(ctx, dll)) + 1
+            for i in (0usize, count):
+                if read(imports, i * 32 + 8) == dll:
+                    cursor = aligned(cursor, 2) + length(refAt(imports, i * 32)) + 3
+    put(group(ctx, importGroup), 0, cursor)
     put(ctx, linkImportDirectory, descriptionSize)
     put(ctx, linkIat, iatOffset)
-    # Preserve the prepared descriptor positions for emission after layout.
-    const mapped = alloc(112)
-    const copied = memcpy(mapped, directory, 96)
-    put(mapped, 96, cursor)
-    put(mapped, 104, iatEnd)
-    setRef(ctx, linkSections, mapped)
+    put(directory, directoryBytes, names)
+    setRef(ctx, linkSections, directory)
 
-pure def dllName(dll: usize) returns text:
-    if dll == 0:
-        return "KERNEL32.dll"
-    if dll == 1:
-        return "SHELL32.dll"
-    return "KERNELBASE.dll"
+pure def lowerAscii(byte: u8) returns u8:
+    if byte >= 65 and byte <= 90:
+        return byte + 32
+    return byte
+
+def sameDll(first: pointer, second: pointer) returns bool:
+    const size = length(first)
+    if size != length(second):
+        return false
+    for i in (0usize, size):
+        if lowerAscii(rawByte(at(first, i))) != lowerAscii(rawByte(at(second, i))):
+            return false
+    return true
+
+def dllId(ctx: pointer, name: pointer) returns usize:
+    const dlls = refAt(ctx, linkDllNames)
+    const count = read(ctx, linkDllCount)
+    for index in (0usize, count):
+        if sameDll(refAt(dlls, index * 8), name):
+            return index
+    if count == maxDlls:
+        dahl_link_error("too many imported DLLs")
+    setRef(dlls, count * 8, name)
+    put(ctx, linkDllCount, count + 1)
+    return count
+
+pure def dllName(ctx: pointer, index: usize) returns pointer:
+    return refAt(refAt(ctx, linkDllNames), index * 8)
 
 def emitImports(ctx: pointer):
     if read(ctx, linkImportCount) == 0:
@@ -411,15 +452,16 @@ def emitImports(ctx: pointer):
     const text = group(ctx, textGroup)
     const imports = refAt(ctx, linkImports)
     const directory = refAt(ctx, linkSections)
-    cursor = read(directory, 96)
+    cursor = read(directory, directoryBytes)
     descriptor: usize = 0
-    for dll in (0usize, 3usize):
+    for dll in (0usize, read(ctx, linkDllCount)):
         if read(directory, dll * 32) == 0:
             continue
-        const name = dllName(dll)
+        const name = dllName(ctx, dll)
+        const dllSize = length(name)
         putWord(output, descriptor + 12, base + cursor)
-        const copied = memcpy(at(output, cursor), rawTextPointer(name), name.byteLen())
-        cursor = cursor + name.byteLen() + 1
+        const copied = memcpy(at(output, cursor), name, dllSize)
+        cursor = cursor + dllSize + 1
         iat = read(directory, dll * 32 + 8)
         ilt = read(directory, dll * 32 + 16)
         putWord(output, descriptor, base + ilt)
@@ -634,7 +676,11 @@ def peHeaders(ctx: pointer, entry: usize, relocSize: usize):
     putWord(header, 8, dataSize)
 
 export def dahl_link_image(inputs: pointer, sizes: pointer, count: usize, entryName: pointer, previous: pointer, previousSize: usize, cache: bool, report: pointer) returns pointer:
-    const ctx = alloc(120)
+    const ctx = alloc(136)
+    setRef(ctx, linkDllNames, alloc(maxDlls * 8))
+    const kernel = dllId(ctx, rawTextPointer("KERNEL32.dll"))
+    const shell = dllId(ctx, rawTextPointer("SHELL32.dll"))
+    const kernelBase = dllId(ctx, rawTextPointer("KERNELBASE.dll"))
     setRef(ctx, linkInputs, alloc(maxInputs * inputStride))
     setRef(ctx, linkGroups, alloc(groupCount * groupStride))
     setRef(ctx, linkSymbols, alloc(maxSymbols * hashStride))

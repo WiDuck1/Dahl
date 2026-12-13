@@ -1,0 +1,35 @@
+import sdl.game as game
+
+def probe() returns result<bool, game.Error>:
+    match game.open("invalid", 0, 80):
+        case .ok(session):
+            return .ok(false)
+        case .err(problem):
+            if game.describe(problem) != "Window dimensions must be positive":
+                return .ok(false)
+    for index in (0, 2):
+        window = game.open("Dahl SDL3 smoke test", 100, 80)?
+        match game.open("duplicate", 100, 80):
+            case .ok(extra):
+                return .ok(false)
+            case .err(problem):
+                if game.describe(problem) != "SDL video is already open":
+                    return .ok(false)
+        const input = game.poll(borrow mut window)?
+        const before = game.clock()
+        const drawn = game.drawSprite(borrow mut window, 8.0, 8.0)?
+        const displayed = game.present(borrow mut window)?
+        if game.clock() < before:
+            return .ok(false)
+        game.close(move window)
+    return .ok(true)
+
+def main():
+    match probe():
+        case .ok(valid):
+            if not valid:
+                return 1
+            print("SDL3 window, input, sprite, and cleanup passed")
+        case .err(problem):
+            print(game.describe(problem))
+            return 2

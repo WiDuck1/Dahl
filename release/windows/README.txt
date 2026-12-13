@@ -23,4 +23,5 @@ the updater from that folder with the existing installation path:
 Run .\updatedahl.ps1 from the existing installation for later updates.
 
 Keep the bin and .dahl directories with this installation.
+For the graphical sprite example and its SDL3 DLL, see examples\sdl3\README.md.
 Documentation: https://widuck1.github.io/Dahl/docs/

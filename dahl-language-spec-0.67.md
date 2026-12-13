@@ -1,6 +1,6 @@
 # Dahl Language Specification
 
-**Draft specification 0.66**
+**Draft specification 0.67**
 
 ## 1. Purpose and scope
 
@@ -15,7 +15,7 @@ def healthAfterHit(health: u32, damage: u32) returns u32:
     return health - damage
 ```
 
-The current native compiler targets Windows x64. This draft covers local bundles, fixed and inferred effects, scoped threads and worker pools, mutexes, and cooperative async tasks. A public bundle registry and a concrete foreign-function interface are future design topics.
+The current native compiler targets Windows x64. This draft covers local bundles, fixed and inferred effects, scoped threads and worker pools, mutexes, and cooperative async tasks. Public fixed-signature C imports support Windows x64 DLLs. The SDL3 example bundles demonstrate game and desktop platform access. A public bundle registry is a future design topic.
 
 ## 2. Source syntax and evaluation
 
@@ -235,7 +235,7 @@ Libraries expose resolved function types and effective effect sets through their
 
 | Form | Meaning |
 |---|---|
-| `bool`, `unit`, `i8`, `i32`, `u8`, `u32`, `usize`, `f32`, `f64` | Booleans, the unit type, and fixed-width numbers. `usize` is an unsigned integer with the target's pointer width. |
+| `bool`, `unit`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64` | Booleans, the unit type, and fixed-width numbers. `usize` is an unsigned integer with the target's pointer width. |
 | `record vec2:` | A named record with indented field declarations. Construct a value with `vec2 { x = 0.0, y = 1.0 }`, providing each field exactly once. Field initializers run in the order written. |
 | `(u32, bool)` | A structural tuple type with ordered elements. Construct a value with `(7, true)` in a matching type context. |
 | `enum hitResult:` | A tagged union with indented variant declarations such as `case alive(health: u32)` or `case dead`. Form a value with `hitResult.alive(5)` or `hitResult.dead`. |
@@ -355,7 +355,7 @@ An expression statement of type `result<T, E>` that leaves its result unused pro
 
 ### Typed numeric literals
 
-Write a type suffix such as `10u32` or put the type after a colon on the same source line, as in `10: u32` or `10:u32`. Both forms use the same type, range checks, and code generation. The supported numeric types are `i8`, `i32`, `u8`, `u32`, `usize`, `f32`, and `f64`. The sign is checked with the literal in both forms, so `-128: i8` and `-128i8` denote the same value, and `256: u8` is out of range.
+Write a type suffix such as `10u32` or put the type after a colon on the same source line, as in `10: u32` or `10:u32`. Both forms use the same type, range checks, and code generation. The supported numeric types are `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, and `f64`. The sign is checked with the literal in both forms, so `-128: i8` and `-128i8` denote the same value, and `256: u8` is out of range.
 
 The annotation binds to the literal in an expression such as `count + 2:u32` or a range header such as `for index in (first, 10: u32):`. Existing colon delimiters take precedence when ambiguous. Use parentheses to mark the annotation explicitly. A block header can contain a literal annotation followed by a block-opening colon.
 
@@ -726,7 +726,7 @@ An implementation may generate machine code directly or use a native backend suc
 
 The Windows x64 release provides a portable ZIP with the compiler, Dahl runtime, LLVM 20.1.2 (`LLVM-C.dll`), and PowerShell launch and update commands. The compiler, Windows driver, LLVM bindings, startup, runtime, and linker are written in Dahl. The driver calls the LLVM C API in the compiler process. It passes LLVM IR from a Dahl-owned buffer, then passes the Windows x64 COFF bytes directly from LLVM's output buffer to Dahl's linker or archive writer. The target is `x86_64-unknown-windows-gnu` with the baseline `x86-64` CPU. `--opt 0` through `--opt 3` select the corresponding standard LLVM IR pipeline and machine-code optimization level. The default is `--opt 2`.
 
-Dahl's linker resolves the objects against the Dahl runtime and emits a PE32+ executable or a static archive. It constructs Windows DLL imports from built-in declarations. Native builds need no installed compiler, linker, Windows SDK, or C runtime. They create no intermediate LLVM IR or object files and start no code-generation subprocess. The final output is published atomically, so a backend failure preserves the previous artifact. Generated programs use the Dahl runtime and Windows system libraries independently of the LLVM toolchain.
+Dahl's linker resolves the objects against the Dahl runtime and emits a PE32+ executable or a static archive. It constructs Windows DLL imports from built-in declarations and public bundle declarations (§12). Native builds need no installed compiler, linker, Windows SDK, or C runtime. They create no intermediate LLVM IR or object files and start no code-generation subprocess. The final output is published atomically, so a backend failure preserves the previous artifact. Generated programs use the Dahl runtime, Windows system libraries, and any DLLs declared by the application. A compiled program runs independently of the LLVM toolchain.
 
 | Command | Output and LLVM behavior |
 | --- | --- |
@@ -831,6 +831,51 @@ Declare accessors, descriptors, and stable schema IDs in ordinary Dahl. An asset
 Use normal ownership, references, and slices in public signatures. A mutable slice permits both reading and writing. A returned view still follows the lifetime of its source. Make one-shot protocols explicit with an owned state value where needed.
 
 For bulk work, use `array.mapInPlace`, a loop over the relevant slices, or named jobs on a persistent pool. Check all indexes before writing when an invalid index must leave the destination unchanged. Preserve the grouping of reductions when rounding or overflow makes it observable. [Runnable pool example](examples/core-pool.dahl)
+
+## 12. Native libraries on Windows x64
+
+Declare a native library alias in the bundle that owns the imports. Use a DLL basename with ASCII identifier characters or hyphens before the lowercase `.dll` suffix. Dahl records the provider and symbol in its COFF reference. The built-in linker creates PE imports by provider and function name. Windows resolves the imports when the application starts. Put separately distributed application libraries beside the executable.
+
+```toml
+[native.windows-x64]
+sdl = "SDL3.dll"
+```
+
+```dahl
+foreign "sdl":
+    def SDL_GetTicksNS as ticks() returns u64 uses io
+
+export def monotonicTime() returns u64 uses io:
+    unsafe:
+        return ticks()
+```
+
+Foreign declarations are private to their module. Each declaration gives a complete fixed signature and lists effects. A parameter type is an integer, floating-point type, boolean, or raw pointer. A result may also be `unit`. The declarations use the Windows x64 C calling convention. Names and pointer types remain part of the declaration's contract. The compiler rejects conflicting signatures or effect bounds for an imported symbol within a compilation. The compiler uses the first matching provider spelling for that symbol.
+
+Define a private `c record` with C-compatible fields for storage passed by address. The layout follows C field sizes, alignment, and padding on Windows x64. A private `c opaque Name` gives a type to a pointer whose pointee layout is unavailable. A foreign signature passes C records and opaque objects through pointers. The initial ABI covers calls into DLLs. Variadics, arbitrary C unions, callbacks from C into Dahl, C exports, and static native library interop remain separate work.
+
+### 12.1 Raw operations
+
+Use `unsafe:` around a native call or declare a private `unsafe def` helper. Calling an unsafe helper also requires unsafe context. Ordinary ownership, borrow, and effect rules still apply inside that context. A private binding is responsible for the correctness of the C signature, buffer sizes, pointer lifetime, thread use, and error handling. The compiler rejects native imports and unsafe helpers as callable values or worker entry points.
+
+`ptr<T>` is a nullable read pointer and `mutPtr<T>` permits writes. Using `unit` as the pointee gives a C void pointer. Raw pointer types are available in foreign signatures and unsafe code. The compiler recognizes these binding operations.
+
+| Operation | Contract |
+| --- | --- |
+| `ffiNull()` | Construct a null pointer of the expected pointer type. |
+| `ffiIsNull(pointer)` | Test a raw pointer for null. |
+| `ffiAddress(reference)` | Obtain a pointer from a reference to C-compatible storage, retaining the loan. |
+| `ffiData(view)` | Obtain a pointer to C-compatible slice elements or UTF-8 text bytes. Pass lengths separately. A text view does not promise NUL termination. |
+| `ffiCast(pointer)` | Cast to the expected raw pointer type. An immutable pointer cannot gain write access. |
+| `ffiOffset(pointer, index)` | Derive an address in elements. The caller guarantees the resulting address is valid for the intended access. |
+| `ffiRead(pointer)` / `ffiWrite(pointer, value)` | Load or store a value at a valid, aligned, initialized address. A write requires a mutable pointer and contributes `mutation`. |
+| `ffiI32(value)` | Convert a `u32` or truncate a `usize` to `i32`. The binding checks range for APIs that require nonnegative lengths. |
+
+### 12.2 Resource ownership
+
+`resource Owner = destroy` defines a move-only owner with a private `unsafe def destroy(handle: mutPtr<unit>)` returning `unit` and declaring its effects. The binding adopts a non-null handle with `ffiAdopt`, using the declared resource type as the expected type. `ffiHandle` obtains the raw handle from a borrow. `ffiRelease(move owner)` transfers destruction responsibility to native code. All three operations are restricted to unsafe code in the resource's declaring module. Normal cleanup drops resources once in the usual ownership order and contributes their destructors' effects. A source program cannot transfer a native resource to a worker or async task, including inside an aggregate. A binding must enforce additional native thread-affinity rules.
+
+The SDL3 bundle uses scoped borrowing over an owned session. Its native resources release the sprite, renderer, window, and video subsystem in that order. It also demonstrates bounded SDL file IO, BMP sprite loading, queued PCM and WAV playback, and a small gamepad reader. The sprite example uses fixed-step updates and copied input state with a headless simulation target. [SDL3 guide](examples/sdl3/README.md)
 
 ## Design references
 

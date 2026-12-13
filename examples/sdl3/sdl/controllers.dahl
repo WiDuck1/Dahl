@@ -1,0 +1,70 @@
+constant subsystem: u32 = 8192
+
+c opaque CGamepad
+
+foreign "sdl":
+    def SDL_IsMainThread() returns bool uses io
+    def SDL_WasInit(flags: u32) returns u32 uses io
+    def SDL_Init(flags: u32) returns bool uses io, heap, blocking
+    def SDL_QuitSubSystem(flags: u32) uses io, heap, blocking
+    def SDL_PumpEvents() uses io, heap, blocking
+    def SDL_GetGamepads(count: mutPtr<i32>) returns mutPtr<u32> uses io, heap, mutation
+    def SDL_free(pointer: mutPtr<unit>) uses heap
+    def SDL_OpenGamepad(id: u32) returns mutPtr<CGamepad> uses io, heap, blocking
+    def SDL_CloseGamepad(pad: mutPtr<CGamepad>) uses io, heap, blocking
+    def SDL_GamepadConnected(pad: mutPtr<CGamepad>) returns bool uses io
+    def SDL_GetGamepadAxis(pad: mutPtr<CGamepad>, axis: i32) returns i16 uses io
+    def SDL_GetGamepadButton(pad: mutPtr<CGamepad>, button: i32) returns bool uses io
+
+export resource Controller = closeController
+
+export record State:
+    export horizontal: i16
+    export primary: bool
+
+export enum Error:
+    case wrongThread
+    case alreadyOpen
+    case initialization
+
+unsafe def closeController(handle: mutPtr<unit>) uses io, heap, blocking:
+    SDL_CloseGamepad(ffiCast(handle))
+    SDL_QuitSubSystem(subsystem)
+
+export def openFirst() returns result<option<Controller>, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        if SDL_WasInit(subsystem) != 0:
+            return .err(.alreadyOpen)
+        if not SDL_Init(subsystem):
+            return .err(.initialization)
+        SDL_PumpEvents()
+        count: i32 = 0
+        const choices = SDL_GetGamepads(ffiAddress(borrow mut count))
+        if ffiIsNull(choices):
+            SDL_QuitSubSystem(subsystem)
+            return .err(.initialization)
+        if count == 0:
+            SDL_free(ffiCast(choices))
+            SDL_QuitSubSystem(subsystem)
+            return result.ok(option.none)
+        const id = ffiRead(choices)
+        SDL_free(ffiCast(choices))
+        const raw = SDL_OpenGamepad(id)
+        if ffiIsNull(raw):
+            SDL_QuitSubSystem(subsystem)
+            return .err(.initialization)
+        const pointer: mutPtr<unit> = ffiCast(raw)
+        const controller: Controller = ffiAdopt(pointer)
+        return result.ok(option.some(move controller))
+
+export def poll(controller: ref mut Controller) returns result<option<State>, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        SDL_PumpEvents()
+        const pad: mutPtr<CGamepad> = ffiCast(ffiHandle(controller))
+        if not SDL_GamepadConnected(pad):
+            return result.ok(option.none)
+        return result.ok(option.some(State { horizontal = SDL_GetGamepadAxis(pad, 0), primary = SDL_GetGamepadButton(pad, 0) }))

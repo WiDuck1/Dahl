@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://widuck1.github.io/Dahl/">Website</a> ·
-  <a href="dahl-language-spec-0.66.md">Dahl 0.66 language specification</a>
+  <a href="dahl-language-spec-0.67.md">Dahl 0.67 language specification</a>
 </p>
 
 # Dahl compiler
@@ -57,11 +57,11 @@ New-Item -ItemType Directory -Force build
 
 `main` returns exit status `0` when it reaches the end of its body. Use an explicit return such as `return 1` to exit with a different status.
 
-Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.66.md#error-handling)
+Dahl reports recoverable failures through `result<T, E>`. Use `match` to handle an error locally, `?` to return it to the caller, or `discard(...)` to dispose of an unused result explicitly. A bare unused result produces a compiler warning. [Runnable example](examples/error-handling.dahl) · [Error handling specification](dahl-language-spec-0.67.md#error-handling)
 
 Use `const name = value` to declare an immutable local. Use `name = value` to introduce a mutable local or update an existing one. [Runnable binding example](examples/bindings.dahl)
 
-Use compound assignment for existing numeric locals, shorter exclusive-borrow spellings such as `ref mut T`, contextual enum cases such as `.ok(value)`, and argument labels on direct calls. [Syntax and evaluation](dahl-language-spec-0.66.md#2-source-syntax-and-evaluation)
+Use compound assignment for existing numeric locals, shorter exclusive-borrow spellings such as `ref mut T`, contextual enum cases such as `.ok(value)`, and argument labels on direct calls. [Syntax and evaluation](dahl-language-spec-0.67.md#2-source-syntax-and-evaluation)
 
 Dahl uses `#` for line comments and pairs of `##` for block comments. Use `f"Value: {number:.2f}"` to build a formatted string and `10: u32` to type a numeric literal.
 
@@ -72,6 +72,10 @@ Native builds cache LLVM objects and relocated sections beside the requested out
 A bundle can use `main.dahl` or `lib.dahl` at its root. Add `bundle.toml` for metadata, custom targets, or local dependencies. Use `import ui.menu as menu` to load `ui/menu.dahl` from the importing bundle's root. Each dependency resolves its own local imports from its own root. [Simple bundle](examples/bundles/main.dahl) · [Bundle with a dependency](examples/shared-bundles/cavern/bundle.toml)
 
 Dahl supports inferred signatures and effects, records, tuples, tagged enums, generics, and callable values. Use `for index in (start, stop):` for an integer range with a step of one, or supply a third argument for a different step. The language also supports array and slice iteration, owned strings and UTF-8 views, shared and exclusive references, indexed views, arena frames, scoped threads, worker pools, mutexes, and async tasks. [Native compiler verification](bootstrap/VERIFICATION.md)
+
+## Make a game with SDL3
+
+Draft 0.67 supports Windows x64 DLL imports with a fixed C signature. Use `foreign` declarations and a small `unsafe` wrapper around native calls. The SDL3 example opens a window, reads movement input, and renders a sprite. Its library also demonstrates file I/O, textures, queued audio, and controllers. [Run the SDL3 example](examples/sdl3/README.md) · [Dahl game collections and math](examples/game-core)
 
 ## Rebuild and test the compiler
 
@@ -93,12 +97,14 @@ The performance suite requires Clang for the C and C++ baselines, a Windows GNU 
 .\bootstrap\tests\performance.ps1 -WorkDir build\performance
 ```
 
-To compare Draft 0.66 against Draft 0.65, pass the older compiler with its matching runtime archive. The paired test checks LLVM and COFF for retained syntax and times particle updates, fused loops, and persistent pool jobs.
+To reproduce the Draft 0.65 and 0.66 comparison, pass both compilers with their matching runtime archives. The paired test checks LLVM and COFF for retained syntax and times particle updates, fused loops, and persistent pool jobs.
 
 ```powershell
-.\bootstrap\tests\syntax-performance.ps1 -Baseline C:\dahl-0.65\dahlc-native.exe
+.\bootstrap\tests\syntax-performance.ps1 -Baseline C:\dahl-0.65\dahlc-native.exe -Compiler C:\dahl-0.66\dahlc-native.exe
 ```
 
 ## Current implementation limits
 
 Borrow checking uses one tracked origin per value and conservatively rejects some reassignments of borrowed values and overlap between places from the same root. Worker entry points require concrete signatures. Nested assignment paths and recursive owned destructors have limited support. The manifest reader supports the local `bundle.toml` forms used by the examples. Dahl aggregates use the compiler's own calling convention.
+
+The implemented target is Windows x64. Source-level debug symbols, an integrated shader pipeline, and Linux support are follow-on work.

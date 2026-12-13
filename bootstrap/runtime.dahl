@@ -219,12 +219,23 @@ export def dahl_format_i32(sink: pointer, value: i32):
 export def dahl_native_i32(value: i32):
     dahl_format_i32(nil(), value)
 
+export def dahl_format_i64(sink: pointer, bits: usize):
+    if bits > 9223372036854775807usize:
+        outputText(sink, "-")
+        dahl_format_unsigned(sink, wrappingSub(0usize, bits))
+    else:
+        dahl_format_unsigned(sink, bits)
+
+export def dahl_native_i64(bits: usize):
+    dahl_format_i64(nil(), bits)
+
 record decimal:
     bytes: pointer
     length: i32
     scale: i32
 
 # Represent an exact binary value as a decimal integer and a base-ten exponent.
+
 def dyadic(input: usize, power: i32, output: pointer) returns decimal:
     const base = 1000000000usize
     const limbs = rawStack(360)

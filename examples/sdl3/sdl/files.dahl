@@ -1,0 +1,72 @@
+import root.utf8 as utf8
+
+c opaque StreamData
+
+foreign "sdl":
+    def SDL_IOFromFile(path: ptr<u8>, mode: ptr<u8>) returns mutPtr<StreamData> uses io, heap, blocking
+    def SDL_ReadIO(stream: mutPtr<StreamData>, destination: mutPtr<u8>, capacity: usize) returns usize uses io, heap, mutation, blocking
+    def SDL_WriteIO(stream: mutPtr<StreamData>, source: ptr<u8>, length: usize) returns usize uses io, heap, blocking
+    def SDL_GetIOStatus(stream: mutPtr<StreamData>) returns i32 uses io
+    def SDL_CloseIO(stream: mutPtr<StreamData>) returns bool uses io, heap, blocking
+
+resource Stream = closeStream
+
+export enum Error:
+    case invalidPath
+    case allocation
+    case open
+    case read
+    case write
+    case close
+
+unsafe def closeStream(handle: mutPtr<unit>) uses io, heap, blocking:
+    const closed = SDL_CloseIO(ffiCast(handle))
+
+def pathBytes(path: text) returns result<array<u8>, Error>:
+    match utf8.terminated(path):
+        case .ok(bytes):
+            return .ok(move bytes)
+        case .err(problem):
+            match problem:
+                case .interiorNul:
+                    return .err(.invalidPath)
+                case .allocation:
+                    return .err(.allocation)
+
+export def read(path: text, destination: mut slice<u8>) returns result<usize, Error>:
+    const name = pathBytes(path)?
+    unsafe:
+        const raw = SDL_IOFromFile(ffiData(name.asSlice()), ffiData("rb"))
+        if ffiIsNull(raw):
+            return .err(.open)
+        const pointer: mutPtr<unit> = ffiCast(raw)
+        const stream: Stream = ffiAdopt(pointer)
+        const length = destination.len()
+        const base = ffiData(destination)
+        total = 0usize
+        while total < length:
+            const remaining = length - total
+            const count = SDL_ReadIO(raw, ffiOffset(base, total), remaining)
+            if count > remaining:
+                return .err(.read)
+            if count == 0:
+                if SDL_GetIOStatus(raw) != 2:
+                    return .err(.read)
+                break
+            total += count
+        return .ok(total)
+
+export def write(path: text, source: slice<u8>) returns result<usize, Error>:
+    const name = pathBytes(path)?
+    unsafe:
+        const raw = SDL_IOFromFile(ffiData(name.asSlice()), ffiData("wb"))
+        if ffiIsNull(raw):
+            return .err(.open)
+        const pointer: mutPtr<unit> = ffiCast(raw)
+        const stream: Stream = ffiAdopt(pointer)
+        const length = source.len()
+        if length != 0 and SDL_WriteIO(raw, ffiData(source), length) != length:
+            return .err(.write)
+        if not SDL_CloseIO(ffiCast(ffiRelease(move stream))):
+            return .err(.close)
+        return .ok(length)

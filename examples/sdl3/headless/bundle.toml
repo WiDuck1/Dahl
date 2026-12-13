@@ -1,0 +1,6 @@
+[bundle]
+name = "headless"
+version = "0.1.0"
+
+[dependencies]
+simulation = { path = "../simulation" }

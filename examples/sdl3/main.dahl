@@ -1,0 +1,25 @@
+import sdl.game as game
+import simulation.physics as sim
+
+def run() returns result<bool, game.Error>:
+    window = game.open("Dahl sprite", width = 640, height = 360)?
+    timer = sim.fixedStep(game.clock())
+    x = 20.0f32
+    while true:
+        const input = game.poll(borrow mut window)?
+        if input.quit:
+            break
+        const updates = sim.steps(borrow mut timer, game.clock())
+        for index in (0, updates):
+            x = sim.update(x, input.left, input.right)
+        const drawn = game.drawSprite(borrow mut window, x = x, y = 164.0)?
+        const displayed = game.present(borrow mut window)?
+    return .ok(true)
+
+def main():
+    match run():
+        case .ok(done):
+            return 0
+        case .err(problem):
+            print(game.describe(problem))
+            return 1

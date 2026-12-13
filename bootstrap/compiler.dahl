@@ -43,6 +43,29 @@ constant tyJobs: i32 = 17
 constant tyTasks: i32 = 18
 constant tyLock: i32 = 19
 constant tyI8: i32 = 20
+constant tyI64: i32 = 21
+constant tyU64: i32 = 22
+constant tyI16: i32 = 23
+constant tyU16: i32 = 24
+constant pointerBase: i32 = 410
+constant nativeCountLane: i32 = 173
+constant nativeAliasLane: i32 = 174
+constant nativeFileLane: i32 = 175
+constant fnNativeDllLane: i32 = 176
+constant fnNativeSymbolLane: i32 = 177
+constant fnNativeEmitLane: i32 = 178
+constant fnUnsafeLane: i32 = 179
+constant pointerItemLane: i32 = 180
+constant pointerMutableLane: i32 = 181
+constant typeCLane: i32 = 182
+constant typeDestructorNameLane: i32 = 183
+constant typeDestructorLane: i32 = 184
+constant kindResource: i32 = 3
+constant kindOpaque: i32 = 4
+constant ffiPointeeKey: i32 = 64
+constant foreignDllKey: i32 = 61
+constant unsafeKey: i32 = 62
+constant pointerCountKey: i32 = 63
 constant kindLane: i32 = 0
 constant startLane: i32 = 1
 constant lengthLane: i32 = 2
@@ -769,6 +792,8 @@ def manifestEntry(bundleId: i32, directory: i32, section: i32) returns unit:
         put(bundleId * 32 + count, dependencyNameLane, key)
         put(bundleId * 32 + count, dependencyPathLane, depDir)
         put(bundleId, bundleDependenciesLane, count + 1)
+    elseif section == 5:
+        nativeManifestEntry(bundleId, key)
     else:
         manifestFail("unknown or misplaced manifest key")
 
@@ -784,8 +809,15 @@ def parseManifest(bundleId: i32, path: i32, directory: i32) returns unit:
         if manifestByte() == 91:
             manifestSkip()
             const name = manifestKeyToken()
-            manifestExpect(93, "expected end of manifest section")
-            if atWord(name, "bundle"):
+            if atWord(name, "native"):
+                manifestExpect(46, "expected native.windows-x64")
+                if not atWord(manifestKeyToken(), "windows"):
+                    manifestFail("expected native.windows-x64")
+                manifestExpect(45, "expected native.windows-x64")
+                if not atWord(manifestKeyToken(), "x64"):
+                    manifestFail("expected native.windows-x64")
+                section = 5
+            elseif atWord(name, "bundle"):
                 section = 1
             elseif atWord(name, "library"):
                 section = 2
@@ -795,14 +827,15 @@ def parseManifest(bundleId: i32, path: i32, directory: i32) returns unit:
                 section = 4
             else:
                 manifestFail("unknown manifest section")
-            const row = bundleId * 4 + section - 1
+            manifestExpect(93, "expected end of manifest section")
+            const row = bundleId * 5 + section - 1
             if cell(row, bundleSectionLane) != 0:
                 manifestFail("manifest section declared twice")
             put(row, bundleSectionLane, 1)
         elseif manifestByte() >= 0 and manifestByte() != 10 and manifestByte() != 35:
             manifestEntry(bundleId, directory, section)
         manifestLine()
-    if cell(bundleId * 4 + 1, bundleSectionLane) != 0 and cell(bundleId, bundleLibraryLane) == 0:
+    if cell(bundleId * 5 + 1, bundleSectionLane) != 0 and cell(bundleId, bundleLibraryLane) == 0:
         manifestFail("the library section requires a root")
 
 def bundleFail(bundle: i32, message: text) returns unit:
@@ -1387,6 +1420,8 @@ def needsDrop(typ: i32) returns bool:
 
 def containsProperty(input: i32, property: i32) returns bool:
     const typ = resolveType(input)
+    if nativeResource(typ):
+        return property == 1 or property == 3
     if isParameter(typ):
         return property == 1 and not parameterIsCopy(typ)
     if isHandle(typ):
@@ -1830,10 +1865,10 @@ def isFloat(typ: i32) returns bool:
     return typ == tyF32 or typ == tyF64
 
 def isInt(typ: i32) returns bool:
-    return typ == tyI32 or typ == tyI8 or typ == tyU32 or typ == tyUsize or typ == tyU8
+    return typ == tyI32 or typ == tyI8 or typ == tyU32 or typ == tyUsize or typ == tyU8 or typ == tyI64 or typ == tyU64 or typ == tyI16 or typ == tyU16
 
 def isSigned(typ: i32) returns bool:
-    return typ == tyI32 or typ == tyI8
+    return typ == tyI32 or typ == tyI8 or typ == tyI64 or typ == tyI16
 
 def readType() returns i32:
     const typ = readBaseType()
@@ -1860,6 +1895,29 @@ def readBaseType() returns i32:
         return tyU32
     if eat("u8"):
         return tyU8
+    if eat("i16"):
+        return tyI16
+    if eat("u16"):
+        return tyU16
+    if eat("i64"):
+        return tyI64
+    if eat("u64"):
+        return tyU64
+    if (word("ptr") or word("mutPtr")) and cell(position() + 1, kindLane) == 60:
+        if state(unsafeKey) == 0 and state(foreignDllKey) == 0:
+            fail("raw pointer types require a native declaration or unsafe code")
+        const mutablePointer = eat("mutPtr")
+        if not mutablePointer:
+            skip()
+        expect(60, "expected a raw pointer element type")
+        const depth = state(ffiPointeeKey)
+        set(ffiPointeeKey, depth + 1)
+        const item = readType()
+        set(ffiPointeeKey, depth)
+        expect(62, "expected end of raw pointer type")
+        if item != tyUnit and not ffiScalar(item) and not cRecord(item) and not opaqueCType(item):
+            fail("a raw pointer must refer to a C scalar, C record, or unit")
+        return ffiPointerType(item, mutablePointer)
     if eat("usize"):
         return tyUsize
     if eat("f32"):
@@ -1924,6 +1982,10 @@ def readBaseType() returns i32:
         const name = qualifiedName(take())
         const typ = typeInModule(state(lookupModuleKey), name)
         if typ != 0:
+            if opaqueCType(typ) and state(ffiPointeeKey) == 0:
+                fail("opaque C types are available only through raw pointers")
+            if cRecord(typ) and state(unsafeKey) == 0 and state(ffiPointeeKey) == 0 and state(foreignDllKey) == 0:
+                fail("C record values require unsafe code")
             return readTypeArguments(typ)
         set(posKey, begin)
         if word("typeInfo"):
@@ -2047,8 +2109,13 @@ def collectTypeNames(moduleId: i32) returns unit:
             lineHead = true
         elseif lineHead and depth == 0:
             const visibility = readVisibility()
+            const nativeRecord = word("c") and (atWord(position() + 1, "record") or atWord(position() + 1, "opaque")) and eat("c")
             kind = 0
-            if eat("record"):
+            if nativeRecord and eat("opaque"):
+                kind = kindOpaque
+            elseif eat("resource"):
+                kind = kindResource
+            elseif eat("record"):
                 kind = kindRecord
             elseif eat("enum"):
                 kind = kindEnum
@@ -2058,12 +2125,23 @@ def collectTypeNames(moduleId: i32) returns unit:
                 const row = state(typesKey)
                 put(row, typeNameLane, name)
                 put(row, typeKindLane, kind)
+                if nativeRecord:
+                    if visibility != 0:
+                        fail("C records must be private")
+                    put(row, typeCLane, 1)
                 put(row, typeModuleLane, moduleId)
                 put(row, typeVisibilityLane, visibility)
                 set(typesKey, row + 1)
-                namedParameters(nominalBase + row)
-                expect(58, "expected : after type name")
-            lineHead = false
+                if kind == kindResource:
+                    expect(61, "expected = before the resource destructor")
+                elseif kind == kindOpaque:
+                    if current() != tkLine:
+                        fail("expected end of opaque C type declaration")
+                    lineHead = true
+                else:
+                    namedParameters(nominalBase + row)
+                    expect(58, "expected : after type name")
+            lineHead = current() == tkLine
         skip()
 
 def namedParameters(typ: i32) returns unit:
@@ -2094,7 +2172,11 @@ def namedParameters(typ: i32) returns unit:
 def typeHeader(kind: i32) returns unit:
     const typ = findType(readName())
     namedParameters(typ)
+    if cRecord(typ) and typeGenerics(typ) != 0:
+        fail("C records cannot be generic")
     set(typeDeclarationKey, typ)
+    if cRecord(typ):
+        set(unsafeKey, 1)
     expect(58, "expected : after type name")
     expect(tkLine, "expected end of type header")
     expect(tkIndent, "expected type body")
@@ -2111,7 +2193,12 @@ def typeHeader(kind: i32) returns unit:
             expect(58, "expected record field type")
             put(row, fieldNameLane, name)
             put(row, fieldVisibilityLane, fieldVisibility)
-            put(row, fieldTypeLane, readType())
+            const member = readType()
+            if cRecord(typ) and not ffiScalar(member) and not cRecord(member):
+                fail("C record fields require C-compatible types")
+            if isRawPointer(member) and not cRecord(typ):
+                fail("a Dahl record cannot store raw pointers")
+            put(row, fieldTypeLane, member)
         else:
             if not eat("case"):
                 fail("expected enum case")
@@ -2143,6 +2230,7 @@ def typeHeader(kind: i32) returns unit:
         put(typ - nominalBase, typeCountLane, count)
     skip()
     set(typeDeclarationKey, 0)
+    set(unsafeKey, 0)
 
 def printableScalar(typ: i32) returns bool:
     return isInt(typ) or isFloat(typ) or typ == tyBool
@@ -2153,6 +2241,9 @@ def header() returns unit:
         fail("comptime build was removed; use a build script and named bundle targets")
     if word("comptime") or word("emit") or current() == 64:
         fail("compile-time programs, generation, and reflection were removed; write ordinary Dahl declarations")
+    if word("foreign") and cell(position() + 1, kindLane) == tkText:
+        foreignBlock()
+        return
     const visibility = readVisibility()
     const isPure = eat("pure")
     if eat("module") or eat("import"):
@@ -2162,6 +2253,22 @@ def header() returns unit:
         return
     if word("effect"):
         fail("user-defined effects were removed; use a function or explicit state")
+    if word("c") and atWord(position() + 1, "opaque"):
+        skip()
+        skip()
+        const opaque = readName()
+        expect(tkLine, "expected end of opaque C declaration")
+        return
+    if eat("resource"):
+        if isPure:
+            fail("pure applies to functions")
+        const typ = findType(readName())
+        expect(61, "expected = before the resource destructor")
+        put(typ - nominalBase, typeDestructorNameLane, readName() + 1)
+        expect(tkLine, "expected end of resource declaration")
+        return
+    if word("c") and atWord(position() + 1, "record"):
+        skip()
     if eat("record"):
         if isPure:
             fail("pure applies to functions")
@@ -2192,11 +2299,20 @@ def header() returns unit:
         put(i, constValueLane, value)
         set(constCountKey, i + 1)
         return
-    const external = state(modeKey) == 2 and eat("external")
+    const native = state(foreignDllKey) != 0
+    const external = native or (state(modeKey) == 2 and eat("external"))
+    const unchecked = word("unsafe") and atWord(position() + 1, "def") and eat("unsafe")
+    if unchecked:
+        if visibility != 0 or isPure or native:
+            fail("unsafe helpers must be private functions")
+        set(unsafeKey, 1)
     const asynchronous = eat("async")
     if not eat("def"):
         fail("expected a native function, constant, record, or enum declaration")
-    const name = readName()
+    symbol = readName()
+    name = symbol
+    if native and eat("as"):
+        name = readName()
     requireFreshName(name)
     const fn = state(fnCountKey)
     put(fn, fnNameLane, name)
@@ -2205,11 +2321,20 @@ def header() returns unit:
     put(fn, fnPublicLane, visibility)
     if external:
         put(fn, fnExternalLane, 1)
+    if unchecked:
+        put(fn, fnUnsafeLane, 1)
+    if native:
+        if visibility != 0 or isPure or atWord(name, "main"):
+            fail("foreign declarations must be private imports")
+        put(fn, fnNativeDllLane, state(foreignDllKey))
+        put(fn, fnNativeSymbolLane, symbol + 1)
     if asynchronous:
         if atWord(name, "main"):
             fail("the entry point must be synchronous")
         put(fn, fnAsyncLane, 1)
     if accept(60):
+        if native or unchecked:
+            fail("native declarations and unsafe helpers require concrete types")
         if atWord(name, "main"):
             fail("main cannot be generic")
         genericCount = 0
@@ -2269,6 +2394,7 @@ def header() returns unit:
     else:
         result = variable()
     put(fn, fnResultLane, result)
+    set(unsafeKey, 0)
     allowed = -1
     if isPure:
         allowed = 0
@@ -2284,7 +2410,11 @@ def header() returns unit:
     if external:
         if requiresSignature(fn) or genericFunction(fn) or asynchronous:
             fail("a platform import requires a concrete synchronous signature")
-        expect(tkLine, "expected end of platform import")
+        if native:
+            if allowed < 0:
+                fail("a foreign declaration requires an explicit uses list")
+            validateForeign(fn)
+        expect(tkLine, "expected end of external declaration")
         put(fn, fnInferredLane, 1)
         set(fnCountKey, fn + 1)
         return
@@ -2348,6 +2478,14 @@ def scalarName(typ: i32) returns text:
         return "i32"
     if typ == tyU32:
         return "u32"
+    if typ == tyI16:
+        return "i16"
+    if typ == tyU16:
+        return "u16"
+    if typ == tyI64:
+        return "i64"
+    if typ == tyU64:
+        return "u64"
     if typ == tyUsize:
         return "usize"
     if typ == tyU8:
@@ -2414,6 +2552,13 @@ def describeType(input: i32) returns unit:
         write("an inferred type")
     elseif isParameter(typ):
         nameOf(param(templateOf(state(fnKey)), typ - genericBase, genericNameLane))
+    elseif isRawPointer(typ):
+        if ffiMutable(typ):
+            write("mutPtr<")
+        else:
+            write("ptr<")
+        describeType(ffiItem(typ))
+        write(">")
     elseif isArray(typ):
         write("array<")
         describeType(element(typ))
@@ -2502,9 +2647,11 @@ def descriptor(typ: i32) returns bool:
 def irType(typ: i32) returns unit:
     if typ == tyBool:
         write("i1")
+    elseif typ == tyI16 or typ == tyU16:
+        write("i16")
     elseif typ == tyI32 or typ == tyU32:
         write("i32")
-    elseif typ == tyUsize or isIndex(typ):
+    elseif typ == tyUsize or typ == tyU64 or typ == tyI64 or isIndex(typ):
         write("i64")
     elseif typ == tyI8 or typ == tyU8 or typ == tyUnit or typ == tyAllocError:
         write("i8")
@@ -2522,7 +2669,7 @@ def irType(typ: i32) returns unit:
         write("float")
     elseif typ == tyF64:
         write("double")
-    elseif typ == tyPtr or isCallable(typ) or isRef(typ) or isMutex(typ) or typ == tyPool or isGroup(typ) or isHandle(typ) or typ == tyLock:
+    elseif typ == tyPtr or isRawPointer(typ) or nativeResource(typ) or isCallable(typ) or isRef(typ) or isMutex(typ) or typ == tyPool or isGroup(typ) or isHandle(typ) or typ == tyLock:
         write("ptr")
     elseif isNominal(typ):
         write("%type.")
@@ -2540,6 +2687,8 @@ def alignSize(size: i32, alignment: i32) returns i32:
 def scalarAlignment(typ: i32) returns i32:
     if typ == tyBool or typ == tyI8 or typ == tyU8 or typ == tyUnit or typ == tyAllocError:
         return 1
+    if typ == tyI16 or typ == tyU16:
+        return 2
     if typ == tyI32 or typ == tyU32 or typ == tyF32:
         return 4
     return 8
@@ -2588,7 +2737,10 @@ def layout(typ: i32) returns unit:
         set(posKey, cell(row, typeNameLane))
         fail("recursive type has no finite by-value layout")
     put(row, typeLayoutLane, 1)
-    if typeKind(typ) == kindRecord:
+    if nativeResource(typ):
+        put(row, typeSizeLane, 8)
+        put(row, typeAlignLane, 8)
+    elseif typeKind(typ) == kindRecord:
         const packed = membersLayout(typ, -1)
         put(row, typeSizeLane, packed / 16)
         put(row, typeAlignLane, packed - packed / 16 * 16)
@@ -2635,7 +2787,7 @@ def emitTypes() returns unit:
     row = 0
     while row < state(typesKey):
         const typ = nominalBase + row
-        if not unresolvedType(typ):
+        if not unresolvedType(typ) and not nativeResource(typ) and not opaqueCType(typ):
             layout(typ)
             irType(typ)
             write(" = type ")
@@ -2687,7 +2839,9 @@ def unresolvedType(typ: i32) returns bool:
 def width(typ: i32) returns unit:
     if typ == tyI8 or typ == tyU8:
         write("8")
-    elseif typ == tyUsize:
+    elseif typ == tyI16 or typ == tyU16:
+        write("16")
+    elseif typ == tyUsize or typ == tyI64 or typ == tyU64:
         write("64")
     else:
         write("32")
@@ -2964,6 +3118,8 @@ def localSlot(name: i32, typ: i32, mutableValue: bool) returns i32:
 def loadLocal(row: i32) returns i32:
     noteLocalRead(cell(row, varNameLane))
     const typ = cell(row, varTypeLane)
+    if isRawPointer(typ) and state(unsafeKey) == 0:
+        fail("raw pointer access requires an unsafe block")
     requireUnlocked(row)
     checkLoans(row, false)
     if state(lambdaKey) != 0 and (owns(typ) or isMutableSlice(typ) or scopedIndexType(typ)):
@@ -3101,6 +3257,14 @@ def suffix(row: i32) returns i32:
     const end = start + length
     if bootEqual(end - 5, 5, "usize"):
         return tyUsize
+    if bootEqual(end - 3, 3, "i16"):
+        return tyI16
+    if bootEqual(end - 3, 3, "u16"):
+        return tyU16
+    if bootEqual(end - 3, 3, "i64"):
+        return tyI64
+    if bootEqual(end - 3, 3, "u64"):
+        return tyU64
     if bootEqual(end - 3, 3, "i32"):
         return tyI32
     if bootEqual(end - 3, 3, "u32"):
@@ -3118,6 +3282,14 @@ def suffix(row: i32) returns i32:
 def numericTypeWord(row: i32) returns i32:
     if atWord(row, "usize"):
         return tyUsize
+    if atWord(row, "i16"):
+        return tyI16
+    if atWord(row, "u16"):
+        return tyU16
+    if atWord(row, "i64"):
+        return tyI64
+    if atWord(row, "u64"):
+        return tyU64
     if atWord(row, "i32"):
         return tyI32
     if atWord(row, "i8"):
@@ -3203,6 +3375,14 @@ def integerLiteral(row: i32, typ: i32, negative: bool) returns i32:
             limit = 128
         if count > 3 or count == 3 and high * 10 + low > limit:
             fail("integer literal out of range for i8")
+    if typ == tyI16 or typ == tyU16:
+        limit = 65535
+        if typ == tyI16:
+            limit = 32767
+            if negative:
+                limit = limit + 1
+        if count > 5 or count == 5 and high * 1000 + low > limit:
+            fail("integer literal out of range for a 16-bit type")
     if typ == tyI32 or typ == tyU32:
         hi = 42
         lo = 94967295
@@ -3213,7 +3393,13 @@ def integerLiteral(row: i32, typ: i32, negative: bool) returns i32:
                 lo = lo + 1
         if count > 10 or count == 10 and (high > hi or high == hi and low > lo):
             fail("integer literal out of range")
-    if typ == tyUsize and count == 20 and (high > 18 or high == 18 and (low > 446744073 or low == 446744073 and tail > 709551615)):
+    if typ == tyI64:
+        limit = 54775807
+        if negative:
+            limit = limit + 1
+        if count == 20 or count == 19 and (high > 92 or high == 92 and (low > 233720368 or low == 233720368 and tail > limit)):
+            fail("integer literal out of range for i64")
+    if (typ == tyUsize or typ == tyU64) and count == 20 and (high > 18 or high == 18 and (low > 446744073 or low == 446744073 and tail > 709551615)):
         fail("integer literal out of range for usize")
     const result = valueOf(typ)
     lhs(result)
@@ -3728,6 +3914,8 @@ def constructedType(typ: i32, frame: i32) returns i32:
     return internType(typ, scratch)
 
 def constructRecord(typ: i32, hint: i32) returns i32:
+    if cRecord(typ) and state(unsafeKey) == 0:
+        fail("C record values require unsafe code")
     const depth = state(callKey)
     const frame = depth * 32
     set(callKey, depth + 1)
@@ -3754,7 +3942,7 @@ def constructRecord(typ: i32, hint: i32) returns i32:
         expect(61, "expected = after field name")
         const field = fieldType(typ, index)
         const argument = expression(1, formalType(field, frame))
-        if cannotStore(valType(argument)):
+        if cannotStore(valType(argument)) or ((isRawPointer(valType(argument)) or cRecord(valType(argument))) and not cRecord(typ)):
             fail("a compiler-scoped value cannot be stored in a record")
         constrainFormal(field, valType(argument), frame)
         transfer(argument)
@@ -3829,7 +4017,7 @@ def constructVariant(typ: i32, hint: i32) returns i32:
                 expect(44, "expected comma between payload values")
             const field = payloadType(typ, variant, i)
             const argument = expression(1, formalType(field, frame))
-            if cannotStore(valType(argument)):
+            if isRawPointer(valType(argument)) or cRecord(valType(argument)) or cannotStore(valType(argument)):
                 fail("a compiler-scoped value cannot be stored in a variant")
             if (typ == state(optionKey) or typ == state(resultKey)) and isParameter(field):
                 const column = frame + field - genericBase
@@ -3911,7 +4099,9 @@ def mutexAddress(value: i32) returns i32:
 def registerDrop(typ: i32) returns unit:
     if not needsDrop(typ):
         return
-    if typ == tyPool:
+    if nativeResource(typ):
+        registerCall(cell(typ - nominalBase, typeDestructorLane) - 1)
+    elseif typ == tyPool:
         recordEffect(effHeap + effThreads)
     elseif isMutex(typ):
         recordEffect(effHeap)
@@ -3943,6 +4133,17 @@ def beginDrop(typ: i32) returns unit:
 def dropValue(value: i32) returns unit:
     const typ = valType(value)
     if not needsDrop(typ):
+        return
+    if nativeResource(typ):
+        const destroy = cell(typ - nominalBase, typeDestructorLane) - 1
+        registerCall(destroy)
+        const ignored = valueOf(tyUnit)
+        lhs(ignored)
+        write("call i8 ")
+        irFunction(destroy)
+        write("(")
+        typed(value)
+        write(")\n")
         return
     if isArray(typ) or typ == tyString or typ == tyArena:
         recordEffect(effHeap)
@@ -4374,6 +4575,10 @@ def arithmetic(op: i32, a: i32, b: i32, wraps: bool) returns i32:
             minimum = "-2147483648"
             if typ == tyI8:
                 minimum = "-128"
+            if typ == tyI16:
+                minimum = "-32768"
+            if typ == tyI64:
+                minimum = "-9223372036854775808"
             const overflow = emitBinary("and ", isEqual(a, minimum), isEqual(b, "-1"), tyBool)
             bad = emitBinary("or ", bad, overflow, tyBool)
         guard(bad)
@@ -4806,6 +5011,13 @@ def irFunction(fn: i32) returns unit:
     if fn + 1 == state(timerKey):
         write("@dahl_native_sleep")
         return
+    if cell(fn, fnNativeDllLane) != 0:
+        write("@\"__dahl_ffi$")
+        nameOf(cell(fn, fnNativeDllLane) - 1)
+        write("$")
+        nameOf(cell(fn, fnNativeSymbolLane) - 1)
+        write("\"")
+        return
     if platformSymbol(fn):
         write("@")
         nameOf(cell(fn, fnNameLane))
@@ -4825,7 +5037,7 @@ def platformSymbol(fn: i32) returns bool:
     return state(modeKey) == 2 and (cell(fn, fnExternalLane) != 0 or cell(fn, fnPublicLane) == visibilityPublic)
 
 def returnsVoid(fn: i32) returns bool:
-    return platformSymbol(fn) and cell(fn, fnResultLane) == tyUnit
+    return (platformSymbol(fn) or cell(fn, fnNativeDllLane) != 0) and cell(fn, fnResultLane) == tyUnit
 
 def hasEffect(mask: i32, effect: i32) returns bool:
     const shifted = mask / effect
@@ -4913,6 +5125,8 @@ def callType(frame: i32, typ: i32) returns i32:
     return resolveType(typ)
 
 def mapCallType(frame: i32, abstractType: i32, actual: i32) returns unit:
+    if isRawPointer(actual) or cRecord(actual):
+        fail("native types require a concrete signature")
     const row = frame + abstractType - genericBase
     const old = cell(row, callTypeLane)
     if old != 0:
@@ -4971,7 +5185,7 @@ def specialization(definition: i32, frame: i32) returns i32:
     return fn
 
 def nativeUnsigned(value: i32) returns i32:
-    if valType(value) == tyUsize:
+    if valType(value) == tyUsize or valType(value) == tyU64:
         return value
     const result = valueOf(tyUsize)
     lhs(result)
@@ -5013,6 +5227,8 @@ def compareText(op: i32, first: i32, second: i32) returns i32:
 def scalarOutputName(typ: i32) returns text:
     if typ == tyBool:
         return "bool"
+    if typ == tyI64:
+        return "i64"
     if isSigned(typ):
         return "i32"
     if typ == tyF32:
@@ -5023,6 +5239,8 @@ def scalarOutputName(typ: i32) returns text:
 
 def outputScalar(value: i32) returns i32:
     const typ = valType(value)
+    if typ == tyI64:
+        return value
     if isSigned(typ):
         return nativeSigned(value)
     if isInt(typ):
@@ -5145,6 +5363,11 @@ def directArgumentLabel(fn: i32, index: i32, labeled: bool) returns bool:
 def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool) returns i32:
     const requester = state(moduleKey)
     if owner == requester and findFn(name) < 0:
+        const primitive = ffiPrimitive(name)
+        if primitive != 0:
+            if state(unsafeKey) == 0:
+                fail("raw pointer operations require an unsafe block")
+            return callFfi(primitive, hint)
         if state(modeKey) == 2:
             const primitive = platformPrimitive(name)
             if primitive != 0:
@@ -5170,6 +5393,8 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
         host = hostId(name)
     if fn < 0 and host == 0:
         unknownName(name, "function")
+    if fn >= 0 and (cell(fn, fnNativeDllLane) != 0 or cell(fn, fnUnsafeLane) != 0) and state(unsafeKey) == 0:
+        fail("native calls and unsafe helpers require an unsafe block")
     if (awaiting and (fn < 0 or cell(fn, fnAsyncLane) == 0)) or (not awaiting and fn >= 0 and cell(fn, fnAsyncLane) != 0):
         fail("async functions require run, await, or a task group")
     count = 0
@@ -5211,6 +5436,8 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
         if chosen == 0 and expected == typ and current() == tkNumber:
             chosen = hint
         const value = expression(1, chosen)
+        if isRawPointer(valType(value)) and not isRawPointer(expected):
+            fail("a raw pointer requires a concrete unsafe parameter")
         if cannotStore(valType(value)):
             fail("compiler-scoped values cannot cross a user-defined call")
         transfer(value)
@@ -5249,6 +5476,8 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
     else:
         lhs(value)
         write("call ")
+        if host == 0 and cell(fn, fnNativeDllLane) != 0 and typ == tyBool:
+            write("zeroext ")
         irType(typ)
     write(" ")
     if host != 0:
@@ -5261,7 +5490,12 @@ def invokeNamed(owner: i32, name: i32, hint: i32, awaiting: bool, explicit: bool
         if argument != 0:
             write(", ")
         const col = depth * 32 + argument
-        typed(cell(col, callValueLane))
+        const argumentValue = cell(col, callValueLane)
+        if host == 0 and cell(fn, fnNativeDllLane) != 0 and valType(argumentValue) == tyBool:
+            write("i1 zeroext ")
+            register(argumentValue)
+        else:
+            typed(argumentValue)
         const length = cell(col, callLengthLane)
         if length != 0:
             write(", ")
@@ -5309,6 +5543,8 @@ def explicitCallAhead(start: i32) returns bool:
     return false
 
 def functionValue(fn: i32, hint: i32) returns i32:
+    if cell(fn, fnNativeDllLane) != 0 or cell(fn, fnUnsafeLane) != 0:
+        fail("unsafe functions cannot be used as callable values")
     if genericFunction(fn) or requiresSignature(fn) or cell(fn, fnAsyncLane) != 0:
         fail("a callable target must have a concrete signature")
     typ = resolveType(hint)
@@ -5635,7 +5871,7 @@ def constructTuple(hint: i32) returns i32:
         const typ = defaultType(valType(value))
         if isVariable(typ):
             fail("cannot infer tuple element type; add a type annotation")
-        if cannotStore(typ):
+        if isRawPointer(typ) or cRecord(typ) or cannotStore(typ):
             fail("a compiler-scoped value cannot be stored in a tuple")
         transfer(value)
         stagePending(value, false)
@@ -6216,7 +6452,7 @@ def handleType(fn: i32, group: i32, kind: i32) returns i32:
     return handleBase + row
 
 def transferable(typ: i32) returns bool:
-    if borrowedView(typ) or cannotStore(typ) or typ == tyPool or typ == tyArena or unresolvedType(typ):
+    if nativeResource(typ) or isRawPointer(typ) or cRecord(typ) or borrowedView(typ) or cannotStore(typ) or typ == tyPool or typ == tyArena or unresolvedType(typ):
         return false
     if isArray(typ):
         return transferable(element(typ))
@@ -6286,6 +6522,8 @@ def namedWorker(task: bool) returns i32:
     return fn
 
 def stageWorker(fn: i32, group: i32, commaFirst: bool, heapStorage: bool, hasResult: bool) returns i32:
+    if cell(fn, fnUnsafeLane) != 0 or cell(fn, fnExternalLane) != 0:
+        fail("native imports and unsafe helpers cannot be worker entry points")
     const depth = state(callKey)
     const frame = depth * 32
     set(callKey, depth + 1)
@@ -6695,6 +6933,7 @@ def textMethod(value: i32, owned: bool) returns i32:
 def entrySetup(fn: i32) returns unit:
     set(posKey, cell(fn, fnBodyLane))
     set(fnKey, fn)
+    set(unsafeKey, cell(fn, fnUnsafeLane))
     set(moduleKey, cell(fn, fnModuleLane))
     set(typeFunctionKey, fn + 1)
     set(returnTypeKey, cell(fn, fnResultLane))
@@ -6759,7 +6998,13 @@ def emitSignature(fn: i32) returns unit:
     openBlock(0)
 
 def emitPlatformImport(fn: i32) returns unit:
+    if cell(fn, fnNativeDllLane) != 0 and cell(fn, fnNativeEmitLane) == 0:
+        return
     write("declare ")
+    if cell(fn, fnNativeDllLane) != 0:
+        write("dllimport ")
+        if cell(fn, fnResultLane) == tyBool:
+            write("zeroext ")
     if returnsVoid(fn):
         write("void")
     else:
@@ -6771,7 +7016,10 @@ def emitPlatformImport(fn: i32) returns unit:
     while i < cell(fn, fnParamsLane):
         if i != 0:
             write(", ")
-        irType(param(fn, i, argTypeLane))
+        const typ = param(fn, i, argTypeLane)
+        irType(typ)
+        if cell(fn, fnNativeDllLane) != 0 and typ == tyBool:
+            write(" zeroext")
         i = i + 1
     write(")\n")
 
@@ -7280,6 +7528,8 @@ def resultStatement() returns unit:
     else:
         const valueSite = position()
         const result = expression(1, typ)
+        if (isRawPointer(valType(result)) or cRecord(valType(result))) and cell(state(fnKey), fnUnsafeLane) == 0:
+            fail("native storage cannot leave an unsafe block")
         if cannotStore(valType(result)):
             if scopedIndexType(valType(result)):
                 fail("validated indices and views cannot be returned")
@@ -7716,6 +7966,12 @@ def statement() returns unit:
         forLoop()
     elseif eat("match"):
         matchEnum()
+    elseif word("unsafe") and cell(position() + 1, kindLane) == 58 and cell(position() + 2, kindLane) == tkLine:
+        skip()
+        const previous = state(unsafeKey)
+        set(unsafeKey, 1)
+        block()
+        set(unsafeKey, previous)
     elseif eat("scope"):
         block()
     elseif eat("with"):
@@ -8148,6 +8404,8 @@ def nativeDeclarations() returns unit:
         return
     write("declare void @dahl_native_write(ptr, i64)\n")
     write("declare void @dahl_native_i32(i32)\n")
+    write("declare void @dahl_native_i64(i64)\n")
+    write("declare void @dahl_format_i64(ptr, i64)\n")
     write("declare void @dahl_native_unsigned(i64)\n")
     write("declare void @dahl_native_bool(i1)\n")
     write("declare void @dahl_native_f32(float)\n")
@@ -8190,6 +8448,7 @@ export def bootstrapCompile() returns i32:
     prepareRoot()
     bindImports()
     headers()
+    validateResources()
     verifyArrayItems()
     set(outputKey, 1)
     write("; Generated directly from Dahl\n")
@@ -8197,6 +8456,9 @@ export def bootstrapCompile() returns i32:
     write("declare void @llvm.trap()\n")
     intrinsics(tyI32, "s")
     intrinsics(tyI8, "s")
+    intrinsics(tyI64, "s")
+    intrinsics(tyI16, "s")
+    intrinsics(tyU16, "u")
     intrinsics(tyU32, "u")
     intrinsics(tyUsize, "u")
     intrinsics(tyU8, "u")
@@ -8228,3 +8490,264 @@ export def bootstrapCompile() returns i32:
         fn = fn + 1
     warnLocalTypos()
     return 0
+def nativeManifestEntry(bundle: i32, key: i32):
+    validateBundleName(key)
+    const count = cell(bundle, nativeCountLane)
+    if count >= 32:
+        manifestFail("at most 32 native aliases in a bundle")
+    for i in (0, count):
+        if same(key, cell(bundle * 32 + i, nativeAliasLane)):
+            manifestFail("duplicate native library alias")
+    const file = manifestString()
+    const length = cell(file, lengthLane)
+    const start = cell(file, startLane)
+    if length < 5 or length > 120 or not letter(bootByte(start)) or not bootEqual(start + length - 4, 4, ".dll"):
+        manifestFail("native libraries require a DLL basename ending in .dll")
+    for i in (0, length - 4):
+        const byte = bootByte(start + i)
+        if not letter(byte) and not digit(byte) and byte != 45:
+            manifestFail("invalid DLL basename")
+    put(bundle * 32 + count, nativeAliasLane, key)
+    put(bundle * 32 + count, nativeFileLane, file + 1)
+    put(bundle, nativeCountLane, count + 1)
+
+def foreignBlock():
+    if state(foreignDllKey) != 0 or state(modeKey) != 0:
+        fail("a foreign block belongs at module scope in an ordinary Dahl program")
+    skip()
+    const alias = take()
+    const bundle = cell(state(moduleKey), moduleBundleLane)
+    if bundle <= 0:
+        fail("a foreign block requires a native alias in bundle.toml")
+    file = 0
+    for i in (0, cell(bundle - 1, nativeCountLane)):
+        const row = cell((bundle - 1) * 32 + i, nativeAliasLane)
+        const length = cell(row, lengthLane)
+        if length == cell(alias, lengthLane) - 2 and bootSame(cell(row, startLane), cell(alias, startLane) + 1, length):
+            file = cell((bundle - 1) * 32 + i, nativeFileLane)
+    if file == 0:
+        fail("unknown native library alias in this bundle")
+    expect(58, "expected : after foreign library alias")
+    expect(tkLine, "expected end of foreign header")
+    expect(tkIndent, "expected indented foreign declarations")
+    set(foreignDllKey, file)
+    while current() != tkDedent:
+        if not word("def"):
+            fail("a foreign block accepts fixed-signature def declarations")
+        header()
+    skip()
+    set(foreignDllKey, 0)
+
+def validateForeign(fn: i32):
+    const result = cell(fn, fnResultLane)
+    const count = cell(fn, fnParamsLane)
+    if result != tyUnit and not ffiScalar(result):
+        fail("unsupported foreign result type")
+    for i in (0, count):
+        if not ffiScalar(param(fn, i, argTypeLane)):
+            fail("foreign arguments require scalars or raw pointers")
+    const dll = cell(fn, fnNativeDllLane) - 1
+    const name = cell(fn, fnNativeSymbolLane) - 1
+    for existing in (0, fn):
+        if cell(existing, fnNativeDllLane) != 0 and ffiSameDll(cell(existing, fnNativeDllLane) - 1, dll) and same(cell(existing, fnNativeSymbolLane) - 1, name):
+            if count != cell(existing, fnParamsLane) or result != cell(existing, fnResultLane) or cell(fn, fnEffectsLane) != cell(existing, fnEffectsLane):
+                fail("conflicting declarations for a native symbol")
+            for i in (0, count):
+                if param(fn, i, argTypeLane) != param(existing, i, argTypeLane):
+                    fail("conflicting declarations for a native symbol")
+            put(fn, fnNativeDllLane, cell(existing, fnNativeDllLane))
+            return
+    put(fn, fnNativeEmitLane, 1)
+
+def ffiLower(byte: i32) returns i32:
+    if byte >= 65 and byte <= 90:
+        return byte + 32
+    return byte
+
+def ffiSameDll(first: i32, second: i32) returns bool:
+    const length = cell(first, lengthLane)
+    if length != cell(second, lengthLane):
+        return false
+    for i in (0, length):
+        if ffiLower(bootByte(cell(first, startLane) + i)) != ffiLower(bootByte(cell(second, startLane) + i)):
+            return false
+    return true
+
+def isRawPointer(typ: i32) returns bool:
+    return typ >= pointerBase and typ < nominalBase
+
+def cRecord(typ: i32) returns bool:
+    return typeKind(typ) == kindRecord and cell(typ - nominalBase, typeCLane) != 0
+
+def ffiScalar(typ: i32) returns bool:
+    return isInt(typ) or isFloat(typ) or typ == tyBool or isRawPointer(typ)
+
+def ffiItem(typ: i32) returns i32:
+    return cell(typ - pointerBase, pointerItemLane)
+
+def ffiMutable(typ: i32) returns bool:
+    return cell(typ - pointerBase, pointerMutableLane) != 0
+
+def ffiPointerType(item: i32, mutablePointer: bool) returns i32:
+    const count = state(pointerCountKey)
+    for row in (0, count):
+        if cell(row, pointerItemLane) == item and ffiMutable(pointerBase + row) == mutablePointer:
+            return pointerBase + row
+    if pointerBase + count == nominalBase:
+        fail("too many raw pointer types")
+    put(count, pointerItemLane, item)
+    if mutablePointer:
+        put(count, pointerMutableLane, 1)
+    set(pointerCountKey, count + 1)
+    return pointerBase + count
+
+def ffiPrimitive(name: i32) returns i32:
+    if atWord(name, "ffiNull"):
+        return 1
+    if atWord(name, "ffiIsNull"):
+        return 2
+    if atWord(name, "ffiAddress"):
+        return 3
+    if atWord(name, "ffiData"):
+        return 4
+    if atWord(name, "ffiCast"):
+        return 5
+    if atWord(name, "ffiRead"):
+        return 6
+    if atWord(name, "ffiWrite"):
+        return 7
+    if atWord(name, "ffiOffset"):
+        return 8
+    if atWord(name, "ffiAdopt"):
+        return 9
+    if atWord(name, "ffiHandle"):
+        return 10
+    if atWord(name, "ffiRelease"):
+        return 11
+    if atWord(name, "ffiI32"):
+        return 12
+    return 0
+
+def ffiRetype(value: i32, expected: i32) returns i32:
+    const output = valueOf(expected)
+    lhs(output)
+    write("select i1 true, ")
+    typed(value)
+    write(", ptr poison\n")
+    return fromBorrow(output, origin(value), loanOf(value))
+
+def callFfi(id: i32, hint: i32) returns i32:
+    if id == 1:
+        if not isRawPointer(hint):
+            fail("ffiNull requires a raw pointer type annotation")
+        expect(41, "ffiNull takes no arguments")
+        const result = valueOf(hint)
+        lhs(result)
+        write("select i1 true, ptr null, ptr poison\n")
+        return result
+    const input = expression(1, 0)
+    const typ = valType(input)
+    if id == 12:
+        expect(41, "expected end of ffiI32")
+        if typ == tyU32:
+            return emitBinary("add ", input, integerConstant(tyU32, "0"), tyI32)
+        requireType(input, tyUsize)
+        const output = valueOf(tyI32)
+        lhs(output)
+        write("trunc ")
+        typed(input)
+        write(" to i32\n")
+        return output
+    if id == 11:
+        if not nativeResource(typ) or cell(typ - nominalBase, typeModuleLane) != state(moduleKey):
+            fail("ffiRelease requires an owned resource declared in this module")
+        expect(41, "expected end of ffiRelease")
+        transfer(input)
+        return ffiRetype(input, ffiPointerType(tyUnit, true))
+    if id == 9:
+        if not nativeResource(hint) or cell(hint - nominalBase, typeModuleLane) != state(moduleKey):
+            fail("ffiAdopt requires an owned resource type declared in this module")
+        if not isRawPointer(typ) or not ffiMutable(typ) or ffiItem(typ) != tyUnit:
+            fail("ffiAdopt requires a mutable void pointer")
+        if origin(input) != 0 or loanOf(input) != 0:
+            fail("cannot adopt a pointer derived from a Dahl borrow")
+        expect(41, "expected end of ffiAdopt")
+        guard(isEqual(input, "null"))
+        return ffiRetype(input, hint)
+    if id == 10:
+        if not isRef(typ) or not nativeResource(element(typ)) or cell(element(typ) - nominalBase, typeModuleLane) != state(moduleKey):
+            fail("ffiHandle requires a reference to a resource declared in this module")
+        expect(41, "expected end of ffiHandle")
+        const handle = loadPointer(referentAddress(input), element(typ))
+        const value = ffiRetype(handle, ffiPointerType(tyUnit, true))
+        return fromBorrow(value, origin(input), loanOf(input))
+    if id == 3:
+        if not isRef(typ):
+            fail("ffiAddress requires a typed reference")
+        const item = element(typ)
+        if not ffiScalar(item) and not cRecord(item):
+            fail("ffiAddress requires a C-compatible reference")
+        expect(41, "expected end of ffiAddress")
+        const value = ffiRetype(referentAddress(input), ffiPointerType(item, viewKind(typ) == viewMutRef))
+        return fromBorrow(value, origin(input), loanOf(input))
+    if id == 4:
+        if not isSlice(typ) and typ != tyText:
+            fail("ffiData requires a slice or text view")
+        item = tyU8
+        if isSlice(typ):
+            item = element(typ)
+        if not ffiScalar(item) and not cRecord(item):
+            fail("ffiData requires C-compatible elements")
+        expect(41, "expected end of ffiData")
+        const value = ffiRetype(extract(input, 0), ffiPointerType(item, isMutableSlice(typ)))
+        return fromBorrow(value, origin(input), loanOf(input))
+    if not isRawPointer(typ):
+        fail("expected a raw pointer")
+    const item = ffiItem(typ)
+    if id == 5:
+        if not isRawPointer(hint) or (ffiMutable(hint) and not ffiMutable(typ)):
+            fail("ffiCast requires a pointer type annotation with compatible mutability")
+        expect(41, "expected end of ffiCast")
+        return ffiRetype(input, hint)
+    if id == 2:
+        expect(41, "expected end of ffiIsNull")
+        return isEqual(input, "null")
+    if item == tyUnit or opaqueCType(item):
+        fail("cast a void pointer to a typed pointer before accessing it")
+    if id == 8:
+        expect(44, "expected a pointer offset")
+        const offset = argumentOf(tyUsize)
+        expect(41, "expected end of ffiOffset")
+        return fromBorrow(ffiRetype(itemAddress(item, input, offset), typ), origin(input), loanOf(input))
+    if id == 6:
+        expect(41, "expected end of ffiRead")
+        return loadPointer(input, item)
+    if not ffiMutable(typ):
+        fail("ffiWrite requires a mutable raw pointer")
+    expect(44, "expected a value to write")
+    const value = argumentOf(item)
+    expect(41, "expected end of ffiWrite")
+    recordEffect(effMutation)
+    storePointer(value, input)
+    return integerConstant(tyUnit, "0")
+def nativeResource(typ: i32) returns bool:
+    return typeKind(typ) == kindResource
+
+def opaqueCType(typ: i32) returns bool:
+    return typeKind(typ) == kindOpaque
+
+def validateResources():
+    for row in (0, state(typesKey)):
+        if cell(row, typeKindLane) != kindResource:
+            continue
+        const name = cell(row, typeDestructorNameLane) - 1
+        set(posKey, name)
+        const fn = rawSymbol(cell(row, typeModuleLane), name, symbolFunction)
+        if fn < 0 or cell(fn, fnUnsafeLane) == 0 or cell(fn, fnParamsLane) != 1 or cell(fn, fnResultLane) != tyUnit:
+            fail("a resource requires a private unsafe destructor taking mutPtr<unit>")
+        const typ = param(fn, 0, argTypeLane)
+        if not isRawPointer(typ) or not ffiMutable(typ) or ffiItem(typ) != tyUnit:
+            fail("a resource destructor parameter must be mutPtr<unit>")
+        if cell(fn, fnEffectsLane) < 0:
+            fail("a resource destructor must declare its effects")
+        put(row, typeDestructorLane, fn + 1)

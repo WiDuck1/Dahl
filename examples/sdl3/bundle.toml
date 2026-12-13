@@ -1,0 +1,13 @@
+[bundle]
+name = "dahlSprite"
+version = "0.1.0"
+
+[executables]
+sprite = "main.dahl"
+smoke = "smoke.dahl"
+files = "files-test.dahl"
+media = "media-test.dahl"
+
+[dependencies]
+sdl = { path = "sdl" }
+simulation = { path = "simulation" }

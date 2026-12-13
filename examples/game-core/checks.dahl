@@ -1,0 +1,65 @@
+import gameCore.buffers as buffers
+import gameCore.entities as entities
+import gameCore.geometry as geometry
+import gameCore.maps as maps
+
+def buffersWork() returns result<bool, buffers.Error>:
+    buffer = buffers.create(0u8)?
+    for number in (0u8, 20):
+        const appended = buffers.append(borrow mut buffer, number)?
+    if buffers.length(borrow buffer) != 20:
+        return .ok(false)
+    match buffers.get(borrow buffer, 19):
+        case .some(value):
+            return .ok(value == 19)
+        case .none:
+            return .ok(false)
+
+def entitiesWork() returns result<bool, allocError>:
+    registry = entities.create(1)?
+    match entities.spawn(borrow mut registry):
+        case .some(old):
+            if not entities.remove(borrow mut registry, old):
+                return .ok(false)
+            match entities.spawn(borrow mut registry):
+                case .some(current):
+                    return .ok(entities.live(borrow registry, current) and not entities.live(borrow registry, old))
+                case .none:
+                    return .ok(false)
+        case .none:
+            return .ok(false)
+
+def mapsWork() returns result<bool, buffers.Error>:
+    data = maps.create(0u32)?
+    const first = maps.set(borrow mut data, 7, 11)?
+    const second = maps.set(borrow mut data, 8, 12)?
+    const updated = maps.set(borrow mut data, 7, 99)?
+    match maps.get(borrow data, 7):
+        case .some(value):
+            return .ok(value == 99)
+        case .none:
+            return .ok(false)
+
+def main():
+    match buffersWork():
+        case .ok(valid):
+            if not valid:
+                return 1
+        case .err(error):
+            return 2
+    match entitiesWork():
+        case .ok(valid):
+            if not valid:
+                return 3
+        case .err(error):
+            return 4
+    const first = geometry.Vec2 { x = 2.0, y = 3.0 }
+    const second = geometry.Vec2 { x = 4.0, y = 5.0 }
+    if geometry.dot(first, second) != 23.0:
+        return 5
+    match mapsWork():
+        case .ok(valid):
+            if not valid:
+                return 6
+        case .err(error):
+            return 7

@@ -1,0 +1,103 @@
+import root.utf8 as utf8
+
+constant subsystem: u32 = 16
+constant pcmS16LE: u32 = 32784
+constant defaultPlayback: u32 = 4294967295
+
+c opaque CAudio
+c record Format:
+    format: u32
+    channels: i32
+    rate: i32
+
+foreign "sdl":
+    def SDL_IsMainThread() returns bool uses io
+    def SDL_WasInit(flags: u32) returns u32 uses io
+    def SDL_Init(flags: u32) returns bool uses io, heap, blocking
+    def SDL_QuitSubSystem(flags: u32) uses io, heap, blocking
+    def SDL_OpenAudioDeviceStream(device: u32, format: ptr<Format>, callback: ptr<unit>, userdata: mutPtr<unit>) returns mutPtr<CAudio> uses io, heap, blocking
+    def SDL_ResumeAudioStreamDevice(stream: mutPtr<CAudio>) returns bool uses io, heap, blocking
+    def SDL_PutAudioStreamData(stream: mutPtr<CAudio>, source: ptr<u8>, length: i32) returns bool uses io, heap, blocking
+    def SDL_DestroyAudioStream(stream: mutPtr<CAudio>) uses io, heap, blocking
+    def SDL_LoadWAV(path: ptr<u8>, format: mutPtr<Format>, samples: mutPtr<mutPtr<u8>>, length: mutPtr<u32>) returns bool uses io, heap, mutation, blocking
+    def SDL_free(pointer: mutPtr<unit>) uses heap
+
+export resource Output = closeStream
+resource Samples = closeSamples
+
+export enum Error:
+    case wrongThread
+    case alreadyOpen
+    case initialization
+    case invalidLength
+    case queue
+    case asset
+
+unsafe def closeStream(handle: mutPtr<unit>) uses io, heap, blocking:
+    SDL_DestroyAudioStream(ffiCast(handle))
+    SDL_QuitSubSystem(subsystem)
+
+unsafe def closeSamples(handle: mutPtr<unit>) uses heap:
+    SDL_free(handle)
+
+export def open() returns result<Output, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        if SDL_WasInit(subsystem) != 0:
+            return .err(.alreadyOpen)
+        if not SDL_Init(subsystem):
+            return .err(.initialization)
+        const format = Format { format = pcmS16LE, channels = 2, rate = 48000 }
+        const raw = SDL_OpenAudioDeviceStream(defaultPlayback, ffiAddress(borrow format), ffiNull(), ffiNull())
+        if ffiIsNull(raw):
+            SDL_QuitSubSystem(subsystem)
+            return .err(.initialization)
+        const pointer: mutPtr<unit> = ffiCast(raw)
+        const output: Output = ffiAdopt(pointer)
+        if not SDL_ResumeAudioStreamDevice(raw):
+            return .err(.initialization)
+        return .ok(move output)
+
+# Each stereo frame contains two signed 16-bit little-endian samples.
+export def queue(output: ref mut Output, samples: slice<u8>) returns result<bool, Error>:
+    const length = samples.len()
+    if length > 2147483647 or length / 4 * 4 != length:
+        return .err(.invalidLength)
+    if length == 0:
+        return .ok(true)
+    unsafe:
+        const stream: mutPtr<CAudio> = ffiCast(ffiHandle(output))
+        if not SDL_PutAudioStreamData(stream, ffiData(samples), ffiI32(length)):
+            return .err(.queue)
+        return .ok(true)
+
+def loadWav(output: ref mut Output, path: slice<u8>) returns result<bool, Error>:
+    unsafe:
+        format = Format { format = 0, channels = 0, rate = 0 }
+        data: mutPtr<u8> = ffiNull()
+        length: u32 = 0
+        if not SDL_LoadWAV(ffiData(path), ffiAddress(borrow mut format), ffiAddress(borrow mut data), ffiAddress(borrow mut length)):
+            return .err(.asset)
+        if ffiIsNull(data):
+            return .err(.asset)
+        const pointer: mutPtr<unit> = ffiCast(data)
+        const samples: Samples = ffiAdopt(pointer)
+        if format.format != pcmS16LE or format.channels != 2 or format.rate != 48000:
+            return .err(.asset)
+        if length > 2147483647 or length / 4 * 4 != length:
+            return .err(.invalidLength)
+        if length == 0:
+            return .ok(true)
+        const stream: mutPtr<CAudio> = ffiCast(ffiHandle(output))
+        if not SDL_PutAudioStreamData(stream, ffiCast(data), ffiI32(length)):
+            return .err(.queue)
+        return .ok(true)
+
+# SDL copies the samples into the audio stream before this function releases them.
+export def queueWav(output: ref mut Output, path: text) returns result<bool, Error>:
+    match utf8.terminated(path):
+        case .ok(bytes):
+            return loadWav(move output, bytes.asSlice())
+        case .err(problem):
+            return .err(.asset)

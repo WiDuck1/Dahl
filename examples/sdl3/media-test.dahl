@@ -1,0 +1,29 @@
+import sdl.audio as audio
+import sdl.controllers as controllers
+
+def testAudio() returns result<bool, audio.Error>:
+    output = audio.open()?
+    const samples = "    "
+    return audio.queue(borrow mut output, samples.bytes())
+
+def main():
+    match testAudio():
+        case .ok(valid):
+            if not valid:
+                return 1
+        case .err(problem):
+            return 2
+    match controllers.openFirst():
+        case .ok(resultValue):
+            match move resultValue:
+                case .some(value):
+                    pad = move value
+                    match controllers.poll(borrow mut pad):
+                        case .ok(input):
+                            pass
+                        case .err(problem):
+                            return 3
+                case .none:
+                    pass
+        case .err(problem):
+            return 4

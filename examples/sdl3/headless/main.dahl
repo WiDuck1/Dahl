@@ -1,0 +1,16 @@
+import simulation.physics as sim
+
+def main():
+    timer = sim.fixedStep(0)
+    if sim.steps(borrow mut timer, 10000000) != 0:
+        return 1
+    if sim.steps(borrow mut timer, 20000000) != 1:
+        return 2
+    if sim.steps(borrow mut timer, 1000000000) != 5:
+        return 3
+    if sim.steps(borrow mut timer, 1000000000) != 0:
+        return 4
+    if sim.update(2.0, true, false) != 0.0 or sim.update(606.0, false, true) != 608.0:
+        return 5
+    if sim.update(30.0, true, true) != 30.0:
+        return 6

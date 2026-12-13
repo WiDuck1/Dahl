@@ -648,5 +648,60 @@
     "name": "retired_par_intrinsic",
     "source": "def main():\n    par.mapInto(input, output, work)\n",
     "diagnostic": "par operations were removed"
+  },
+  {
+    "name": "ffi_pointer_type_in_safe_code",
+    "source": "def show(value: ptr<u8>):\n    pass\n",
+    "diagnostic": "raw pointer types require a native declaration or unsafe code"
+  },
+  {
+    "name": "ffi_primitive_in_safe_code",
+    "source": "def main():\n    const bad = ffiNull()\n",
+    "diagnostic": "raw pointer operations require an unsafe block"
+  },
+  {
+    "name": "ffi_pointer_cannot_enter_a_dahl_tuple",
+    "source": "def main():\n    unsafe:\n        const pointer: mutPtr<unit> = ffiNull()\n        const bad = (pointer, 0)\n",
+    "diagnostic": "cannot be stored in a tuple"
+  },
+  {
+    "name": "c_record_values_require_unsafe",
+    "source": "c record CValue:\n    field: i32\ndef show(value: CValue):\n    pass\n",
+    "diagnostic": "C record values require unsafe code"
+  },
+  {
+    "name": "unsafe_helper_requires_acknowledgement",
+    "source": "unsafe def helper():\n    pass\ndef main():\n    helper()\n",
+    "diagnostic": "native calls and unsafe helpers require an unsafe block"
+  },
+  {
+    "name": "native_resource_cannot_be_copied",
+    "source": "resource Owner = close\nunsafe def close(value: mutPtr<unit>) uses io:\n    pass\ndef duplicate(value: Owner):\n    const localValue = value\n",
+    "diagnostic": "move"
+  },
+  {
+    "name": "native_cleanup_has_effects",
+    "source": "resource Owner = close\nunsafe def close(value: mutPtr<unit>) uses io:\n    pass\npure def abandon(value: Owner):\n    pass\n",
+    "diagnostic": "outside its declared bound"
+  },
+  {
+    "name": "native_resource_inside_worker_argument",
+    "source": "resource Owner = close\nunsafe def close(value: mutPtr<unit>) uses io:\n    pass\nrecord Wrapper:\n    owner: Owner\ndef test(value: Wrapper):\n    pass\ndef start(value: Wrapper):\n    with threads as group:\n        const child = group.start(test, move value)\n",
+    "diagnostic": "transferable"
+  },
+  {
+    "name": "ordinary_moves_are_enforced_inside_unsafe",
+    "source": "def take(values: array<i32>):\n    pass\ndef example(values: array<i32>):\n    unsafe:\n        take(move values)\n        const length = values.len()\n",
+    "diagnostic": "after a move"
+  },
+  {
+    "name": "signed_64_bit_literal_overflow",
+    "source": "def main():\n    print(9223372036854775808i64)\n",
+    "diagnostic": "integer literal out of range for i64"
+  },
+  {
+    "name": "unsigned_16_bit_literal_overflow",
+    "source": "def main():\n    print(65536u16)\n",
+    "diagnostic": "integer literal out of range for a 16-bit type"
   }
 ]

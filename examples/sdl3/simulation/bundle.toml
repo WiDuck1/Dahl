@@ -1,0 +1,6 @@
+[bundle]
+name = "simulation"
+version = "0.1.0"
+
+[library]
+root = "lib.dahl"

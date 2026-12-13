@@ -1,5 +1,25 @@
 # Native Dahl compiler verification
 
+## Dahl 0.67 native imports and game foundations
+
+Two Windows x64 self-hosted bootstraps used LLVM 20.1.2, disabled caches, and a Windows system-only `PATH`. The first started from the frozen Draft 0.66 seed. The second started from the rebuilt compiler. Both matched generation 2 and 3 LLVM IR for all six sources and reproduced the same native files.
+
+- `dahlc-native.exe` SHA-256 `e22f678209e33142c68bf8e8b67fecdeaae81539323137b4b346c6264ac1b39d`
+- `dahl-runtime.a` SHA-256 `dc9739f6145054fe6b5ab69ca26b5130df1ab6c99c629e9cbfa18b2f6c4f14e8`
+
+### Compiler and game checks
+
+- The migration suite rejected 141 invalid-source cases, including raw access outside unsafe code, signed and unsigned literal overflow, implicit destructor effects, and resource transfer to workers. It ran the deterministic simulation and game collection checks at `-O0` and `-O2`. The headless executable imports only `KERNEL32.dll`. The graphical build also imports `SDL3.dll`. [Migration driver](tests/migration.ps1)
+- A C reference DLL and a second provider with the same export verified signed, unsigned, boolean, floating-point, mixed register and stack arguments, out parameters, C record alignment, and the SDL event layout at both optimization levels. Native resource cleanup ran in the expected order after reassignment and scope exit. Invalid signatures, conflicting declarations, unresolved aliases, and unsafe calls in ordinary code preserved the prior executable. Clean and cached SDL links produced identical bytes.
+- The SDL 3.4.4 dummy video and audio drivers exercised window and renderer creation, sprite rendering, cleanup and reopening, file I/O, BMP and WAV loading, audio queuing, and controller discovery. The automated run exercised controller discovery without physical controller input. The graphical release ZIP contains the sprite executable, the pinned SDL DLL, and its license. [SDL3 examples](../examples/sdl3/README.md)
+- All 19 marked book examples compiled at `-O0` and `-O2`. All four runnable examples passed at both levels. The 297 IEEE tests passed at each level. The Windows 0.67.0 portable compiler and updater checks passed.
+
+### Native call and performance checks
+
+Optimized IR for `drawSprite` and `present` calls imported SDL functions directly. It contains no per-call symbol lookup and no Dahl allocation or deallocation in either wrapper. SDL may allocate internally. The existing C, C++, and Rust comparisons matched the retained test kernels and their required traps.
+
+Eight interleaved Windows x64 runs with SDL's dummy video and software renderer compared Dahl at `-O2` with a GCC `-O2` C reference. Median setup was 0.371 ms for Dahl and 0.379 ms for C. Ten million alternating, dependent movement updates took 15.338 ms in Dahl and 4.326 ms in C. LLVM inlined the Dahl loop and used floating-point selects in the dependency chain. The C loop used predicted branches. The 128-frame draw and present batch took 205.260 ms in Dahl and 206.119 ms in C, including a deliberate SDL delay on each frame. That rendering measurement reflects the full sample path under the dummy driver. [Timing samples](evidence/native-067-timings.txt)
+
 ## Dahl 0.66 core language reduction
 
 Two Windows x64 rebuilds used LLVM 20.1.2, a Windows system-only `PATH`, and disabled caches. The first started with the frozen Draft 0.65 seed at `de48f11`. The second started with the reduced compiler produced by the first. Each rebuild matched LLVM IR across generations 2 and 3 for all six bootstrap sources. The two builds produced byte-identical executables and runtime archives.

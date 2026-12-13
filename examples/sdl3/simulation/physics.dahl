@@ -1,0 +1,33 @@
+export record Timer:
+    last: u64
+    remainder: u64
+
+export pure def fixedStep(now: u64) returns Timer:
+    return Timer { last = now, remainder = 0 }
+
+export def steps(timer: ref mut Timer, now: u64) returns i32 uses mutation:
+    if now < timer.last:
+        return 0
+    elapsed = now - timer.last
+    timer.last = now
+    if elapsed > 250000000:
+        elapsed = 250000000
+    accumulated = timer.remainder + elapsed * 60
+    count = 0
+    while accumulated >= 1000000000:
+        accumulated -= 1000000000
+        if count < 5:
+            count += 1
+    timer.remainder = accumulated
+    return count
+
+export pure def update(x: f32, left: bool, right: bool) returns f32:
+    if left and not right:
+        if x < 3.0:
+            return 0.0
+        return x - 3.0
+    if right and not left:
+        if x > 605.0:
+            return 608.0
+        return x + 3.0
+    return x

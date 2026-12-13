@@ -1,0 +1,253 @@
+import root.utf8 as utf8
+
+constant video: u32 = 32
+constant rgba32: u32 = 376840196
+constant quitEvent: u32 = 256
+
+c opaque CWindow
+c opaque CRenderer
+c opaque CTexture
+c opaque CSurface
+
+c record Event:
+    kind: u32
+    reserved: u32
+    pad01: u64
+    pad02: u64
+    pad03: u64
+    pad04: u64
+    pad05: u64
+    pad06: u64
+    pad07: u64
+    pad08: u64
+    pad09: u64
+    pad10: u64
+    pad11: u64
+    pad12: u64
+    pad13: u64
+    pad14: u64
+    pad15: u64
+
+c record Rect:
+    x: f32
+    y: f32
+    width: f32
+    height: f32
+
+foreign "sdl":
+    def SDL_IsMainThread() returns bool uses io
+    def SDL_WasInit(flags: u32) returns u32 uses io
+    def SDL_Init(flags: u32) returns bool uses io, heap, blocking
+    def SDL_QuitSubSystem(flags: u32) uses io, heap, blocking
+    def SDL_CreateWindow(title: ptr<u8>, width: i32, height: i32, flags: u64) returns mutPtr<CWindow> uses io, heap, blocking
+    def SDL_DestroyWindow(window: mutPtr<CWindow>) uses io, heap, blocking
+    def SDL_CreateRenderer(window: mutPtr<CWindow>, name: ptr<u8>) returns mutPtr<CRenderer> uses io, heap, blocking
+    def SDL_DestroyRenderer(renderer: mutPtr<CRenderer>) uses io, heap, blocking
+    def SDL_CreateTexture(renderer: mutPtr<CRenderer>, format: u32, access: i32, width: i32, height: i32) returns mutPtr<CTexture> uses io, heap, blocking
+    def SDL_DestroyTexture(texture: mutPtr<CTexture>) uses io, heap, blocking
+    def SDL_LoadBMP(path: ptr<u8>) returns mutPtr<CSurface> uses io, heap, blocking
+    def SDL_DestroySurface(surface: mutPtr<CSurface>) uses io, heap
+    def SDL_CreateTextureFromSurface(renderer: mutPtr<CRenderer>, surface: mutPtr<CSurface>) returns mutPtr<CTexture> uses io, heap, blocking
+    def SDL_UpdateTexture(texture: mutPtr<CTexture>, area: ptr<unit>, pixels: ptr<u32>, pitch: i32) returns bool uses io, heap, blocking
+    def SDL_PollEvent(event: mutPtr<Event>) returns bool uses io, heap, mutation, blocking
+    def SDL_GetKeyboardState(count: mutPtr<i32>) returns ptr<bool> uses io, mutation
+    def SDL_GetTicksNS() returns u64 uses io
+    def SDL_SetRenderDrawColor(renderer: mutPtr<CRenderer>, red: u8, green: u8, blue: u8, alpha: u8) returns bool uses io
+    def SDL_RenderClear(renderer: mutPtr<CRenderer>) returns bool uses io, heap, blocking
+    def SDL_RenderTexture(renderer: mutPtr<CRenderer>, texture: mutPtr<CTexture>, source: ptr<Rect>, destination: ptr<Rect>) returns bool uses io, heap, blocking
+    def SDL_RenderPresent(renderer: mutPtr<CRenderer>) returns bool uses io, heap, blocking
+    def SDL_Delay(milliseconds: u32) uses io, blocking
+
+resource Window = closeWindow
+resource Renderer = closeRenderer
+resource Texture = closeTexture
+resource Surface = closeSurface
+
+export record Session:
+    window: Window
+    renderer: Renderer
+    texture: Texture
+
+export enum Error:
+    case wrongThread
+    case alreadyOpen
+    case title
+    case path
+    case size
+    case allocation
+    case initialize
+    case window
+    case renderer
+    case texture
+    case draw
+
+export record Input:
+    export quit: bool
+    export left: bool
+    export right: bool
+
+unsafe def closeWindow(handle: mutPtr<unit>) uses io, heap, blocking:
+    const window: mutPtr<CWindow> = ffiCast(handle)
+    SDL_DestroyWindow(window)
+    SDL_QuitSubSystem(video)
+
+unsafe def closeRenderer(handle: mutPtr<unit>) uses io, heap, blocking:
+    const renderer: mutPtr<CRenderer> = ffiCast(handle)
+    SDL_DestroyRenderer(renderer)
+
+unsafe def closeTexture(handle: mutPtr<unit>) uses io, heap, blocking:
+    const texture: mutPtr<CTexture> = ffiCast(handle)
+    SDL_DestroyTexture(texture)
+
+unsafe def closeSurface(handle: mutPtr<unit>) uses io, heap:
+    SDL_DestroySurface(ffiCast(handle))
+
+export def open(title: text, width: i32, height: i32) returns result<Session, Error>:
+    if width <= 0 or height <= 0:
+        return .err(.size)
+    match utf8.terminated(title):
+        case .ok(bytes):
+            return openTerminated(move bytes, width, height)
+        case .err(problem):
+            match problem:
+                case .interiorNul:
+                    return .err(.title)
+                case .allocation:
+                    return .err(.allocation)
+
+def openTerminated(bytes: array<u8>, width: i32, height: i32) returns result<Session, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        if SDL_WasInit(video) != 0:
+            return .err(.alreadyOpen)
+        if not SDL_Init(video):
+            return .err(.initialize)
+        const rawWindow = SDL_CreateWindow(ffiData(bytes.asSlice()), width, height, 0)
+        if ffiIsNull(rawWindow):
+            SDL_QuitSubSystem(video)
+            return .err(.window)
+        const windowPointer: mutPtr<unit> = ffiCast(rawWindow)
+        const window: Window = ffiAdopt(windowPointer)
+        const rawRenderer = SDL_CreateRenderer(rawWindow, ffiNull())
+        if ffiIsNull(rawRenderer):
+            return .err(.renderer)
+        const rendererPointer: mutPtr<unit> = ffiCast(rawRenderer)
+        const renderer: Renderer = ffiAdopt(rendererPointer)
+        const rawTexture = SDL_CreateTexture(rawRenderer, rgba32, 0, 8, 8)
+        if ffiIsNull(rawTexture):
+            return .err(.texture)
+        const texturePointer: mutPtr<unit> = ffiCast(rawTexture)
+        const texture: Texture = ffiAdopt(texturePointer)
+        match array.tryFilled(heap, 64, 4288702464u32):
+            case .ok(buffer):
+                pixels = move buffer
+                for i in (0usize, 8):
+                    pixels[i * 8 + i] = 4294967295
+                if not SDL_UpdateTexture(rawTexture, ffiNull(), ffiData(pixels.asSlice()), 32):
+                    return .err(.texture)
+            case .err(problem):
+                return .err(.allocation)
+        return .ok(Session { window = move window, renderer = move renderer, texture = move texture })
+
+export def close(session: Session):
+    pass
+
+def loadTexture(renderer: ref Renderer, path: slice<u8>) returns result<Texture, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        const image = SDL_LoadBMP(ffiData(path))
+        if ffiIsNull(image):
+            return .err(.texture)
+        const imagePointer: mutPtr<unit> = ffiCast(image)
+        const surface: Surface = ffiAdopt(imagePointer)
+        const nativeRenderer: mutPtr<CRenderer> = ffiCast(ffiHandle(renderer))
+        const raw = SDL_CreateTextureFromSurface(nativeRenderer, image)
+        if ffiIsNull(raw):
+            return .err(.texture)
+        const pointer: mutPtr<unit> = ffiCast(raw)
+        const texture: Texture = ffiAdopt(pointer)
+        return .ok(move texture)
+
+export def loadSprite(session: ref mut Session, path: text) returns result<bool, Error>:
+    match utf8.terminated(path):
+        case .ok(bytes):
+            const texture = loadTexture(borrow session.renderer, bytes.asSlice())?
+            session.texture = move texture
+            return .ok(true)
+        case .err(problem):
+            match problem:
+                case .interiorNul:
+                    return .err(.path)
+                case .allocation:
+                    return .err(.allocation)
+
+export def clock() returns u64 uses io:
+    unsafe:
+        return SDL_GetTicksNS()
+
+export def poll(session: ref mut Session) returns result<Input, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        event = Event { kind = 0, reserved = 0, pad01 = 0, pad02 = 0, pad03 = 0, pad04 = 0, pad05 = 0, pad06 = 0, pad07 = 0, pad08 = 0, pad09 = 0, pad10 = 0, pad11 = 0, pad12 = 0, pad13 = 0, pad14 = 0, pad15 = 0 }
+        quit = false
+        while SDL_PollEvent(ffiAddress(borrow mut event)):
+            if event.kind == quitEvent:
+                quit = true
+        count: i32 = 0
+        const keyboard = SDL_GetKeyboardState(ffiAddress(borrow mut count))
+        if ffiIsNull(keyboard) or count <= 80:
+            return .ok(Input { quit = quit, left = false, right = false })
+        const left = ffiRead(ffiOffset(keyboard, 80)) or ffiRead(ffiOffset(keyboard, 4))
+        const right = ffiRead(ffiOffset(keyboard, 79)) or ffiRead(ffiOffset(keyboard, 7))
+        return .ok(Input { quit = quit, left = left, right = right })
+
+export def drawSprite(session: ref mut Session, x: f32, y: f32) returns result<bool, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        const renderer: mutPtr<CRenderer> = ffiCast(ffiHandle(borrow session.renderer))
+        const texture: mutPtr<CTexture> = ffiCast(ffiHandle(borrow session.texture))
+        const destination = Rect { x = x, y = y, width = 32.0, height = 32.0 }
+        if not SDL_SetRenderDrawColor(renderer, 19, 29, 37, 255) or not SDL_RenderClear(renderer):
+            return .err(.draw)
+        if not SDL_RenderTexture(renderer, texture, ffiNull(), ffiAddress(borrow destination)):
+            return .err(.draw)
+        return .ok(true)
+
+export def present(session: ref mut Session) returns result<bool, Error>:
+    unsafe:
+        if not SDL_IsMainThread():
+            return .err(.wrongThread)
+        const renderer: mutPtr<CRenderer> = ffiCast(ffiHandle(borrow session.renderer))
+        if not SDL_RenderPresent(renderer):
+            return .err(.draw)
+        SDL_Delay(1)
+        return .ok(true)
+
+export pure def describe(problem: Error) returns text:
+    match problem:
+        case .wrongThread:
+            return "SDL video requires the application thread"
+        case .alreadyOpen:
+            return "SDL video is already open"
+        case .title:
+            return "Invalid window title"
+        case .path:
+            return "Invalid sprite path"
+        case .size:
+            return "Window dimensions must be positive"
+        case .allocation:
+            return "Could not allocate sprite data"
+        case .initialize:
+            return "SDL could not initialize video"
+        case .window:
+            return "SDL could not create the window"
+        case .renderer:
+            return "SDL could not create the renderer"
+        case .texture:
+            return "SDL could not create or upload the sprite"
+        case .draw:
+            return "SDL could not render the frame"

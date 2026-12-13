@@ -1,0 +1,37 @@
+import root.buffers as buffers
+
+# Small maps preserve insertion order and search entries linearly.
+record Entry<Value: copy>:
+    key: u32
+    value: Value
+
+export record Map<Value: copy>:
+    entries: buffers.Buffer<Entry<Value>>
+
+export def create<Value: copy>(initial: Value) returns result<Map<Value>, buffers.Error>:
+    const empty: Entry<Value> = Entry { key = 0, value = initial }
+    const entries = buffers.create(empty)?
+    return result.ok(Map { entries = move entries })
+
+export pure def get<Value: copy>(table: ref Map<Value>, key: u32) returns option<Value>:
+    const count = buffers.length(borrow table.entries)
+    for i in (0usize, count):
+        match buffers.get(borrow table.entries, i):
+            case .some(entry):
+                if entry.key == key:
+                    return option.some(entry.value)
+            case .none:
+                pass
+    return option.none
+
+export def set<Value: copy>(table: ref mut Map<Value>, key: u32, value: Value) returns result<bool, buffers.Error>:
+    const count = buffers.length(borrow table.entries)
+    const fresh: Entry<Value> = Entry { key = key, value = value }
+    for i in (0usize, count):
+        match buffers.get(borrow table.entries, i):
+            case .some(entry):
+                if entry.key == key:
+                    return result.ok(buffers.replace(borrow mut table.entries, i, fresh))
+            case .none:
+                pass
+    return buffers.append(borrow mut table.entries, fresh)

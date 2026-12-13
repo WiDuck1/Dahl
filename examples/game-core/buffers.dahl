@@ -1,0 +1,53 @@
+export record Buffer<Item: copy>:
+    storage: array<Item>
+    length: usize
+    fill: Item
+
+export enum Error:
+    case allocation
+    case capacity
+
+export def create<Item: copy>(fill: Item) returns result<Buffer<Item>, Error>:
+    match array.tryFilled(heap, 0, fill):
+        case .ok(storage):
+            return result.ok(Buffer { storage = move storage, length = 0, fill = fill })
+        case .err(error):
+            return result.err(Error.allocation)
+
+export pure def length<Item: copy>(buffer: ref Buffer<Item>) returns usize:
+    return buffer.length
+
+export pure def get<Item: copy>(buffer: ref Buffer<Item>, index: usize) returns option<Item>:
+    if index >= buffer.length:
+        return option.none
+    return option.some(buffer.storage[index])
+
+export def replace<Item: copy>(buffer: ref mut Buffer<Item>, index: usize, value: Item) returns bool uses mutation:
+    if index >= buffer.length:
+        return false
+    const storage = borrow mut buffer.storage
+    storage[index] = value
+    return true
+
+export def append<Item: copy>(buffer: ref mut Buffer<Item>, value: Item) returns result<bool, Error>:
+    const used = buffer.length
+    const capacity = buffer.storage.len()
+    if used == capacity:
+        if capacity > 9223372036854775807usize:
+            return result.err(Error.capacity)
+        next = 8usize
+        if capacity != 0:
+            next = capacity * 2
+        match array.tryFilled(heap, next, buffer.fill):
+            case .ok(replacement):
+                grown = move replacement
+                for i in (0usize, used):
+                    grown[i] = buffer.storage[i]
+                buffer.storage = move grown
+            case .err(error):
+                return result.err(Error.allocation)
+    scope:
+        const storage = borrow mut buffer.storage
+        storage[used] = value
+    buffer.length = used + 1
+    return result.ok(true)

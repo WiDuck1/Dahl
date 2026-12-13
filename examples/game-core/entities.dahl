@@ -1,0 +1,39 @@
+export record Id:
+    slot: usize
+    generation: u64
+
+record Slot:
+    generation: u64
+    live: bool
+
+export record Registry:
+    slots: array<Slot>
+
+export def create(capacity: usize) returns result<Registry, allocError>:
+    const slots = array.tryFilled(heap, capacity, Slot { generation = 1, live = false })?
+    return .ok(Registry { slots = move slots })
+
+export def spawn(registry: ref mut Registry) returns option<Id> uses mutation:
+    const slots = borrow mut registry.slots
+    for i in (0usize, slots.len()):
+        const slot = slots[i]
+        if not slot.live and slot.generation != 0:
+            slots[i] = Slot { generation = slot.generation, live = true }
+            return .some(Id { slot = i, generation = slot.generation })
+    return .none
+
+export pure def live(registry: ref Registry, id: Id) returns bool:
+    if id.slot >= registry.slots.len():
+        return false
+    const slot = registry.slots[id.slot]
+    return slot.live and slot.generation == id.generation
+
+export def remove(registry: ref mut Registry, id: Id) returns bool uses mutation:
+    const slots = borrow mut registry.slots
+    if id.slot >= slots.len():
+        return false
+    const slot = slots[id.slot]
+    if not slot.live or slot.generation != id.generation:
+        return false
+    slots[id.slot] = Slot { generation = wrappingAdd(slot.generation, 1), live = false }
+    return true

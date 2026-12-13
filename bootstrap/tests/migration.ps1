@@ -94,6 +94,53 @@ foreach ($optimization in 0, 2) {
     Write-Output "Verified discarded-result warning locations at -O$optimization"
 }
 
+$gameExamples = Join-Path $root 'examples/sdl3'
+$coreExamples = Join-Path $root 'examples/game-core'
+foreach ($optimization in 0, 2) {
+    $headless = Join-Path $build "headless-O$optimization.exe"
+    $null = Invoke-Checked $compilerPath @('build', (Join-Path $gameExamples 'headless'), '--opt', $optimization, '-o', $headless)
+    $null = Invoke-Checked $headless @()
+    $null = Assert-WindowsImports $headless @('KERNEL32.DLL')
+    $gameCore = Join-Path $build "game-core-O$optimization.exe"
+    $null = Invoke-Checked $compilerPath @('build', $coreExamples, '--target', 'checks', '--opt', $optimization, '-o', $gameCore)
+    $null = Invoke-Checked $gameCore @()
+    $sprite = Join-Path $build "sprite-O$optimization.exe"
+    $null = Invoke-Checked $compilerPath @('build', $gameExamples, '--target', 'sprite', '--opt', $optimization, '-o', $sprite)
+    $imports = Assert-WindowsImports $sprite @('KERNEL32.DLL', 'SDL3.DLL')
+    if ($imports -notmatch 'SDL3\.DLL') { throw 'Missing SDL3 import in the sprite program' }
+    Write-Output "Verified headless simulation, game collections, and the SDL3 import at -O$optimization"
+}
+
+if ($env:DAHL_SDL3_DLL) {
+    $dll = (Resolve-Path -LiteralPath $env:DAHL_SDL3_DLL).Path
+    $expected = '132E7F953951944F7628861227ECAEA8C37A5A484F004C2072B7F3A1C343FA73'
+    if ((Get-FileHash -LiteralPath $dll).Hash -cne $expected) { throw 'Expected the pinned SDL 3.4.4 Windows x64 DLL' }
+    $run = (New-Item -Force -ItemType Directory -Path (Join-Path $build 'sdl')).FullName
+    Copy-Item -LiteralPath $dll -Destination (Join-Path $run 'SDL3.dll') -Force
+    $video = $env:SDL_VIDEODRIVER
+    $audio = $env:SDL_AUDIODRIVER
+    $renderer = $env:SDL_RENDER_DRIVER
+    Push-Location $run
+    try {
+        $env:SDL_VIDEODRIVER = 'dummy'
+        $env:SDL_AUDIODRIVER = 'dummy'
+        $env:SDL_RENDER_DRIVER = 'software'
+        foreach ($optimization in 0, 2) {
+            foreach ($target in 'smoke', 'files', 'media') {
+                $path = Join-Path $run "$target-O$optimization.exe"
+                $null = Invoke-Checked $compilerPath @('build', $gameExamples, '--target', $target, '--opt', $optimization, '-o', $path)
+                $null = Invoke-Checked $path @()
+                Write-Output "Ran SDL3 $target at -O$optimization"
+            }
+        }
+    } finally {
+        $env:SDL_VIDEODRIVER = $video
+        $env:SDL_AUDIODRIVER = $audio
+        $env:SDL_RENDER_DRIVER = $renderer
+        Pop-Location
+    }
+}
+
 $entryCases = [ordered]@{
     'explicit-zero' = @{ Source = "def main():`n    return 0"; Status = 0 }
     'explicit-one' = @{ Source = "def main() returns i32:`n    return 1"; Status = 1 }

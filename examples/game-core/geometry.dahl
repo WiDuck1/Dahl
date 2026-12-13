@@ -1,0 +1,23 @@
+export record Vec2:
+    export x: f32
+    export y: f32
+
+# Row-major 2D affine transform. Points are column vectors.
+export record Transform:
+    export xx: f32
+    export xy: f32
+    export yx: f32
+    export yy: f32
+    export translation: Vec2
+
+export pure def add(first: Vec2, second: Vec2) returns Vec2:
+    return Vec2 { x = first.x + second.x, y = first.y + second.y }
+
+export pure def dot(first: Vec2, second: Vec2) returns f32:
+    return first.x * second.x + first.y * second.y
+
+export pure def transformPoint(frame: Transform, point: Vec2) returns Vec2:
+    return Vec2 {
+        x = frame.xx * point.x + frame.xy * point.y + frame.translation.x,
+        y = frame.yx * point.x + frame.yy * point.y + frame.translation.y
+    }

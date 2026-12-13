@@ -1,0 +1,27 @@
+import sdl.files as files
+
+def check() returns result<bool, files.Error>:
+    const source = "Dahl file I/O"
+    const count = files.write("dahl-file-test.txt", source.bytes())?
+    if count != source.byteLen():
+        return .ok(false)
+    match array.tryFilled(heap, 32, 0u8):
+        case .ok(buffer):
+            bytes = move buffer
+            const read = files.read("dahl-file-test.txt", bytes.asMutableSlice())?
+            if read != count:
+                return .ok(false)
+            for i in (0usize, count):
+                if bytes[i] != source.bytes()[i]:
+                    return .ok(false)
+            return .ok(true)
+        case .err(error):
+            return .ok(false)
+
+def main():
+    match check():
+        case .ok(valid):
+            if not valid:
+                return 1
+        case .err(error):
+            return 2
